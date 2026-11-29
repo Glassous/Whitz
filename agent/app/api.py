@@ -90,6 +90,7 @@ class CreateRunRequest(BaseModel):
     max_tool_iterations: int | None = None
     model_route: str = "auto"
     rag_scope: dict[str, Any] | None = None
+    bypass_cache: bool = False
     idempotency_key: str | None = None
 
 

@@ -164,6 +164,7 @@ class AgentClient:
         allow_hitl: bool = True,
         max_tool_iterations: int | None = None,
         rag_scope: dict[str, Any] | None = None,
+        bypass_cache: bool = False,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -207,6 +208,8 @@ class AgentClient:
             payload["profile_context"] = profile_context
         if rag_scope:
             payload["rag_scope"] = rag_scope
+        if bypass_cache:
+            payload["bypass_cache"] = True
 
         headers: dict[str, str] = {}
         if idempotency_key:

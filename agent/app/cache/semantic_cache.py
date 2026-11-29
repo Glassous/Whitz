@@ -39,6 +39,27 @@ _WRITE_SIDE_EFFECT_TOOLS = frozenset(
     }
 )
 
+_NON_CACHEABLE_TOOLS = _WRITE_SIDE_EFFECT_TOOLS | frozenset(
+    {
+        "web_search",
+        "web_extract",
+        "http_request",
+        "read_workspace_file",
+        "search_workspace_files",
+        "inspect_workspace_file",
+        "list_workspace_files",
+        "rag_search_workspace",
+        "knowledge_search",
+        "memory_search",
+        "memory_list",
+        "search_chat_history",
+        "read_conversation_history",
+        "delegate_subtask",
+        "todo_list",
+        "clarify",
+    }
+)
+
 
 def normalize_query(text: str) -> str:
     return " ".join((text or "").strip().lower().split())
@@ -82,6 +103,8 @@ class SemanticCacheEntry:
     model: str = ""
     original_tokens: int = 0
     citations: list[dict[str, Any]] = field(default_factory=list)
+    reasoning: list[dict[str, Any]] = field(default_factory=list)
+    plan: dict[str, Any] | None = None
     created_at: float = field(default_factory=time.time)
 
     def to_json(self) -> str:
@@ -97,6 +120,8 @@ class SemanticCacheEntry:
                 "model": self.model,
                 "original_tokens": self.original_tokens,
                 "citations": self.citations,
+                "reasoning": self.reasoning,
+                "plan": self.plan,
                 "created_at": self.created_at,
             },
             ensure_ascii=False,
@@ -108,6 +133,7 @@ class SemanticCacheEntry:
             data = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
             if not isinstance(data, dict):
                 return None
+            raw_plan = data.get("plan")
             return cls(
                 entry_id=str(data.get("entry_id") or ""),
                 scope_key=str(data.get("scope_key") or ""),
@@ -119,6 +145,8 @@ class SemanticCacheEntry:
                 model=str(data.get("model") or ""),
                 original_tokens=int(data.get("original_tokens") or 0),
                 citations=list(data.get("citations") or []),
+                reasoning=[dict(b) for b in (data.get("reasoning") or []) if isinstance(b, dict)],
+                plan=dict(raw_plan) if isinstance(raw_plan, dict) else None,
                 created_at=float(data.get("created_at") or 0.0),
             )
         except Exception:
@@ -345,14 +373,16 @@ class SemanticCache:
             return False, "sensitive_or_flagged"
         if _REALTIME_KEYWORDS_RE.search(cleaned):
             return False, "realtime_query"
-        if history_len > 0 and _DEICTIC_FOLLOWUP_RE.search(cleaned):
-            return False, "context_dependent_followup"
+        if history_len > 0:
+            if _DEICTIC_FOLLOWUP_RE.search(cleaned):
+                return False, "context_dependent_followup"
+            return False, "multi_turn_conversation"
         return True, ""
 
     @staticmethod
     def has_write_side_effects(tool_events: list[dict[str, Any]] | None) -> bool:
         for ev in tool_events or []:
-            if str(ev.get("tool") or "") in _WRITE_SIDE_EFFECT_TOOLS:
+            if str(ev.get("tool") or "") in _NON_CACHEABLE_TOOLS:
                 return True
         return False
 
@@ -469,6 +499,8 @@ class SemanticCache:
         rag_scope: dict[str, Any] | None = None,
         original_tokens: int = 0,
         citations: list[dict[str, Any]] | None = None,
+        reasoning: list[dict[str, Any]] | None = None,
+        plan: dict[str, Any] | None = None,
         tool_events: list[dict[str, Any]] | None = None,
     ) -> bool:
         if not self.enabled or not (response_text or "").strip():
@@ -490,6 +522,8 @@ class SemanticCache:
             model=model_name,
             original_tokens=max(0, int(original_tokens)),
             citations=list(citations or []),
+            reasoning=[dict(b) for b in (reasoning or []) if isinstance(b, dict)],
+            plan=dict(plan) if isinstance(plan, dict) else None,
         )
         await self.store.put_entry(
             entry,

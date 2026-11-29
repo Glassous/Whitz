@@ -359,7 +359,7 @@ def _build_specialist_subgraph(role: str):
         for ep in candidates:
             try:
                 cur_messages = list(messages)
-                include_thinking = want_thinking
+                include_thinking = want_thinking and not await router.is_capability_unsupported("thinking", ep)
                 if router._has_image_content(cur_messages) and await router.is_capability_unsupported("image_url", ep):
                     cur_messages, _ = await upgrade_messages_images_to_base64(
                         cur_messages,

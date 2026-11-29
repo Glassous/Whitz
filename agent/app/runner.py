@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import time
 import uuid
@@ -201,6 +202,94 @@ def build_snapshot_payload(meta: dict[str, Any]) -> dict[str, Any]:
         "last_event_id": meta.get("last_event_id") or "0-0",
         "error": meta.get("error"),
     }
+
+
+_THINK_OPEN_RE = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
+_THINK_PARTIAL_OPEN_RE = re.compile(r"<(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)?$", re.IGNORECASE)
+_THINK_PARTIAL_CLOSE_RE = re.compile(r"</(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)?$", re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think(?:ing)?>\s*(.*?)\s*</think(?:ing)?>\s*", re.IGNORECASE | re.DOTALL)
+
+
+class _ThinkStreamSplitter:
+    """Incrementally separates inline ``<think>...</think>`` blocks from streamed text deltas."""
+
+    def __init__(self) -> None:
+        self._in_think = False
+        self._pending = ""
+
+    def reset(self) -> None:
+        self._in_think = False
+        self._pending = ""
+
+    def feed(self, delta: str, *, flush: bool = False) -> tuple[str, str]:
+        if delta:
+            self._pending += delta
+        text_out: list[str] = []
+        reason_out: list[str] = []
+
+        while self._pending:
+            if not self._in_think:
+                m_open = _THINK_OPEN_RE.search(self._pending)
+                if m_open is not None:
+                    before = self._pending[: m_open.start()]
+                    if before:
+                        text_out.append(before)
+                    rest = self._pending[m_open.end() :]
+                    if rest.startswith("\r\n"):
+                        rest = rest[2:]
+                    elif rest.startswith("\n"):
+                        rest = rest[1:]
+                    self._pending = rest
+                    self._in_think = True
+                    continue
+                if not flush:
+                    partial = _THINK_PARTIAL_OPEN_RE.search(self._pending)
+                    cut = partial.start() if partial is not None else len(self._pending)
+                    if cut > 0:
+                        text_out.append(self._pending[:cut])
+                    self._pending = self._pending[cut:]
+                    break
+                text_out.append(self._pending)
+                self._pending = ""
+                break
+
+            m_close = _THINK_CLOSE_RE.search(self._pending)
+            if m_close is not None:
+                inside = self._pending[: m_close.start()]
+                if inside:
+                    reason_out.append(inside)
+                self._pending = self._pending[m_close.end() :].lstrip("\r\n")
+                self._in_think = False
+                continue
+            if not flush:
+                partial_close = _THINK_PARTIAL_CLOSE_RE.search(self._pending)
+                cut = partial_close.start() if partial_close is not None else len(self._pending)
+                if cut > 0:
+                    reason_out.append(self._pending[:cut])
+                self._pending = self._pending[cut:]
+                break
+            reason_out.append(self._pending)
+            self._pending = ""
+            break
+
+        return "".join(text_out), "".join(reason_out)
+
+
+def _split_inline_think_tags(text: str) -> tuple[str, str]:
+    """Extract inline ``<think>...</think>`` blocks from a complete text string."""
+    if not text or "<think" not in text.lower():
+        return text, ""
+    reasons: list[str] = []
+
+    def _collect(match: re.Match[str]) -> str:
+        body = (match.group(1) or "").strip()
+        if body:
+            reasons.append(body)
+        return ""
+
+    cleaned = _THINK_BLOCK_RE.sub(_collect, text).strip()
+    return cleaned, "\n\n".join(reasons)
 
 
 def _extract_chunk_text_and_reasoning(msg_chunk: Any) -> tuple[str, str]:
@@ -630,9 +719,11 @@ async def _stream_graph(
     selected_route = str(meta.get("route") or payload_route(meta))
     selected_model = str(meta.get("model") or "")
     called_memory_propose = bool(meta.get("called_memory_propose", False))
+    think_splitter = _ThinkStreamSplitter()
+    streamed_reasoning_in_call = False
 
     async def _run_loop() -> str:
-        nonlocal last_ai_text, latest_plan, latest_usage, selected_route, selected_model, called_memory_propose, latest_citations
+        nonlocal last_ai_text, latest_plan, latest_usage, selected_route, selected_model, called_memory_propose, latest_citations, streamed_reasoning_in_call
         async for raw_item in graph.astream(
             graph_input,
             config=config,
@@ -744,15 +835,18 @@ async def _stream_graph(
                 langgraph_node = (metadata or {}).get("langgraph_node") if isinstance(metadata, dict) else None
                 if langgraph_node and langgraph_node != "agent":
                     continue
-                txt, r_txt = _extract_chunk_text_and_reasoning(msg_chunk)
-                if r_txt:
+                raw_txt, r_txt = _extract_chunk_text_and_reasoning(msg_chunk)
+                txt, inline_r_txt = think_splitter.feed(raw_txt) if raw_txt else ("", "")
+                combined_r = (r_txt + inline_r_txt) if (r_txt or inline_r_txt) else ""
+                if combined_r:
+                    streamed_reasoning_in_call = True
                     cur_step, cur_title = _active_plan_step(latest_plan)
-                    _append_reasoning_text(r_txt, cur_step, cur_title)
-                    await emitter.emit_delta("reasoning", r_txt, step=cur_step, title=cur_title)
+                    _append_reasoning_text(combined_r, cur_step, cur_title)
+                    await emitter.emit_delta("reasoning", combined_r, step=cur_step, title=cur_title)
                 if txt:
                     buffered_text.append(txt)
                     await emitter.emit_delta("message", txt)
-                if txt or r_txt:
+                if txt or combined_r:
                     await emitter.maybe_checkpoint_meta(
                         output=last_ai_text or "".join(buffered_text),
                         reasoning_blocks=reasoning_blocks_state,
@@ -853,6 +947,27 @@ async def _stream_graph(
                     cur_step, cur_title = _active_plan_step(latest_plan)
                     for msg in update.get("messages") or []:
                         if isinstance(msg, AIMessage):
+                            # Flush any buffered partial `<think>` tag tail from streaming
+                            tail_txt, tail_r = think_splitter.feed("", flush=True)
+                            think_splitter.reset()
+                            if tail_r:
+                                streamed_reasoning_in_call = True
+                                _append_reasoning_text(tail_r, cur_step, cur_title)
+                                await emitter.emit_delta("reasoning", tail_r, step=cur_step, title=cur_title)
+                            if tail_txt:
+                                buffered_text.append(tail_txt)
+                                await emitter.emit_delta("message", tail_txt)
+
+                            # Fallback for non-streamed AIMessage reasoning_content / inline <think>
+                            _, msg_r = _extract_chunk_text_and_reasoning(msg)
+                            raw_ai_txt = _extract_text(msg.content)
+                            cleaned_ai_txt, inline_r = _split_inline_think_tags(raw_ai_txt)
+                            fallback_r = msg_r or inline_r
+                            if fallback_r and not streamed_reasoning_in_call:
+                                _append_reasoning_text(fallback_r, cur_step, cur_title)
+                                await emitter.emit_delta("reasoning", fallback_r, step=cur_step, title=cur_title)
+                            streamed_reasoning_in_call = False
+
                             if getattr(msg, "tool_calls", None):
                                 await emitter.flush_deltas()
                                 interim = "".join(buffered_text).strip()
@@ -881,9 +996,8 @@ async def _stream_graph(
                                         tool_events.append(ev_obj)
                                         await emitter.emit("tool.started", ev_obj)
                             else:
-                                ai_txt = _extract_text(msg.content)
-                                if ai_txt.strip():
-                                    last_ai_text = ai_txt
+                                if cleaned_ai_txt.strip():
+                                    last_ai_text = cleaned_ai_txt
 
                         elif isinstance(msg, ToolMessage):
                             cid = str(getattr(msg, "tool_call_id", "") or "")
@@ -1282,11 +1396,15 @@ async def execute_run(
             if cached.original_tokens > 0:
                 AGENT_SEMANTIC_CACHE_TOKENS_SAVED_TOTAL.inc(cached.original_tokens)
             cache_meta = cache_res.to_meta()
+            cached_reasoning = list(cached.reasoning) if cached.reasoning else None
+            cached_plan = dict(cached.plan) if isinstance(cached.plan, dict) else None
             meta["status"] = "completed"
             meta["output"] = cached.response_text
             meta["route"] = cached.route
             meta["model"] = cached.model or "semantic-cache"
             meta["citations"] = cached.citations
+            meta["reasoning"] = cached_reasoning
+            meta["plan"] = cached_plan
             meta["cache_meta"] = cache_meta
             meta["rag_metrics"] = {"cache_hit": True, "cache_hit_type": cache_res.hit_type, "cache_similarity": round(cache_res.similarity, 4)}
             meta["usage"] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cached_tokens_saved": cached.original_tokens}
@@ -1299,6 +1417,32 @@ async def execute_run(
                 ttl_seconds=s.event_stream_ttl_seconds,
                 max_len=s.stream_max_len,
             )
+            if cached_plan is not None:
+                await publish_event(
+                    redis,
+                    run_id,
+                    "plan.updated",
+                    cached_plan,
+                    ttl_seconds=s.event_stream_ttl_seconds,
+                    max_len=s.stream_max_len,
+                )
+            if cached_reasoning:
+                for blk in cached_reasoning:
+                    r_txt = str(blk.get("text") or "")
+                    if r_txt:
+                        await publish_event(
+                            redis,
+                            run_id,
+                            "reasoning.delta",
+                            {
+                                "text": r_txt,
+                                "delta": r_txt,
+                                "step": blk.get("step"),
+                                "title": str(blk.get("title") or ""),
+                            },
+                            ttl_seconds=s.event_stream_ttl_seconds,
+                            max_len=s.stream_max_len,
+                        )
             await publish_event(
                 redis,
                 run_id,
@@ -1314,6 +1458,8 @@ async def execute_run(
                 {
                     "output": cached.response_text,
                     "usage": meta["usage"],
+                    "plan": cached_plan,
+                    "reasoning": cached_reasoning,
                     "citations": cached.citations or None,
                     "rag_metrics": meta["rag_metrics"],
                     "cache_meta": cache_meta,
@@ -1438,11 +1584,13 @@ async def execute_run(
                     user_id=meta["user_id"],
                     query=input_text,
                     response_text=str(meta.get("output") or ""),
-                    model_route=str(meta.get("route") or req_route),
+                    model_route=req_route,
                     model_name=str(meta.get("model") or ""),
                     rag_scope=rag_scope_dict,
                     original_tokens=total_tok,
                     citations=list(meta.get("citations") or []),
+                    reasoning=list(meta.get("reasoning") or []),
+                    plan=meta.get("plan") if isinstance(meta.get("plan"), dict) else None,
                     tool_events=list(meta.get("tool_events") or []),
                 )
         if async_memory_extract:

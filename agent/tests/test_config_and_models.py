@@ -115,8 +115,10 @@ async def test_autonomous_thinking_decision_and_param_styles(monkeypatch):
     assert (await router.resolve_thinking_decision("default", [HumanMessage(content="复杂架构设计")]))[:2] == (False, "default")
     assert (await router.resolve_thinking_decision("auto", [HumanMessage(content="你好")]))[:2] == (False, "fast")
 
-    # Zero-latency heuristic routes complex analysis to reasoning and simple factual queries directly
+    # Zero-latency heuristic enables thinking for substantive queries and skips trivial/simple factual lookups
     assert (await router.resolve_thinking_decision("auto", [HumanMessage(content="请对比三种分布式锁方案并给出死锁证明")]))[:2] == (True, "reasoning")
+    assert (await router.resolve_thinking_decision("auto", [HumanMessage(content="帮我写一个 Python 爬虫并做错误处理")]))[:2] == (True, "reasoning")
+    assert (await router.resolve_thinking_decision("auto", [HumanMessage(content="帮我制定一份三天北京旅行攻略")]))[:2] == (True, "reasoning")
     assert (await router.resolve_thinking_decision("auto", [HumanMessage(content="Python 3.13 是哪天发布的？")]))[:2] == (False, "default")
 
     # Restore build_chat_model and check vendor thinking param styles
@@ -129,6 +131,61 @@ async def test_autonomous_thinking_decision_and_param_styles(monkeypatch):
     assert m_qw.extra_body == {"enable_thinking": False}
 
     assert ModelRouter.is_unsupported_thinking_param_error(RuntimeError("400 unknown field extra_body.thinking"))
+    # DeepSeek missing reasoning_content error in tool loops must NEVER blacklist the model from thinking!
+    assert not ModelRouter.is_unsupported_thinking_param_error(
+        RuntimeError(
+            "Error code: 400 - Missing reasoning_content field in the assistant message at message index 3. "
+            "For more information, please refer to https://api-docs.deepseek.com/guides/thinking_mode#tool-calls"
+        )
+    )
+
+    # WhitzChatOpenAI must pass reasoning_content back on active-turn assistant tool-call messages
+    # and omit it on older historical turns.
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    payload = m_ds._get_request_payload(
+        [
+            HumanMessage(content="历史问题"),
+            AIMessage(content="历史回答", additional_kwargs={"reasoning_content": "历史思考"}),
+            HumanMessage(content="当前问题"),
+            AIMessage(
+                content="",
+                additional_kwargs={"reasoning_content": "先搜索再回答"},
+                tool_calls=[{"id": "call_1", "name": "web_search", "args": {"query": "whitz"}}],
+            ),
+            ToolMessage(content='{"ok": true}', tool_call_id="call_1", name="web_search"),
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "call_2", "name": "todo_list", "args": {"todos": []}}],
+            ),
+            ToolMessage(content="{}", tool_call_id="call_2", name="todo_list"),
+        ]
+    )
+    p_msgs = payload["messages"]
+    assert "reasoning_content" not in p_msgs[1]
+    assert p_msgs[3].get("reasoning_content") == "先搜索再回答"
+    assert p_msgs[5].get("reasoning_content") == ""
+
+    # WhitzChatOpenAI._create_chat_result preserves non-streaming reasoning_content (used by subgraphs)
+    chat_res = m_ds._create_chat_result(
+        {
+            "id": "chatcmpl-1",
+            "model": "deepseek-flash",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": "完成。",
+                        "reasoning_content": "子图推理过程...",
+                    },
+                }
+            ],
+        }
+    )
+    assert chat_res.generations[0].message.additional_kwargs.get("reasoning_content") == "子图推理过程..."
+
     ep_ds = router2.endpoint_for("default")
     router2.mark_thinking_param_unsupported(ep_ds)
     m_fallback = router2.build_chat_model(ep_ds, thinking_enabled=True)

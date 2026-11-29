@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 import httpx
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from app.core.config import AgentSettings, get_settings
@@ -26,7 +26,7 @@ logger = logging.getLogger("whitz.agent.models")
 
 
 class WhitzChatOpenAI(ChatOpenAI):
-    """ChatOpenAI subclass preserving vendor reasoning_content / reasoning deltas."""
+    """ChatOpenAI subclass preserving vendor reasoning_content / reasoning across stream, invoke, and tool loops."""
 
     def _convert_chunk_to_generation_chunk(
         self,
@@ -45,9 +45,93 @@ class WhitzChatOpenAI(ChatOpenAI):
                         gen_chunk.message.additional_kwargs["reasoning_content"] = rc
         return gen_chunk
 
+    def _create_chat_result(self, response: Any, generation_info: dict | None = None):
+        result = super()._create_chat_result(response, generation_info)
+        try:
+            response_dict = (
+                response
+                if isinstance(response, dict)
+                else response.model_dump(
+                    exclude={"choices": {"__all__": {"message": {"parsed"}}}},
+                    warnings=False,
+                )
+            )
+            choices = response_dict.get("choices") or []
+            for gen, choice in zip(result.generations, choices):
+                if not isinstance(choice, dict):
+                    continue
+                msg_dict = choice.get("message") or {}
+                if isinstance(msg_dict, dict):
+                    rc = msg_dict.get("reasoning_content") or msg_dict.get("reasoning")
+                    if isinstance(rc, str) and rc:
+                        gen.message.additional_kwargs["reasoning_content"] = rc
+        except Exception:
+            pass
+        return result
+
+    def _get_request_payload(
+        self,
+        input_: Any,
+        *,
+        stop: list[str] | None = None,
+        **kwargs: Any,
+    ) -> dict:
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        payload_msgs = payload.get("messages")
+        if not isinstance(payload_msgs, list) or not payload_msgs:
+            return payload
+
+        try:
+            messages = self._convert_input(input_).to_messages()
+        except Exception:
+            return payload
+        if len(messages) != len(payload_msgs):
+            return payload
+
+        extra = payload.get("extra_body") if isinstance(payload.get("extra_body"), dict) else {}
+        if not extra and isinstance(self.extra_body, dict):
+            extra = self.extra_body
+        thinking_cfg = payload.get("thinking") or extra.get("thinking")
+        enable_thinking_cfg = (
+            payload.get("enable_thinking") if "enable_thinking" in payload else extra.get("enable_thinking")
+        )
+        thinking_active = (
+            (isinstance(thinking_cfg, dict) and str(thinking_cfg.get("type") or "").lower() == "enabled")
+            or (enable_thinking_cfg is True)
+        )
+
+        # Find the last genuine user turn (ignoring ephemeral multimodal tool observations).
+        # DeepSeek / OpenAI-compatible thinking models require `reasoning_content` on assistant
+        # messages within the active turn's tool-call loop, while historical turns should omit it.
+        last_user_idx = -1
+        for idx in range(len(messages) - 1, -1, -1):
+            m = messages[idx]
+            if isinstance(m, HumanMessage) and not (getattr(m, "additional_kwargs", None) or {}).get(
+                "whitz_ephemeral_media"
+            ):
+                last_user_idx = idx
+                break
+
+        for idx in range(last_user_idx + 1, len(messages)):
+            m = messages[idx]
+            p_msg = payload_msgs[idx]
+            if not isinstance(m, AIMessage) or not isinstance(p_msg, dict) or p_msg.get("role") != "assistant":
+                continue
+            add_kw = getattr(m, "additional_kwargs", None) or {}
+            rc = add_kw.get("reasoning_content") or add_kw.get("reasoning")
+            if isinstance(rc, str) and rc:
+                p_msg["reasoning_content"] = rc
+            elif thinking_active:
+                # Required by DeepSeek thinking mode even when escalated mid-turn via request_deep_thinking
+                p_msg.setdefault("reasoning_content", "")
+
+        return payload
+
 
 VALID_ROUTES = ("auto", "default", "fast", "reasoning", "vision")
-_TRIVIAL_GREETINGS = frozenset({"hi", "hello", "hey", "你好", "您好", "在吗", "谢谢", "感谢", "ok", "好的", "嗯"})
+_TRIVIAL_GREETINGS = frozenset(
+    {"hi", "hello", "hey", "你好", "您好", "在吗", "谢谢", "感谢", "ok", "好的", "嗯", "早", "早安", "晚安", "拜拜", "再见", "收到", "明白"}
+)
 _CAPABILITY_CACHE_TTL_SECONDS = 1200.0
 # Process-local TTL caches: (base_url, model) -> expires_monotonic
 _UNSUPPORTED_THINKING_MODELS: dict[tuple[str, str], float] = {}
@@ -68,10 +152,17 @@ def _cap_cache_has(cache: dict[tuple[str, str], float], key: tuple[str, str]) ->
 def _cap_cache_mark(cache: dict[tuple[str, str], float], key: tuple[str, str], ttl: float = _CAPABILITY_CACHE_TTL_SECONDS) -> None:
     if key[0] or key[1]:
         cache[key] = time.monotonic() + max(30.0, ttl)
+
+
 _COMPLEX_REASONING_RE = re.compile(
-    r"(架构|设计方案|深入分析|对比分析|源码|排障|调试|为什么.*失败|推导|证明|算法|复杂度|"
-    r"重构|性能优化|数据库设计|sql|系统设计|权衡|trade[- ]?off|benchmark|debug|refactor|"
-    r"architecture|step[- ]by[- ]step|数学|方程|微积分|概率)",
+    r"(架构|设计方案|深入分析|对比分析|对比|分析|源码|排障|排查|调试|为什么|推导|证明|算法|复杂度|"
+    r"重构|性能优化|优化|数据库设计|sql|系统设计|权衡|方案|规划|计划|总结|调研|研究|评估|代码|脚本|函数|实现|修复|"
+    r"trade[- ]?off|benchmark|debug|refactor|architecture|step[- ]by[- ]step|数学|方程|微积分|概率)",
+    re.IGNORECASE,
+)
+_SIMPLE_FACTUAL_RE = re.compile(
+    r"(哪天发布|什么时候发布|发布日期|首都是哪|面积是多少|人口是多少|星期几|礼拜几|现在几点|几号|是谁|英文怎么说|怎么拼|"
+    r"\b(?:when was .* released|capital of|what day is|what time is)\b)",
     re.IGNORECASE,
 )
 
@@ -333,6 +424,10 @@ class ModelRouter:
     @staticmethod
     def is_unsupported_thinking_param_error(exc: Exception) -> bool:
         msg = str(exc).lower()
+        # DeepSeek / OpenAI-compatible 400 about missing `reasoning_content` in assistant tool-call
+        # messages is a message-format issue, NOT an unsupported thinking parameter — never blacklist!
+        if "reasoning_content" in msg and "missing" in msg:
+            return False
         param_hit = any(k in msg for k in ("thinking", "enable_thinking", "reasoning_effort", "extra_body"))
         reject_hit = any(k in msg for k in ("unknown", "unsupported", "invalid", "unrecognized", "extra_forbidden", "400", "422"))
         return param_hit and reject_hit
@@ -498,26 +593,33 @@ class ModelRouter:
 
         msgs = messages or []
         if has_images or self._has_image_content(msgs):
-            ep = self.endpoint_for("vision")
-            return False, ("vision" if (ep.model and ep.supports_vision) else "default"), "multimodal_image"
+            if self.settings.llm_vision_model.strip():
+                ep = self.endpoint_for("vision")
+                return False, ("vision" if (ep.model and ep.supports_vision) else "default"), "multimodal_image"
+            return True, "default", "multimodal_image_thinking"
         if self._has_native_file_content(msgs):
-            return False, "default", "multimodal_native_file"
+            return True, "default", "multimodal_native_file_thinking"
 
         user_text = self._last_user_text(msgs)
         if not user_text:
             return False, "default", "empty_input"
 
         low = user_text.lower().strip("!！。.~～ ")
-        if low in _TRIVIAL_GREETINGS or (len(low) <= 8 and "?" not in low and "？" not in low):
+        if low in _TRIVIAL_GREETINGS or (
+            len(low) <= 8 and "?" not in low and "？" not in low and not _COMPLEX_REASONING_RE.search(user_text)
+        ):
             return False, ("fast" if self.settings.llm_fast_model.strip() else "default"), "trivial_query"
 
-        # Zero-latency deterministic complexity heuristic (eliminates 6s TTFT probe overhead;
-        # the agent can still escalate mid-turn via `request_deep_thinking`).
+        thinking_route = "reasoning" if self.settings.llm_reasoning_model.strip() else "default"
         if len(user_text) >= 180 or "```" in user_text or _COMPLEX_REASONING_RE.search(user_text):
-            route = "reasoning" if self.settings.llm_reasoning_model.strip() else "default"
-            return True, route, "heuristic_complex_thinking"
+            return True, thinking_route, "heuristic_complex_thinking"
 
-        return False, "default", "heuristic_direct"
+        if len(user_text) <= 36 and "\n" not in user_text and _SIMPLE_FACTUAL_RE.search(user_text):
+            return False, "default", "heuristic_direct"
+
+        # Substantive user requests default to thinking enabled so the assistant reasons through
+        # multi-step problems, tool choices, and answer structure instead of replying blindly.
+        return True, thinking_route, "auto_thinking"
 
     def fallback_chain(self, route: str) -> list[ModelEndpoint]:
         order_map = {

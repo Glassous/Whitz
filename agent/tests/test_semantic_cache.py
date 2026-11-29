@@ -77,13 +77,14 @@ async def test_semantic_cache_bypass_and_epoch_invalidation() -> None:
         original_tokens=300,
     )
 
-    # Realtime query, attachments, PII, and deictic follow-ups must bypass
+    # Realtime query, attachments, PII, and multi-turn conversations must bypass
     assert (await cache.lookup(user_id="u1", query="今天最新的 AI 新闻有哪些？")).hit_type == "bypass"
     assert (await cache.lookup(user_id="u1", query="解释 FastAPI 依赖注入的工作机制", has_attachments=True)).hit_type == "bypass"
     assert (await cache.lookup(user_id="u1", query="解释 FastAPI 依赖注入的工作机制", has_pii=True)).hit_type == "bypass"
     assert (await cache.lookup(user_id="u1", query="请继续展开说说上面那个", history_len=2)).hit_type == "bypass"
+    assert (await cache.lookup(user_id="u1", query="解释 FastAPI 依赖注入的工作机制", history_len=2)).hit_type == "bypass"
 
-    # Write-side-effect runs must not be cached
+    # Write-side-effect and dynamic tool runs must not be cached
     not_stored = await cache.store_response(
         user_id="u1",
         query="帮我把报告写入工作区文件",
@@ -91,6 +92,28 @@ async def test_semantic_cache_bypass_and_epoch_invalidation() -> None:
         tool_events=[{"tool": "write_workspace_file", "status": "completed"}],
     )
     assert not_stored is False
+    not_stored_search = await cache.store_response(
+        user_id="u1",
+        query="检索我的笔记关于部署步骤",
+        response_text="已找到。",
+        tool_events=[{"tool": "knowledge_search", "status": "completed"}],
+    )
+    assert not_stored_search is False
+
+    # Reasoning and plan metadata round-trip cleanly on cache hits
+    await cache.store_response(
+        user_id="u1",
+        query="简述 CAP 定理",
+        response_text="一致性、可用性、分区容错性不可兼得。",
+        model_route="auto",
+        original_tokens=200,
+        reasoning=[{"step": None, "title": "", "text": "拆解 C/A/P 三个性质"}],
+        plan={"items": [{"id": "1", "content": "解释 CAP", "status": "completed"}]},
+    )
+    cap_hit = await cache.lookup(user_id="u1", query="简述 CAP 定理", model_route="auto")
+    assert cap_hit.hit is True and cap_hit.entry is not None
+    assert cap_hit.entry.reasoning == [{"step": None, "title": "", "text": "拆解 C/A/P 三个性质"}]
+    assert cap_hit.entry.plan == {"items": [{"id": "1", "content": "解释 CAP", "status": "completed"}]}
 
     # Epoch invalidation clears visibility immediately
     assert (await cache.lookup(user_id="u1", query="解释 FastAPI 依赖注入的工作机制", model_route="default")).hit is True

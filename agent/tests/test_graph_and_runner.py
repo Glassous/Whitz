@@ -394,6 +394,7 @@ async def test_time_injection_message_hygiene_and_thinking_escalation(monkeypatc
             "conversation_id": str(uuid.uuid4()),
             "user_id": str(uuid.uuid4()),
             "input": "请核查这个复杂问题",
+            "model_route": "default",
             "timezone": "Asia/Shanghai",
         },
         redis=redis,
@@ -403,6 +404,61 @@ async def test_time_injection_message_hygiene_and_thinking_escalation(monkeypatc
     assert meta["status"] == "completed"
     assert seen_thinking == [False, True]
     assert "深度推演" in meta["output"]
+
+
+@pytest.mark.asyncio
+async def test_inline_think_tags_and_non_streamed_reasoning_captured(monkeypatch):
+    # 1. Incremental <think>...</think> splitter handles arbitrary chunk boundaries
+    splitter = runner._ThinkStreamSplitter()
+    chunks = ["<th", "ink>\n先分析需求", "，再验证方案</thi", "nk>\n\n最终回复内容。"]
+    out_text: list[str] = []
+    out_reason: list[str] = []
+    for ch in chunks:
+        t, r = splitter.feed(ch)
+        if t:
+            out_text.append(t)
+        if r:
+            out_reason.append(r)
+    t_end, r_end = splitter.feed("", flush=True)
+    if t_end:
+        out_text.append(t_end)
+    if r_end:
+        out_reason.append(r_end)
+    assert "".join(out_reason) == "先分析需求，再验证方案"
+    assert "".join(out_text) == "最终回复内容。"
+
+    # 2. Non-streamed AIMessage with reasoning_content still emits reasoning.delta and persists meta["reasoning"]
+    redis = FakeRedis()
+    checkpointer = InMemorySaver()
+    scripted = ScriptedChatModel(
+        responses=[
+            AIMessage(
+                content="这是最终结论。",
+                additional_kwargs={"reasoning_content": "先检查配置，再核对流式输出路径。"},
+            )
+        ]
+    )
+    monkeypatch.setattr(runner, "ModelRouter", lambda *a, **kw: FakeRouter(scripted))
+
+    run_id = uuid.uuid4().hex
+    meta = await runner.execute_run(
+        run_id,
+        {
+            "thread_id": "thread-nonstream-reason",
+            "conversation_id": str(uuid.uuid4()),
+            "user_id": str(uuid.uuid4()),
+            "input": "帮我排查一下为什么没有思考步骤",
+            "memory_enabled": False,
+        },
+        redis=redis,
+        checkpointer=checkpointer,
+        settings=AgentSettings(internal_mcp_base_url=""),
+    )
+    assert meta["status"] == "completed"
+    assert meta["output"] == "这是最终结论。"
+    assert meta["reasoning"] and "先检查配置" in meta["reasoning"][0]["text"]
+    events = [(fields["event"], json.loads(fields["data"])) for _, fields in redis.streams[runner.events_key(run_id)]]
+    assert any(ev == "reasoning.delta" and "先检查配置" in data.get("text", "") for ev, data in events)
 
 
 @pytest.mark.asyncio

@@ -1520,6 +1520,7 @@ async def _launch_supervised_turn(
     run_slot: str | None = None,
     idempotency_key: str | None = None,
     allow_hitl: bool = True,
+    bypass_cache: bool = False,
     scheduled_run_id: uuid.UUID | None = None,
 ) -> tuple[run_supervisor.SupervisedRun, asyncio.Queue[dict[str, Any] | None], str]:
     initial_mem_ids = {item["id"] for item in await memory_service.list_pending(db, user.id)}
@@ -1555,6 +1556,7 @@ async def _launch_supervised_turn(
         allow_hitl=allow_hitl,
         max_tool_iterations=max_tool_iterations,
         rag_scope=rag_scope,
+        bypass_cache=bypass_cache,
         idempotency_key=idempotency_key or uuid.uuid4().hex,
     )
     run_id = str(run.get("run_id") or run.get("id"))
@@ -1909,6 +1911,7 @@ async def stream_regenerate(
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
                 run_slot=run_slot,
+                bypass_cache=True,
                 idempotency_key=idempotency_key,
             )
             run_slot_handed_off = True
@@ -2122,6 +2125,7 @@ async def stream_edit(
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
                 run_slot=run_slot,
+                bypass_cache=True,
                 idempotency_key=idempotency_key,
             )
             run_slot_handed_off = True
