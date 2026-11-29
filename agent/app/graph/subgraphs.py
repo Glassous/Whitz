@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -21,42 +22,18 @@ from app.core.multimodal import (
     unwrap_mcp_text_result,
     upgrade_messages_images_to_base64,
 )
+from app.graph.specialists import get_specialist_profile, select_specialist_tools
 from app.graph.state import SubagentState
 from app.tools import parse_tool_error
-from app.tools.builtin_tools import (
-    http_request,
-    knowledge_search,
-    memory_list,
-    memory_search,
-    search_chat_history,
-    skill_view,
-    web_extract,
-    web_search,
-)
 
 logger = logging.getLogger("whitz.agent.subgraphs")
 
 MAX_SUBAGENT_ITERATIONS = 8
+_EXEC_PROPOSAL_RE = re.compile(r"```execute_proposal\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
-_RESEARCHER_ALLOWED_MCP = frozenset(
-    {
-        "list_workspace_files",
-        "inspect_workspace_file",
-        "read_workspace_file",
-        "search_workspace_files",
-        "list_user_skills",
-    }
-)
-_CODER_ALLOWED_MCP = frozenset(
-    {
-        "list_workspace_files",
-        "inspect_workspace_file",
-        "read_workspace_file",
-        "search_workspace_files",
-        "write_workspace_file",
-        "edit_workspace_file",
-    }
-)
+
+def _select_subagent_tools(role: str, config: RunnableConfig) -> list[BaseTool]:
+    return select_specialist_tools(role, config)
 
 
 def _merge_usage(acc: dict[str, int] | None, msg: AIMessage) -> dict[str, int]:
@@ -67,25 +44,6 @@ def _merge_usage(acc: dict[str, int] | None, msg: AIMessage) -> dict[str, int]:
         merged["completion_tokens"] += int(meta.get("output_tokens") or meta.get("completion_tokens") or 0)
         merged["total_tokens"] += int(meta.get("total_tokens") or 0)
     return merged
-
-
-def _select_subagent_tools(role: str, config: RunnableConfig) -> list[BaseTool]:
-    cfg = dict(config.get("configurable") or {})
-    mcp_tools: list[BaseTool] = list(cfg.get("mcp_tools") or [])
-    allowed_mcp = _CODER_ALLOWED_MCP if role == "coder" else _RESEARCHER_ALLOWED_MCP
-    base: list[BaseTool] = [
-        knowledge_search,
-        web_search,
-        web_extract,
-        http_request,
-        skill_view,
-    ]
-    if role != "coder":
-        base.extend([memory_search, memory_list, search_chat_history])
-    for t in mcp_tools:
-        if t.name in allowed_mcp:
-            base.append(t)
-    return base
 
 
 def _emit_subagent_tool_event(payload: dict[str, Any]) -> None:
@@ -102,6 +60,55 @@ def _clip_tool_str(value: Any, limit: int) -> Any:
     if isinstance(value, str) and len(value) > limit:
         return value[:limit] + "\n... [truncated]"
     return value
+
+
+def _extract_subagent_artifacts(messages: list[Any]) -> list[dict[str, Any]]:
+    artifacts: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for msg in messages:
+        if not isinstance(msg, ToolMessage):
+            continue
+        if getattr(msg, "name", "") not in ("write_workspace_file", "edit_workspace_file"):
+            continue
+        if not isinstance(msg.content, str):
+            continue
+        try:
+            parsed = json.loads(msg.content)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(parsed, dict) or parsed.get("error"):
+            continue
+        fid = str(parsed.get("file_id") or "").strip()
+        if not fid or fid in seen_ids:
+            continue
+        seen_ids.add(fid)
+        artifacts.append(
+            {
+                "file_id": fid,
+                "filename": str(parsed.get("filename") or ""),
+                "action": str(getattr(msg, "name", "")),
+            }
+        )
+    return artifacts
+
+
+def _extract_proposed_code(text: str) -> dict[str, Any] | None:
+    if not text:
+        return None
+    m = _EXEC_PROPOSAL_RE.search(text)
+    if not m:
+        return None
+    try:
+        parsed = json.loads(m.group(1))
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(parsed, dict) or not str(parsed.get("code") or "").strip():
+        return None
+    return {
+        "language": str(parsed.get("language") or "python").strip() or "python",
+        "code": str(parsed.get("code") or ""),
+        "reason": str(parsed.get("reason") or "验证子智能体产出代码").strip(),
+    }
 
 
 async def _invoke_single_tool(
@@ -137,6 +144,25 @@ async def _invoke_single_tool(
             ),
             None,
         )
+
+    cfg_tool = dict(config.get("configurable") or {})
+    g_engine = cfg_tool.get("guardrail_engine")
+    if g_engine is not None and hasattr(g_engine, "inspect_tool_call"):
+        t_dec = g_engine.inspect_tool_call(name, args)
+        if not t_dec.allowed:
+            err_json = json.dumps(
+                {"error": t_dec.reason or f"工具 {name} 参数触发安全护栏拦截", "guardrail": t_dec.to_event_payload()},
+                ensure_ascii=False,
+            )
+            return (
+                ToolMessage(
+                    tool_call_id=call_id,
+                    name=name,
+                    content=err_json,
+                    status="error",
+                ),
+                None,
+            )
 
     _emit_subagent_tool_event(
         {
@@ -206,6 +232,17 @@ async def _invoke_single_tool(
                 )
         else:
             text = unwrap_mcp_text_result(res)
+            tool_meta = getattr(tool_obj, "metadata", None) or {}
+            if (
+                tool_meta.get("whitz_external_mcp")
+                and g_engine is not None
+                and hasattr(g_engine, "inspect_tool_output")
+            ):
+                out_dec = g_engine.inspect_tool_output(name, text)
+                if out_dec.matches:
+                    _emit_subagent_tool_event({"type": "guardrail.event", **out_dec.to_event_payload(), "tool": name})
+                text = out_dec.sanitized_text or text
+
         dur_ms = round((time.monotonic() - started) * 1000.0, 1)
         err = parse_tool_error(text, None)
         _emit_subagent_tool_event(
@@ -306,23 +343,21 @@ async def _invoke_tools_for_message(
 
 
 def _build_specialist_subgraph(role: str):
-    system_prompt = (
-        "你是 Whitz 的 Researcher 深度研究子智能体。专注于多跳检索工作区文档、记忆与联网信息，"
-        "提供准确、可验证、带引用出处的结构化研究结论。调用 `web_search` 时可根据查询对象自主选择 "
-        "`provider=\"bocha\"`（博查 AI 搜索，速度快，擅长国内/中文资料）或 `provider=\"tavily\"`（适合国外/英文资料）。"
-        if role == "researcher"
-        else "你是 Whitz 的 Coder 工程与数据分析子智能体。专注于阅读工作区数据/代码、编写高质量代码、"
-        "产出工作区文件并给出清晰实现说明（如需沙箱运行请在结论中附上建议执行的代码）。调用 `web_search` 时"
-        "可根据资料来源自主选择 `provider=\"bocha\"`（国内/中文）或 `provider=\"tavily\"`（海外/英文）。"
-    )
-    task_hint = "code" if role == "coder" else "research"
+    profile = get_specialist_profile(role)
+    resolved_role = profile.role
+    system_prompt = profile.system_prompt
+    task_hint = profile.task_hint
+    default_max_iters = profile.max_iterations
 
     async def worker_node(state: SubagentState, config: RunnableConfig) -> dict[str, Any]:
         cfg = dict(config.get("configurable") or {})
         router: ModelRouter = cfg.get("model_router") or ModelRouter()
         settings = get_settings()
-        max_iters = max(1, int(state.get("max_iterations") or cfg.get("max_subagent_iterations") or MAX_SUBAGENT_ITERATIONS))
-        tools = _select_subagent_tools(role, config)
+        max_iters = max(
+            1,
+            int(state.get("max_iterations") or cfg.get("max_subagent_iterations") or default_max_iters),
+        )
+        tools = _select_subagent_tools(resolved_role, config)
         orig_messages = list(state.get("messages") or [])
         seed_added = not orig_messages
         if seed_added:
@@ -420,12 +455,12 @@ def _build_specialist_subgraph(role: str):
         last_msg = messages[-1] if messages else None
         if not isinstance(last_msg, AIMessage) or not last_msg.tool_calls:
             return {}
-        tools = _select_subagent_tools(role, config)
+        tools = _select_subagent_tools(resolved_role, config)
         tool_msgs = await _invoke_tools_for_message(
             last_msg,
             tools,
             config,
-            subagent_role=role,
+            subagent_role=resolved_role,
             parent_call_id=str(state.get("parent_call_id") or ""),
         )
         return {"messages": tool_msgs}
@@ -433,10 +468,7 @@ def _build_specialist_subgraph(role: str):
     async def synthesizer_node(state: SubagentState, config: RunnableConfig) -> dict[str, Any]:
         messages = list(state.get("messages") or [])
         last_msg = messages[-1] if messages else None
-        hit_iter_cap = (
-            isinstance(last_msg, AIMessage)
-            and bool(getattr(last_msg, "tool_calls", None))
-        )
+        hit_iter_cap = isinstance(last_msg, AIMessage) and bool(getattr(last_msg, "tool_calls", None))
         final_text = ""
         if not hit_iter_cap:
             for msg in reversed(messages):
@@ -445,16 +477,14 @@ def _build_specialist_subgraph(role: str):
                     break
 
         usage = dict(state.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
-        # If max_iterations was exhausted mid-tool-calling (or worker returned no final text),
-        # perform ONE tool-free LLM synthesis pass so gathered tool results are never discarded!
         if not final_text and messages:
             cfg = dict(config.get("configurable") or {})
             router: ModelRouter | None = cfg.get("model_router")
             if router is not None:
                 try:
-                    # Strip trailing unanswered tool-call AIMessage before synthesizing
                     clean_msgs = [
-                        m for m in messages
+                        m
+                        for m in messages
                         if not (isinstance(m, AIMessage) and getattr(m, "tool_calls", None) and m is last_msg)
                     ]
                     clean_msgs.append(
@@ -483,13 +513,21 @@ def _build_specialist_subgraph(role: str):
                     break
         if not final_text:
             final_text = "子智能体已完成检索但未生成文本结论。"
-        return {"result": final_text, "usage": usage}
+
+        artifacts = _extract_subagent_artifacts(messages)
+        proposed_code = _extract_proposed_code(final_text) if profile.allow_sandbox_proposal else None
+        return {
+            "result": final_text,
+            "artifacts": artifacts,
+            "proposed_code": proposed_code,
+            "usage": usage,
+        }
 
     def route_worker(state: SubagentState) -> str:
         messages = list(state.get("messages") or [])
         last_msg = messages[-1] if messages else None
         iterations = int(state.get("iterations") or 0)
-        max_iters = max(1, int(state.get("max_iterations") or MAX_SUBAGENT_ITERATIONS))
+        max_iters = max(1, int(state.get("max_iterations") or default_max_iters))
         if isinstance(last_msg, AIMessage) and last_msg.tool_calls and iterations < max_iters:
             return "tools"
         return "synthesizer"
@@ -505,9 +543,17 @@ def _build_specialist_subgraph(role: str):
     return graph.compile()
 
 
+def build_specialist_subgraph(role: str):
+    return _build_specialist_subgraph(role)
+
+
 def build_researcher_subgraph():
     return _build_specialist_subgraph("researcher")
 
 
 def build_coder_subgraph():
     return _build_specialist_subgraph("coder")
+
+
+def build_reviewer_subgraph():
+    return _build_specialist_subgraph("reviewer")

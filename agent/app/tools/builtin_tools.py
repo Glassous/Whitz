@@ -993,8 +993,8 @@ async def delegate_subtask(
     task: str,
     context: str = "",
 ) -> str:
-    """将复杂子任务委派给专用子智能体（role='researcher' 深度检索汇总，或 role='coder' 分析与代码设计）。"""
-    # Handled inside subagent node invoking Researcher / Coder subgraph.
+    """将复杂子任务委派给专用子智能体（role='researcher' 深度检索汇总，'coder' 分析、文件修改与代码设计，'reviewer' 独立核查代码或事实一致性）。"""
+    # Handled inside subagent node invoking Specialist subgraph.
     return json.dumps({"role": role, "task": task, "context": context}, ensure_ascii=False)
 
 

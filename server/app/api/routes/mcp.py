@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 from app.db.session import get_db
-from app.services import mcp_files, mcp_schedules, mcp_skills
+from app.services import external_mcp, mcp_files, mcp_schedules, mcp_skills
 
 router = APIRouter(prefix="/api/internal/mcp", tags=["internal-mcp"])
 
@@ -196,3 +196,15 @@ async def mcp_schedules_get():
 @router.delete("/schedules")
 async def mcp_schedules_delete():
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/external-configs")
+async def mcp_external_configs(
+    authorization: str | None = Header(default=None),
+    x_whitz_profile: str | None = Header(default=None),
+    x_whitz_namespace: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _authenticate_namespace(db, authorization, x_whitz_namespace or x_whitz_profile)
+    configs = await external_mcp.resolve_runtime_configs_for_user(db, user)
+    return {"servers": configs}

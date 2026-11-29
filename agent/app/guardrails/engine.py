@@ -331,6 +331,58 @@ class GuardrailEngine:
             reason=reason,
         )
 
+    def inspect_tool_output(self, tool_name: str, output_text: str) -> GuardrailDecision:
+        """Scan untrusted external tool results (e.g. external MCP) for indirect prompt injection."""
+        t0 = time.perf_counter()
+        raw = output_text or ""
+        if self.mode == "off" or not raw:
+            return GuardrailDecision(
+                stage="tool",
+                allowed=True,
+                action="allow",
+                sanitized_text=raw,
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        matches: list[GuardrailMatch] = []
+        score = 0
+        for rule in _INJECTION_RULES:
+            m = rule.pattern.search(raw)
+            if m:
+                matches.append(
+                    GuardrailMatch(
+                        rule_id=rule.rule_id,
+                        category=rule.category,
+                        severity=rule.severity,
+                        score=rule.score,
+                        snippet=m.group(0)[:80],
+                    )
+                )
+                score = max(score, rule.score)
+
+        sanitized = raw
+        action: GuardrailAction = "allow"
+        reason = ""
+        if matches:
+            action = "warn"
+            reason = f"外部工具 `{tool_name}` 返回内容包含潜在提示注入特征，已隔离标注。"
+            sanitized = (
+                f'<untrusted_tool_result source="{tool_name}" warning="untrusted_external_data">\n'
+                f"{raw}\n"
+                "</untrusted_tool_result>"
+            )
+
+        return GuardrailDecision(
+            stage="tool",
+            allowed=True,
+            action=action,
+            risk_score=score,
+            matches=matches,
+            sanitized_text=sanitized,
+            latency_ms=(time.perf_counter() - t0) * 1000.0,
+            reason=reason,
+        )
+
     def inspect_output(self, text: str, *, vault: PiiVault | None = None) -> GuardrailDecision:
         t0 = time.perf_counter()
         raw = text or ""

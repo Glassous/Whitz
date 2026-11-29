@@ -1103,3 +1103,41 @@ class AiPostPendingInteraction(Base):
     tokens_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserMcpServer(Base):
+    """Per-user configured external Remote MCP server (Streamable HTTP / SSE)."""
+
+    __tablename__ = "user_mcp_servers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "slug", name="uq_user_mcp_servers_user_slug"),
+        Index("ix_user_mcp_servers_user_enabled", "user_id", "enabled"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    slug: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    transport: Mapped[str] = mapped_column(String(24), default="streamable_http", server_default="streamable_http")
+    url: Mapped[str] = mapped_column(String(1024))
+    auth_type: Mapped[str] = mapped_column(String(24), default="none", server_default="none")
+    encrypted_credentials: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credential_hint: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    cached_tools_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    disabled_tools_json: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    hitl_tools_json: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    last_status: Mapped[str] = mapped_column(String(24), default="configured", server_default="configured")
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

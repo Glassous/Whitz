@@ -158,6 +158,8 @@ class Settings(BaseSettings):
     file_parse_cache_max_mb: int = 32
 
     internal_mcp_base_url: str = "http://server:8000"
+    mcp_encryption_key: str = ""
+    external_mcp_probe_timeout_seconds: float = 8.0
 
     # ===== 桌面端 =====
     desktop_origins: str = "app://whitz,http://localhost:5174"

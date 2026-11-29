@@ -15,13 +15,14 @@ import PersonaEditor from "../components/settings/PersonaEditor.vue";
 import MembershipPanel from "../components/settings/MembershipPanel.vue";
 import MemoryPanel from "../components/settings/MemoryPanel.vue";
 import SkillsPanel from "../components/settings/SkillsPanel.vue";
+import McpServersPanel from "../components/settings/McpServersPanel.vue";
 import LibraryPanel from "../components/settings/LibraryPanel.vue";
 import DevicesPanel from "../components/settings/DevicesPanel.vue";
 import FeedbackPanel from "../components/settings/FeedbackPanel.vue";
 import AvatarCropModal from "../components/settings/AvatarCropModal.vue";
 import AssistantProfileModal from "../components/chat/AssistantProfileModal.vue";
 
-type SettingsTab = "profile" | "library" | "memory" | "skills" | "membership" | "persona" | "devices" | "feedback";
+type SettingsTab = "profile" | "library" | "memory" | "skills" | "mcp" | "membership" | "persona" | "devices" | "feedback";
 type SettingsPage = SettingsTab | "password";
 
 const VALID_TABS: readonly SettingsTab[] = [
@@ -29,6 +30,7 @@ const VALID_TABS: readonly SettingsTab[] = [
   "library",
   "memory",
   "skills",
+  "mcp",
   "membership",
   "persona",
   "devices",
@@ -138,6 +140,7 @@ const navItems: { key: SettingsTab; label: string; desc: string }[] = [
   { key: "library", label: "资料库", desc: "统一管理全部聊天文件与 AI 产出" },
   { key: "memory", label: "长期记忆", desc: "记忆开关、待确认与条目管理" },
   { key: "skills", label: "技能管理", desc: "内置、自定义与 GitHub 技能" },
+  { key: "mcp", label: "外部 MCP", desc: "接入远程 HTTP/SSE MCP 工具与审批策略" },
   { key: "membership", label: "会员与额度", desc: "当前档位、用量与兑换码" },
   { key: "persona", label: "专属助手", desc: "助手头像、昵称与人设风格" },
   { key: "devices", label: "登录设备", desc: "管理活跃会话与设备安全" },
@@ -1318,6 +1321,15 @@ async function disableProfileContext() {
             <p class="mt-1 text-[13.5px] text-fg-muted">管理内置技能、编写自定义技能，或从 GitHub 仓库预览并安全安装技能。</p>
           </div>
           <SkillsPanel />
+        </div>
+
+        <!-- Page 4.5: External Remote MCP -->
+        <div v-else-if="activePage === 'mcp'" class="w-full space-y-5">
+          <div class="hidden md:block">
+            <h1 class="text-[20px] font-semibold tracking-tight text-fg">外部 MCP 服务</h1>
+            <p class="mt-1 text-[13.5px] text-fg-muted">接入外部 Remote MCP 工具并配置单工具人工审批策略。</p>
+          </div>
+          <McpServersPanel />
         </div>
 
         <!-- Page 5: Membership -->

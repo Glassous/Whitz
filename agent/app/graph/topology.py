@@ -43,7 +43,7 @@ GRAPH_NODES: list[dict[str, Any]] = [
         "label": "子智能体协作",
         "type": "subgraph",
         "kind": "subgraph",
-        "description": "Researcher（深度检索）与 Coder（分析/沙箱编程）子图",
+        "description": "Researcher（深度检索）、Coder（分析/代码产出）与 Reviewer（独立核查）子图",
     },
     {
         "id": "memory_extractor",
@@ -84,7 +84,13 @@ SUBGRAPHS: list[dict[str, Any]] = [
         "id": "coder",
         "label": "Coder 子图",
         "nodes": ["worker", "tools", "synthesizer"],
-        "description": "工作区文件读写、数据分析与代码产出（代码执行由主图 HITL 审批门保护）",
+        "description": "工作区文件读写、数据分析与代码产出，支持回传待审批验证代码交由主图 HITL 执行",
+    },
+    {
+        "id": "reviewer",
+        "label": "Reviewer 子图",
+        "nodes": ["worker", "tools", "synthesizer"],
+        "description": "独立核查高风险代码、引用一致性与事实结论",
     },
 ]
 

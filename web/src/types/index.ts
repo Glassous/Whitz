@@ -774,3 +774,38 @@ export interface PostDiscussResponse {
   conversation_id: string;
   prefill_prompt: string;
 }
+
+export interface McpToolSchema {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  read_only_hint: boolean;
+  destructive_hint: boolean;
+}
+
+export interface UserMcpServer {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  transport: "streamable_http" | "sse" | string;
+  url: string;
+  auth_type: "none" | "bearer" | "headers" | string;
+  has_credentials: boolean;
+  credential_hint?: string | null;
+  enabled: boolean;
+  tools: McpToolSchema[];
+  disabled_tools: string[];
+  hitl_tools: string[];
+  last_status: "connected" | "failed" | "configured" | string;
+  last_error?: string | null;
+  last_synced_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface UserMcpProbeResult {
+  ok: boolean;
+  tools: McpToolSchema[];
+  error?: string | null;
+}

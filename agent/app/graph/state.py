@@ -51,6 +51,8 @@ class AgentState(TypedDict, total=False):
     memory_extracted: bool
     guardrail_events: list[dict[str, Any]]
     cache_meta: dict[str, Any]
+    dynamic_hitl_tools: list[str]
+    external_mcp_summary: list[dict[str, Any]]
     final_output: str
 
 
@@ -61,6 +63,8 @@ class SubagentState(TypedDict, total=False):
     task: str
     context: str
     result: str
+    artifacts: list[dict[str, Any]]
+    proposed_code: dict[str, Any] | None
     iterations: int
     max_iterations: int
     usage: dict[str, int]

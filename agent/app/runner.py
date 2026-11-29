@@ -42,7 +42,7 @@ from app.memory.store import MemoryManager
 from app.rag.citations import CitationRegistry
 from app.rag.hybrid_retriever import HybridRetriever
 from app.tools import parse_tool_error
-from app.tools.mcp_client import load_whitz_mcp_tools
+from app.tools.mcp_client import McpLoadResult, load_all_mcp_tools, load_whitz_mcp_tools
 from app.tools.sandbox import get_sandbox_executor
 
 logger = logging.getLogger("whitz.agent.runner")
@@ -378,19 +378,29 @@ async def _build_runtime_config(
     settings: AgentSettings,
     initial_citations: list[dict[str, Any]] | None = None,
     preloaded_mcp_tools: list[Any] | None = None,
+    preloaded_mcp_result: McpLoadResult | None = None,
 ) -> dict[str, Any]:
     agent_namespace = str(payload.get("agent_namespace") or "")
     agent_api_key = str(payload.get("agent_api_key") or "") or await load_run_secret(redis, run_id)
-    if preloaded_mcp_tools is not None:
+    dynamic_hitl_tools: list[str] = []
+    external_mcp_summary: list[dict[str, Any]] = []
+    if preloaded_mcp_result is not None:
+        mcp_tools = list(preloaded_mcp_result.tools)
+        dynamic_hitl_tools = list(preloaded_mcp_result.hitl_tools)
+        external_mcp_summary = list(preloaded_mcp_result.external_summary)
+    elif preloaded_mcp_tools is not None:
         mcp_tools = list(preloaded_mcp_tools)
     else:
         mcp_tools = []
         if agent_namespace and agent_api_key and settings.internal_mcp_base_url.strip():
-            mcp_tools = await load_whitz_mcp_tools(
+            mcp_res = await load_all_mcp_tools(
                 internal_mcp_base_url=settings.internal_mcp_base_url,
                 agent_namespace=agent_namespace,
                 agent_api_key=agent_api_key,
             )
+            mcp_tools = list(mcp_res.tools)
+            dynamic_hitl_tools = list(mcp_res.hitl_tools)
+            external_mcp_summary = list(mcp_res.external_summary)
 
     emb_client = EmbeddingClient(settings=settings, redis_client=redis)
     rerank_client = RerankClient(settings=settings, redis_client=redis)
@@ -460,6 +470,8 @@ async def _build_runtime_config(
             "timezone": str(payload.get("timezone") or "Asia/Shanghai"),
             "skills_catalog": skills_catalog,
             "mcp_tools": mcp_tools,
+            "dynamic_hitl_tools": dynamic_hitl_tools,
+            "external_mcp_summary": external_mcp_summary,
             "model_router": model_router,
             "embedding_client": emb_client,
             "rerank_client": rerank_client,
@@ -1473,14 +1485,14 @@ async def execute_run(
             return meta
 
         # Parallelize Turn-0 MCP tool discovery & multimodal attachment hydration to slash TTFT!
-        async def _load_mcp() -> list[Any]:
+        async def _load_mcp() -> McpLoadResult:
             if agent_namespace and agent_api_key and s.internal_mcp_base_url.strip():
-                return await load_whitz_mcp_tools(
+                return await load_all_mcp_tools(
                     internal_mcp_base_url=s.internal_mcp_base_url,
                     agent_namespace=agent_namespace,
                     agent_api_key=agent_api_key,
                 )
-            return []
+            return McpLoadResult()
 
         async def _hydrate_media() -> HydratedTurnMedia | None:
             if not attached_fids:
@@ -1517,7 +1529,7 @@ async def execute_run(
             pool=pool,
             store=store,
             settings=s,
-            preloaded_mcp_tools=preloaded_mcp,
+            preloaded_mcp_result=preloaded_mcp,
         )
         graph = compiled_graph if compiled_graph is not None else build_agent_graph(checkpointer=checkpointer, store=store)
         graph_input = {
@@ -1549,6 +1561,8 @@ async def execute_run(
             "max_tool_iterations": max(1, int(payload.get("max_tool_iterations") or DEFAULT_MAX_TOOL_ITERATIONS)),
             "requested_route": str(payload.get("model_route") or "auto"),
             "rag_scope": dict(payload.get("rag_scope") or {}) if isinstance(payload.get("rag_scope"), dict) else {},
+            "dynamic_hitl_tools": list(preloaded_mcp.hitl_tools),
+            "external_mcp_summary": list(preloaded_mcp.external_summary),
             "async_memory_extract": bool(async_memory_extract),
         }
         await _stream_graph(
