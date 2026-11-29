@@ -28,14 +28,14 @@ class NetworkModule(
             runBlocking { authManager.refreshOnce() }
         }
 
-        val reqWithAuth = original.withBearer(storage.accessToken)
+        val reqWithAuth = original.withAuthAndSignature(isAuthPath)
         var response = chain.proceed(reqWithAuth)
 
         if (response.code == 401 && !isAuthPath) {
             response.close()
             val result = runBlocking { authManager.refreshOnce(force = true) }
             if (result == RefreshResult.OK) {
-                val retryReq = original.withBearer(storage.accessToken)
+                val retryReq = original.withAuthAndSignature(isAuthPath)
                 response = chain.proceed(retryReq)
             } else if (result == RefreshResult.UNAUTHORIZED) {
                 authManager.forceLogout(LogoutReason.EXPIRED)
@@ -86,10 +86,24 @@ class NetworkModule(
 
     val sseClient: SseClient = SseClient(sseOkHttpClient, authManager)
 
-    private fun Request.withBearer(token: String?): Request {
-        if (token.isNullOrBlank()) return this
-        return newBuilder()
-            .header("Authorization", "Bearer $token")
-            .build()
+    private fun Request.withAuthAndSignature(isAuthPath: Boolean): Request {
+        val builder = newBuilder()
+        val token = storage.accessToken
+        if (!token.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        val bodyBytes = if (isAuthPath) ByteArray(0) else RequestSigner.readBodyBytes(this)
+        val signed = RequestSigner.signedHeaders(
+            storage = storage,
+            method = method,
+            encodedPath = url.encodedPath,
+            bodyBytes = bodyBytes,
+        )
+        signed.forEach { (k, v) ->
+            if (!isAuthPath || (k == "User-Agent" || k == "X-Whitz-Client")) {
+                builder.header(k, v)
+            }
+        }
+        return builder.build()
     }
 }

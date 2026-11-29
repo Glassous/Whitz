@@ -159,7 +159,13 @@ class Settings(BaseSettings):
 
     internal_mcp_base_url: str = "http://server:8000"
     mcp_encryption_key: str = ""
+    llm_encryption_key: str = ""
     external_mcp_probe_timeout_seconds: float = 8.0
+
+    # ===== 安全加固与防 Curl =====
+    anti_curl_strict_mode: bool = True
+    request_signature_skew_seconds: int = 60
+    block_cli_user_agents: bool = True
 
     # ===== 桌面端 =====
     desktop_origins: str = "app://whitz,http://localhost:5174"

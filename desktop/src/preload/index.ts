@@ -86,7 +86,8 @@ const api: WorkApi = {
     resetPassword: (email, code, password) => invoke<void>(IPC.authResetPassword, email, code, password),
     refresh: () => invoke<AuthRefreshResult>(IPC.authRefresh),
     logout: () => invoke<void>(IPC.authLogout),
-    persist: (refreshToken, refreshExpiresIn) => invoke<void>(IPC.authPersist, refreshToken, refreshExpiresIn),
+    persist: (refreshToken, refreshExpiresIn, sessionSecret) =>
+      invoke<void>(IPC.authPersist, refreshToken, refreshExpiresIn, sessionSecret),
   },
 
   policy: {

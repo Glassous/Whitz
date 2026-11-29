@@ -79,6 +79,8 @@ async def record_run_telemetry(
     ttft_ms: int | None = None,
     duration_ms: int | None = None,
     error_code: str | None = None,
+    model_id: uuid.UUID | None = None,
+    credit_multiplier: float | None = None,
 ) -> None:
     eff_run_id = (run_id or assistant.run_id or "").strip() or str(assistant.id)
     payload = assistant.tool_payload if isinstance(assistant.tool_payload, dict) else {}
@@ -86,6 +88,12 @@ async def record_run_telemetry(
 
     route = str(runtime.get("route") or "auto").strip() or "auto"
     model_name = str(runtime.get("model") or "").strip()
+    eff_multiplier = max(0.01, float(credit_multiplier or runtime.get("credit_multiplier") or 1.0))
+    if model_id is None and runtime.get("model_id"):
+        try:
+            model_id = uuid.UUID(str(runtime["model_id"]))
+        except ValueError:
+            model_id = None
     eff_status = (status or assistant.status or "completed").strip() or "completed"
 
     prompt_tokens, completion_tokens, total_tokens = extract_token_breakdown(payload.get("usage"))
@@ -129,6 +137,8 @@ async def record_run_telemetry(
                 message_id=assistant.id,
                 model_route=route[:32],
                 model_name=model_name[:120],
+                model_id=model_id,
+                credit_multiplier=eff_multiplier,
                 status=eff_status[:24],
                 ttft_ms=ttft_ms,
                 duration_ms=duration_ms,

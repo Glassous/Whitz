@@ -23,6 +23,7 @@ from app.core.metrics import (
     AGENT_SEMANTIC_CACHE_REQUESTS_TOTAL,
     AGENT_SEMANTIC_CACHE_TOKENS_SAVED_TOTAL,
 )
+from app.core.model_catalog import CatalogEntry, fetch_catalog
 from app.core.models import EmbeddingClient, ModelRouter, RerankClient
 from app.guardrails import GuardrailEngine, PiiVault
 from app.core.multimodal import (
@@ -379,6 +380,7 @@ async def _build_runtime_config(
     initial_citations: list[dict[str, Any]] | None = None,
     preloaded_mcp_tools: list[Any] | None = None,
     preloaded_mcp_result: McpLoadResult | None = None,
+    catalog: list[CatalogEntry] | None = None,
 ) -> dict[str, Any]:
     agent_namespace = str(payload.get("agent_namespace") or "")
     agent_api_key = str(payload.get("agent_api_key") or "") or await load_run_secret(redis, run_id)
@@ -404,7 +406,15 @@ async def _build_runtime_config(
 
     emb_client = EmbeddingClient(settings=settings, redis_client=redis)
     rerank_client = RerankClient(settings=settings, redis_client=redis)
-    model_router = ModelRouter(settings=settings, redis_client=redis)
+    resolved_catalog = catalog if catalog is not None else await fetch_catalog(settings, redis)
+    model_router = ModelRouter(
+        settings=settings,
+        redis_client=redis,
+        catalog=resolved_catalog,
+        user_tier=str(payload.get("user_tier") or "free"),
+        requested_model_id=payload.get("model_id"),
+        allowed_model_ids=payload.get("allowed_model_ids"),
+    )
     hybrid_retriever = HybridRetriever(pool=pool, embedding_client=emb_client, rerank_client=rerank_client)
     citation_registry = CitationRegistry.from_serialized(initial_citations)
     raw_attachments = list(payload.get("attachments") or [])
@@ -593,6 +603,9 @@ class _CoalescedEmitter:
         usage: dict[str, int],
         route: str,
         model: str,
+        model_id: str | None = None,
+        model_slug: str | None = None,
+        credit_multiplier: float | None = None,
         force: bool = False,
     ) -> None:
         now = time.monotonic()
@@ -607,6 +620,12 @@ class _CoalescedEmitter:
             self.meta["usage"] = usage
             self.meta["route"] = route
             self.meta["model"] = model
+            if model_id:
+                self.meta["model_id"] = model_id
+            if model_slug:
+                self.meta["model_slug"] = model_slug
+            if credit_multiplier is not None:
+                self.meta["credit_multiplier"] = credit_multiplier
             self.meta["heartbeat_at"] = time.time()
             self.meta["worker_id"] = WORKER_ID
             await save_run_meta(self.redis, self.run_id, self.meta, ttl_seconds=self.meta_ttl)
@@ -730,12 +749,15 @@ async def _stream_graph(
     latest_usage: dict[str, int] = dict(meta.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
     selected_route = str(meta.get("route") or payload_route(meta))
     selected_model = str(meta.get("model") or "")
+    selected_model_id: str | None = str(meta.get("model_id") or "") or None
+    selected_model_slug: str | None = str(meta.get("model_slug") or "") or None
+    selected_multiplier: float = float(meta.get("credit_multiplier") or 1.0)
     called_memory_propose = bool(meta.get("called_memory_propose", False))
     think_splitter = _ThinkStreamSplitter()
     streamed_reasoning_in_call = False
 
     async def _run_loop() -> str:
-        nonlocal last_ai_text, latest_plan, latest_usage, selected_route, selected_model, called_memory_propose, latest_citations, streamed_reasoning_in_call
+        nonlocal last_ai_text, latest_plan, latest_usage, selected_route, selected_model, selected_model_id, selected_model_slug, selected_multiplier, called_memory_propose, latest_citations, streamed_reasoning_in_call
         async for raw_item in graph.astream(
             graph_input,
             config=config,
@@ -758,6 +780,12 @@ async def _stream_graph(
                             selected_route = str(chunk["route"])
                         if chunk.get("model"):
                             selected_model = str(chunk["model"])
+                        if chunk.get("model_id"):
+                            selected_model_id = str(chunk["model_id"])
+                        if chunk.get("model_slug"):
+                            selected_model_slug = str(chunk["model_slug"])
+                        if chunk.get("credit_multiplier") is not None:
+                            selected_multiplier = float(chunk["credit_multiplier"])
                         await emitter.emit(
                             "graph.node",
                             {
@@ -766,6 +794,9 @@ async def _stream_graph(
                                 "label": chunk.get("label") or NODE_LABELS.get(node_name, node_name),
                                 "route": selected_route or None,
                                 "model": selected_model or None,
+                                "model_id": selected_model_id,
+                                "model_slug": selected_model_slug,
+                                "credit_multiplier": selected_multiplier,
                                 "duration_ms": None,
                             },
                         )
@@ -1160,6 +1191,11 @@ async def _stream_graph(
         meta["pending_controls"] = []
         meta["route"] = selected_route
         meta["model"] = selected_model
+        if selected_model_id:
+            meta["model_id"] = selected_model_id
+        if selected_model_slug:
+            meta["model_slug"] = selected_model_slug
+        meta["credit_multiplier"] = selected_multiplier
         meta["called_memory_propose"] = called_memory_propose
         meta.pop("started_tools", None)
     await emitter.emit(
@@ -1171,6 +1207,11 @@ async def _stream_graph(
             "reasoning": reasoning_blocks,
             "citations": latest_citations or None,
             "rag_metrics": latest_rag_metrics or None,
+            "route": selected_route or None,
+            "model": selected_model or None,
+            "model_id": selected_model_id,
+            "model_slug": selected_model_slug,
+            "credit_multiplier": selected_multiplier,
         },
         force_ttl=True,
     )
@@ -1379,6 +1420,8 @@ async def execute_run(
         rag_scope_dict = dict(payload.get("rag_scope") or {}) if isinstance(payload.get("rag_scope"), dict) else {}
         history_list = payload.get("conversation_history") or payload.get("history") or []
         req_route = str(payload.get("model_route") or "auto")
+        req_model_id = str(payload.get("model_id") or "") or None
+        req_user_tier = str(payload.get("user_tier") or "free")
         scache = SemanticCache(
             store=RedisCacheStore(redis),
             embedding_client=EmbeddingClient(settings=s, redis_client=redis),
@@ -1391,6 +1434,8 @@ async def execute_run(
             user_id=meta["user_id"],
             query=input_text,
             model_route=req_route,
+            model_id=req_model_id,
+            user_tier=req_user_tier,
             rag_scope=rag_scope_dict,
             has_attachments=bool(attached_fids),
             has_images=any(isinstance(a, dict) and a.get("category") == "image" and a.get("attached") for a in raw_attachments),
@@ -1494,10 +1539,19 @@ async def execute_run(
                 )
             return McpLoadResult()
 
+        catalog = await fetch_catalog(s, redis)
+
         async def _hydrate_media() -> HydratedTurnMedia | None:
             if not attached_fids:
                 return None
-            probe_router = ModelRouter(settings=s, redis_client=redis)
+            probe_router = ModelRouter(
+                settings=s,
+                redis_client=redis,
+                catalog=catalog,
+                user_tier=req_user_tier,
+                requested_model_id=req_model_id,
+                allowed_model_ids=payload.get("allowed_model_ids"),
+            )
             target_ep = probe_router.endpoint_for("vision" if probe_router.endpoint_for("vision").model else "default")
             primary_ep = probe_router.endpoint_for("default")
             prefer_img_mode = (
@@ -1530,6 +1584,7 @@ async def execute_run(
             store=store,
             settings=s,
             preloaded_mcp_result=preloaded_mcp,
+            catalog=catalog,
         )
         graph = compiled_graph if compiled_graph is not None else build_agent_graph(checkpointer=checkpointer, store=store)
         graph_input = {
@@ -1599,6 +1654,8 @@ async def execute_run(
                     query=input_text,
                     response_text=str(meta.get("output") or ""),
                     model_route=req_route,
+                    model_id=req_model_id,
+                    user_tier=req_user_tier,
                     model_name=str(meta.get("model") or ""),
                     rag_scope=rag_scope_dict,
                     original_tokens=total_tok,

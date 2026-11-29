@@ -12,11 +12,14 @@ function newNonce(): string {
 export async function chatTicketHeaders(
   convId: string,
   action: TicketAction,
+  modelId?: string | null,
 ): Promise<Record<string, string>> {
   const nonce = newNonce();
+  const body: Record<string, unknown> = { action, nonce };
+  if (modelId) body.model_id = modelId;
   const res = await api.post<{ ticket: string; expires_in: number }>(
     `/conversations/${convId}/tickets`,
-    { action, nonce },
+    body,
   );
   return { "X-Chat-Ticket": res.ticket, "X-Chat-Nonce": nonce };
 }

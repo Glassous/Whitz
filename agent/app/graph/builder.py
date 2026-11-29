@@ -158,21 +158,34 @@ def _normalize_clarify_args(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _emit_node_running(node: str, *, route: str | None = None, model: str | None = None) -> None:
+def _emit_node_running(
+    node: str,
+    *,
+    route: str | None = None,
+    model: str | None = None,
+    model_id: str | None = None,
+    model_slug: str | None = None,
+    credit_multiplier: float | None = None,
+) -> None:
     try:
         from langgraph.config import get_stream_writer
 
         writer = get_stream_writer()
-        writer(
-            {
-                "type": "graph.node",
-                "node": node,
-                "status": "running",
-                "label": _NODE_LABELS.get(node, node),
-                "route": route,
-                "model": model,
-            }
-        )
+        payload: dict[str, Any] = {
+            "type": "graph.node",
+            "node": node,
+            "status": "running",
+            "label": _NODE_LABELS.get(node, node),
+            "route": route,
+            "model": model,
+        }
+        if model_id is not None:
+            payload["model_id"] = model_id
+        if model_slug is not None:
+            payload["model_slug"] = model_slug
+        if credit_multiplier is not None:
+            payload["credit_multiplier"] = credit_multiplier
+        writer(payload)
     except Exception:
         pass
 
@@ -874,8 +887,11 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         first_ep = candidates[0] if candidates else None
         _emit_node_running(
             "agent",
-            route=first_ep.route if first_ep else None,
-            model=first_ep.model if first_ep else None,
+            route=getattr(first_ep, "route", None) if first_ep else None,
+            model=getattr(first_ep, "model", None) if first_ep else None,
+            model_id=getattr(first_ep, "model_id", None) if first_ep else None,
+            model_slug=getattr(first_ep, "slug", None) if first_ep else None,
+            credit_multiplier=getattr(first_ep, "credit_multiplier", None) if first_ep else None,
         )
 
         tool_count = int(state.get("tool_call_count") or 0)
@@ -1262,7 +1278,14 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         ):
             updates["thinking_enabled"] = True
             updates["thinking_escalated"] = True
-            if get_settings().llm_reasoning_model.strip():
+            cfg_tools = dict(config.get("configurable") or {})
+            router_tools: ModelRouter | None = cfg_tools.get("model_router")
+            has_reasoning_ep = (
+                router_tools._has_reasoning_endpoint()
+                if (router_tools is not None and hasattr(router_tools, "_has_reasoning_endpoint"))
+                else bool(get_settings().llm_reasoning_model.strip())
+            )
+            if has_reasoning_ep:
                 updates["selected_route"] = "reasoning"
         return updates
 
@@ -1620,7 +1643,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             return {"memory_extracted": True}
 
         router: ModelRouter = cfg.get("model_router") or ModelRouter()
-        if not get_settings().llm_model.strip() and not cfg.get("allow_memory_extract_llm"):
+        has_cfg_model = router.has_configured_model() if hasattr(router, "has_configured_model") else bool(get_settings().llm_model.strip())
+        if not has_cfg_model and not cfg.get("allow_memory_extract_llm"):
             return {"memory_extracted": True}
 
         try:
@@ -1781,9 +1805,9 @@ async def extract_turn_memory_standalone(
     if manager is None or len((user_text or "").strip()) < 12 or not (assistant_text or "").strip():
         return False
     settings = get_settings()
-    if not settings.llm_model.strip():
-        return False
     eff_router = router or ModelRouter(settings=settings)
+    if not eff_router.has_configured_model():
+        return False
     try:
         llm, _ = await eff_router.get_chat_model(
             "fast",

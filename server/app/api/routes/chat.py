@@ -27,8 +27,10 @@ from app.services import (
     chat_tickets,
     limits,
     membership,
+    model_registry,
     reactions,
     realtime_bus,
+    request_guard,
     run_supervisor,
 )
 from app.services.agent_client import AgentClient, AgentError
@@ -78,20 +80,57 @@ async def _client_for(user: User) -> AgentClient:
     return AgentClient(user.agent_namespace, user.agent_api_key)
 
 
+async def _resolve_and_audit_model(
+    request: Request,
+    db: AsyncSession,
+    user: User,
+    conv: Conversation,
+    model_id: uuid.UUID | None,
+):
+    try:
+        return await model_registry.resolve_user_model(db, user, model_id, channel="web")
+    except model_registry.ModelAccessDeniedError as exc:
+        await audit.record(
+            "model.access_denied",
+            actor=user,
+            target_type="conversation",
+            target_id=conv.id,
+            outcome="failure",
+            severity="warning",
+            risk_score=75,
+            request=request,
+            metadata={
+                "channel": "web",
+                "model_id": exc.model_id,
+                "model_slug": exc.model_slug,
+                "required_tier": exc.required_tier,
+                "user_tier": exc.user_tier,
+            },
+        )
+        raise HTTPException(exc.status_code, exc.detail) from exc
+    except model_registry.ModelRegistryError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+
+
 async def _preflight_chat_turn(
     request: Request,
     conv: Conversation,
     user: User,
     db: AsyncSession,
     *,
+    model_id: uuid.UUID | None = None,
     audit_action: str,
     audit_metadata: dict,
 ):
-    await chat_tickets.require(request, user.id, conv.id, "send")
+    await request_guard.verify_user_request(request, user, db)
+    await chat_tickets.require(request, user.id, conv.id, "send", model_id=model_id)
     if conv.active_run_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "当前会话有进行中的任务，请先停止或等待完成")
 
-    plan = membership.plan_for(membership.effective_tier(user))
+    selected_model, user_tier, accessible_models = await _resolve_and_audit_model(
+        request, db, user, conv, model_id
+    )
+    plan = membership.plan_for(user_tier)
     if not await limits.allow_chat(user.id, plan.chat_per_minute):
         await audit.record(
             "chat.rate_limited",
@@ -127,7 +166,12 @@ async def _preflight_chat_turn(
         target_type="conversation",
         target_id=conv.id,
         request=request,
-        metadata=audit_metadata,
+        metadata={
+            **audit_metadata,
+            "user_tier": user_tier,
+            "model_id": str(selected_model.id) if selected_model else None,
+            "model_slug": selected_model.slug if selected_model else "auto",
+        },
     )
 
     sse_slot = await limits.acquire_sse(user.id)
@@ -138,7 +182,8 @@ async def _preflight_chat_turn(
         await limits.release_sse(user.id, sse_slot)
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "当前任务并发已满，请稍后再试")
 
-    return plan, sse_slot, run_slot
+    allowed_ids = [str(m.id) for m in accessible_models]
+    return plan, sse_slot, run_slot, selected_model, user_tier, allowed_ids
 
 
 @router.post("/{conversation_id}/tickets", response_model=ChatTicketOut)
@@ -147,8 +192,21 @@ async def create_ticket(
     request: Request,
     conv: Conversation = Depends(get_owned_conversation),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
-    return await chat_tickets.issue(user.id, conv.id, body.action, body.nonce, chat_tickets.client_ip(request))
+    await request_guard.verify_user_request(request, user, db)
+    if body.action == "send" and body.model_id is not None:
+        await _resolve_and_audit_model(request, db, user, conv, body.model_id)
+    return await chat_tickets.issue(
+        user.id,
+        conv.id,
+        body.action,
+        body.nonce,
+        chat_tickets.client_ip(request),
+        model_id=body.model_id,
+        session_id=getattr(request.state, "session_id", None),
+        ua_hash=request_guard.ua_fingerprint(request),
+    )
 
 
 @router.post("/{conversation_id}/messages")
@@ -159,11 +217,12 @@ async def send_message(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    plan, sse_slot, run_slot = await _preflight_chat_turn(
+    plan, sse_slot, run_slot, selected_model, user_tier, allowed_ids = await _preflight_chat_turn(
         request,
         conv,
         user,
         db,
+        model_id=body.model_id,
         audit_action="chat.send",
         audit_metadata={
             "content_length": len(body.content),
@@ -182,6 +241,9 @@ async def send_message(
         file_ids=body.file_ids,
         skill_names=body.skill_names,
         model_route=body.model_route,
+        model_id=str(selected_model.id) if selected_model else None,
+        user_tier=user_tier,
+        allowed_model_ids=allowed_ids,
         rag_scope=body.rag_scope.model_dump(mode="json") if body.rag_scope is not None else None,
         max_seconds=plan.run_max_seconds,
         max_tool_iterations=plan.max_tool_iterations,
@@ -217,11 +279,13 @@ async def regenerate_message(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "未找到对应的用户消息")
 
     route = body.model_route if body is not None else "auto"
-    plan, sse_slot, run_slot = await _preflight_chat_turn(
+    req_model_id = body.model_id if body is not None else None
+    plan, sse_slot, run_slot, selected_model, user_tier, allowed_ids = await _preflight_chat_turn(
         request,
         conv,
         user,
         db,
+        model_id=req_model_id,
         audit_action="chat.regenerate",
         audit_metadata={"target_message_id": str(message_id), "model_route": route},
     )
@@ -239,6 +303,9 @@ async def regenerate_message(
         user.agent_api_key,
         message_id,
         model_route=route,
+        model_id=str(selected_model.id) if selected_model else None,
+        user_tier=user_tier,
+        allowed_model_ids=allowed_ids,
         rag_scope=body.rag_scope.model_dump(mode="json") if (body is not None and body.rag_scope is not None) else None,
         max_seconds=plan.run_max_seconds,
         max_tool_iterations=plan.max_tool_iterations,
@@ -265,11 +332,12 @@ async def edit_and_resend_message(
     if target.role != "user":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "仅支持编辑用户消息并重发")
 
-    plan, sse_slot, run_slot = await _preflight_chat_turn(
+    plan, sse_slot, run_slot, selected_model, user_tier, allowed_ids = await _preflight_chat_turn(
         request,
         conv,
         user,
         db,
+        model_id=body.model_id,
         audit_action="chat.edit",
         audit_metadata={
             "target_message_id": str(message_id),
@@ -290,6 +358,9 @@ async def edit_and_resend_message(
         file_ids=body.file_ids,
         skill_names=body.skill_names,
         model_route=body.model_route,
+        model_id=str(selected_model.id) if selected_model else None,
+        user_tier=user_tier,
+        allowed_model_ids=allowed_ids,
         rag_scope=body.rag_scope.model_dump(mode="json") if body.rag_scope is not None else None,
         max_seconds=plan.run_max_seconds,
         max_tool_iterations=plan.max_tool_iterations,
@@ -307,7 +378,9 @@ async def reconnect_events(
     request: Request,
     conv: Conversation = Depends(get_owned_conversation),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
+    await request_guard.verify_user_request(request, user, db, body_bytes=b"")
     await chat_tickets.require(request, user.id, conv.id, "reconnect")
     sse_slot = await limits.acquire_sse(user.id)
     if sse_slot is None:
@@ -334,6 +407,7 @@ async def stop_run(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    await request_guard.verify_user_request(request, user, db)
     await chat_tickets.require(request, user.id, conv.id, "stop")
     if not conv.active_run_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "没有进行中的任务")
@@ -394,6 +468,7 @@ async def approval(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    await request_guard.verify_user_request(request, user, db)
     await chat_tickets.require(request, user.id, conv.id, "approval")
     if not conv.active_run_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "没有进行中的任务")
@@ -472,6 +547,7 @@ async def clarify(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    await request_guard.verify_user_request(request, user, db)
     await chat_tickets.require(request, user.id, conv.id, "clarify")
     if not conv.active_run_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "没有进行中的任务")

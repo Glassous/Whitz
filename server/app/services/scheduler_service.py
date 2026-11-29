@@ -103,6 +103,7 @@ def serialize_task(task: ScheduledTask) -> dict[str, Any]:
         ),
         "timezone": task.timezone,
         "model_route": task.model_route,
+        "model_id": getattr(task, "model_id", None),
         "skill_names": list(task.skill_names or []),
         "enabled": bool(task.enabled),
         "status": task.status,
@@ -265,17 +266,28 @@ async def create_task(
     target_mode: str = "dedicated",
     conversation_id: uuid.UUID | None = None,
     model_route: str = "auto",
+    model_id: uuid.UUID | None = None,
     skill_names: list[str] | None = None,
     enabled: bool = True,
     max_runs: int | None = None,
     source: str = "manual",
 ) -> dict[str, Any]:
+    from app.services import model_registry
+
     cleaned_name = (name or "").strip()
     cleaned_prompt = (prompt or "").strip()
     if not cleaned_name:
         raise ScheduleServiceError(422, "任务名称不能为空")
     if not cleaned_prompt:
         raise ScheduleServiceError(422, "执行提示词不能为空")
+
+    resolved_model_id: uuid.UUID | None = None
+    if model_id is not None:
+        try:
+            rm, _, _ = await model_registry.resolve_user_model(db, user, model_id, channel="web")
+            resolved_model_id = rm.id if rm is not None else None
+        except model_registry.ModelRegistryError as exc:
+            raise ScheduleServiceError(exc.status_code, exc.detail) from exc
 
     quota = quota_for_user(user)
     if enabled:
@@ -311,6 +323,7 @@ async def create_task(
         schedule_config=norm_cfg,
         timezone=tz_norm,
         model_route=_normalize_model_route(model_route),
+        model_id=resolved_model_id,
         skill_names=_normalize_skills(skill_names),
         enabled=bool(enabled),
         status="active" if enabled else "paused",
@@ -343,6 +356,8 @@ async def update_task(
     target_mode: str | None = None,
     conversation_id: uuid.UUID | None = None,
     model_route: str | None = None,
+    model_id: uuid.UUID | None = None,
+    clear_model_id: bool = False,
     skill_names: list[str] | None = None,
     enabled: bool | None = None,
     max_runs: int | None = None,
@@ -375,6 +390,17 @@ async def update_task(
 
     if model_route is not None:
         task.model_route = _normalize_model_route(model_route)
+
+    if clear_model_id:
+        task.model_id = None
+    elif model_id is not None:
+        from app.services import model_registry
+
+        try:
+            rm, _, _ = await model_registry.resolve_user_model(db, user, model_id, channel="web")
+            task.model_id = rm.id if rm is not None else None
+        except model_registry.ModelRegistryError as exc:
+            raise ScheduleServiceError(exc.status_code, exc.detail) from exc
 
     if skill_names is not None:
         task.skill_names = _normalize_skills(skill_names)
@@ -731,7 +757,20 @@ async def _execute_claimed_task_run(
                 await _mark_run_skipped(db, task, task_run, "积分已用尽，本次定时执行已跳过")
                 return
 
-            plan = membership.plan_for(membership.effective_tier(user))
+            from app.services import model_registry
+
+            try:
+                selected_rm, sched_user_tier, accessible_pool = await model_registry.resolve_user_model(
+                    db,
+                    user,
+                    getattr(task, "model_id", None),
+                    channel="web",
+                )
+            except model_registry.ModelRegistryError as exc:
+                await _mark_run_skipped(db, task, task_run, f"模型权限校验未通过：{exc.detail}")
+                return
+
+            plan = membership.plan_for(sched_user_tier)
             run_slot = await limits.acquire_run(user.id, plan.max_runs_per_user)
             if run_slot is None:
                 await _mark_run_skipped(db, task, task_run, "当前任务并发已满，本次定时执行已跳过")
@@ -826,6 +865,9 @@ async def _execute_claimed_task_run(
                     turn_ctx,
                     conversation_history=history or None,
                     model_route=task.model_route or "auto",
+                    model_id=str(selected_rm.id) if selected_rm else None,
+                    user_tier=sched_user_tier,
+                    allowed_model_ids=[str(m.id) for m in accessible_pool],
                     max_seconds=plan.run_max_seconds,
                     max_tool_iterations=plan.max_tool_iterations,
                     run_slot=run_slot,

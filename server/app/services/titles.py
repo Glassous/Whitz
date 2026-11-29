@@ -4,7 +4,8 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from app.core.config import get_settings
+from app.db.session import SessionLocal
+from app.services import model_registry
 
 logger = logging.getLogger("whitz.titles")
 
@@ -76,32 +77,22 @@ def clean_title(raw: str) -> str:
     return text
 
 
-def _chat_url() -> str:
-    settings = get_settings()
-    base = settings.llm_base_url.strip().rstrip("/")
-    if not base:
+async def _resolve_title_endpoint() -> tuple[str, dict[str, str], str]:
+    async with SessionLocal() as db:
+        rm = await model_registry.resolve_role_endpoint(db, "fast")
+    if rm is None or not rm.base_url or not rm.upstream_model:
         raise TitleServiceError("标题服务未配置")
-    if base.endswith("/chat/completions"):
-        return base
-    return f"{base}/chat/completions"
+    base = rm.base_url.strip().rstrip("/")
+    url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if rm.api_key:
+        headers["Authorization"] = f"Bearer {rm.api_key}"
+    return url, headers, rm.upstream_model
 
 
-def _headers() -> dict[str, str]:
-    settings = get_settings()
-    if not settings.llm_api_key:
-        raise TitleServiceError("标题服务未配置")
+def _payload(model: str, prompt: str, stream: bool) -> dict:
     return {
-        "Authorization": f"Bearer {settings.llm_api_key}",
-        "Content-Type": "application/json",
-    }
-
-
-def _payload(prompt: str, stream: bool) -> dict:
-    settings = get_settings()
-    if not settings.llm_model:
-        raise TitleServiceError("标题服务未配置")
-    return {
-        "model": settings.llm_model,
+        "model": model,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
@@ -125,9 +116,10 @@ def _content_value(value) -> str:
 
 
 async def complete_title(prompt: str) -> str:
+    url, headers, model = await _resolve_title_endpoint()
     timeout = httpx.Timeout(20.0, connect=5.0)
     async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-        resp = await client.post(_chat_url(), headers=_headers(), json=_payload(prompt, False))
+        resp = await client.post(url, headers=headers, json=_payload(model, prompt, False))
         if resp.status_code >= 400:
             raise TitleServiceError(f"标题服务返回 {resp.status_code}")
         data = resp.json()
@@ -141,9 +133,10 @@ async def complete_title(prompt: str) -> str:
 
 
 async def stream_title(prompt: str) -> AsyncIterator[str]:
+    url, headers, model = await _resolve_title_endpoint()
     timeout = httpx.Timeout(30.0, connect=5.0)
     async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-        async with client.stream("POST", _chat_url(), headers=_headers(), json=_payload(prompt, True)) as resp:
+        async with client.stream("POST", url, headers=headers, json=_payload(model, prompt, True)) as resp:
             if resp.status_code >= 400:
                 raise TitleServiceError(f"标题服务返回 {resp.status_code}")
             async for line in resp.aiter_lines():

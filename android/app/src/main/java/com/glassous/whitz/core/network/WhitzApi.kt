@@ -24,6 +24,7 @@ import com.glassous.whitz.core.model.PostItem
 import com.glassous.whitz.core.model.PostListResponse
 import com.glassous.whitz.core.model.PostQuotaSummary
 import com.glassous.whitz.core.model.PresignResponse
+import com.glassous.whitz.core.model.PublicModelListResponse
 import com.glassous.whitz.core.model.ScheduleOverview
 import com.glassous.whitz.core.model.SchedulePendingResolveResponse
 import com.glassous.whitz.core.model.SchedulePreviewResponse
@@ -90,7 +91,11 @@ data class PatchConversationRequest(
 )
 
 @Serializable
-data class TicketRequest(val action: String, val nonce: String)
+data class TicketRequest(
+    val action: String,
+    val nonce: String,
+    @SerialName("model_id") val modelId: String? = null,
+)
 
 @Serializable
 data class ApprovalRequest(
@@ -323,6 +328,7 @@ data class ScheduledTaskCreateRequest(
     @SerialName("target_mode") val targetMode: String = "dedicated",
     @SerialName("conversation_id") val conversationId: String? = null,
     @SerialName("model_route") val modelRoute: String = "auto",
+    @SerialName("model_id") val modelId: String? = null,
     @SerialName("skill_names") val skillNames: List<String> = emptyList(),
     val enabled: Boolean = true,
 )
@@ -493,6 +499,9 @@ interface WhitzApi {
     // --- Agent ---
     @GET("agent/status")
     suspend fun getAgentStatus(): AgentStatus
+
+    @GET("models")
+    suspend fun getModels(): PublicModelListResponse
 
     // --- Conversations ---
     @GET("conversations")

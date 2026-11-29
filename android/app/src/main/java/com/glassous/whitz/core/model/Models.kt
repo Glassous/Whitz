@@ -84,7 +84,35 @@ data class AuthResponse(
     @SerialName("token_type") val tokenType: String = "bearer",
     @SerialName("expires_in") val expiresIn: Long? = null,
     @SerialName("refresh_expires_in") val refreshExpiresIn: Long? = null,
+    @SerialName("session_secret") val sessionSecret: String? = null,
     val user: User,
+)
+
+@Serializable
+data class PublicModelItem(
+    val id: String,
+    val slug: String,
+    @SerialName("display_name") val displayName: String,
+    val description: String = "",
+    @SerialName("provider_name") val providerName: String = "",
+    @SerialName("min_tier") val minTier: String = "free",
+    @SerialName("credit_multiplier") val creditMultiplier: Double = 1.0,
+    @SerialName("supports_vision") val supportsVision: Boolean = false,
+    @SerialName("supports_thinking") val supportsThinking: Boolean = false,
+    @SerialName("supports_native_pdf") val supportsNativePdf: Boolean = false,
+    @SerialName("supports_tools") val supportsTools: Boolean = true,
+    @SerialName("context_window") val contextWindow: Int = 128000,
+    @SerialName("max_output_tokens") val maxOutputTokens: Int = 8192,
+    @SerialName("is_default") val isDefault: Boolean = false,
+    val accessible: Boolean = true,
+    @SerialName("locked_reason") val lockedReason: String? = null,
+)
+
+@Serializable
+data class PublicModelListResponse(
+    val tier: String = "free",
+    @SerialName("default_model_id") val defaultModelId: String? = null,
+    val items: List<PublicModelItem> = emptyList(),
 )
 
 @Serializable
@@ -720,6 +748,7 @@ data class ScheduledTask(
     @SerialName("schedule_description") val scheduleDescription: String = "",
     val timezone: String = "Asia/Shanghai",
     @SerialName("model_route") val modelRoute: String = "auto",
+    @SerialName("model_id") val modelId: String? = null,
     @SerialName("skill_names") val skillNames: List<String> = emptyList(),
     val enabled: Boolean = true,
     val status: String = "active",

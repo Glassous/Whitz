@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+from app.core.model_catalog import fetch_catalog
 from app.core.models import EmbeddingClient, ModelRouter, RerankClient, aclose_shared_http_clients
 from app.graph.builder import build_agent_graph, extract_turn_memory_standalone
 from app.memory.store import MemoryManager
@@ -199,7 +200,8 @@ async def extract_turn_memory_job(ctx: dict[str, Any], job_payload: dict[str, An
     pool = ctx.get("pool")
     emb_client = EmbeddingClient(settings=settings, redis_client=redis)
     rerank_client = RerankClient(settings=settings, redis_client=redis)
-    router = ModelRouter(settings=settings, redis_client=redis)
+    catalog = await fetch_catalog(settings, redis)
+    router = ModelRouter(settings=settings, redis_client=redis, catalog=catalog, user_tier="pro")
     manager = MemoryManager(
         store=ctx.get("store"),
         pool=pool,

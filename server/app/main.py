@@ -12,6 +12,7 @@ from app.api.routes import (
     admin,
     admin_dashboards,
     admin_membership,
+    admin_models,
     admin_ops,
     admin_quant,
     agent,
@@ -21,10 +22,12 @@ from app.api.routes import (
     desktop,
     files,
     internal_files,
+    internal_models,
     library,
     mcp,
     mcp_user,
     memory,
+    models as models_routes,
     posts,
     schedules,
     search,
@@ -66,6 +69,7 @@ async def lifespan(app: FastAPI):
         try:
             await detect_pgvector(db)
             await bootstrap.ensure_admin(db)
+            await bootstrap.ensure_models(db)
         except Exception as exc:
             logger.warning("启动初始化失败（数据库或卷可能尚未就绪）: %s", exc)
     run_supervisor.start_reconciler()
@@ -136,8 +140,10 @@ def create_app() -> FastAPI:
     app.include_router(admin.router)
     app.include_router(admin_dashboards.router)
     app.include_router(admin_membership.router)
+    app.include_router(admin_models.router)
     app.include_router(admin_ops.router)
     app.include_router(admin_quant.router)
+    app.include_router(models_routes.router)
     app.include_router(conversations.router)
     app.include_router(files.router)
     app.include_router(library.router)
@@ -149,6 +155,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp.router)
     app.include_router(mcp_user.router)
     app.include_router(internal_files.router)
+    app.include_router(internal_models.router)
     app.include_router(chat.router)
     app.include_router(chat.events_router)
     app.include_router(agent.router)

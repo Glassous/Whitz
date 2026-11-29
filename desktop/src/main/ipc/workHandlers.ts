@@ -73,7 +73,13 @@ import {
 } from "../work/workspaceService";
 import { OpenCodeClient } from "../work/opencodeClient";
 import { resetRuntimeDetectCache } from "../runtime/installer";
-import { ensureBuiltinKey, getLocalGatewayStatus, localGatewayBaseUrl } from "../runtime/localOpenAIGateway";
+import {
+  desktopSignedHeaders,
+  ensureBuiltinCredentials,
+  ensureBuiltinKey,
+  getLocalGatewayStatus,
+  localGatewayBaseUrl,
+} from "../runtime/localOpenAIGateway";
 import {
   buildConfigSnapshot,
   buildProviderCatalog,
@@ -129,10 +135,14 @@ async function testModel(): Promise<TestResult> {
   const started = Date.now();
   try {
     if (settings.model.mode === "builtin") {
-      const key = (await ensureBuiltinKey()).trim();
+      const creds = await ensureBuiltinCredentials();
       const base = localGatewayBaseUrl() ?? `${loadConfig().apiBase.replace(/\/api$/, "")}/api/desktop/llm/v1`;
-      const resp = await fetch(`${base.replace(/\/+$/, "")}/models`, {
-        headers: { Authorization: `Bearer ${key}` },
+      const modelsUrl = new URL(`${base.replace(/\/+$/, "")}/models`);
+      const resp = await fetch(modelsUrl.toString(), {
+        headers: {
+          Authorization: `Bearer ${creds.key}`,
+          ...desktopSignedHeaders(creds.signingSecret, "GET", modelsUrl.pathname, ""),
+        },
         signal: AbortSignal.timeout(15_000),
       });
       const text = await resp.text();

@@ -18,7 +18,7 @@ from app.api.schemas import (
 )
 from app.db.models import User
 from app.db.session import get_db
-from app.services import audit, schedule_calc, scheduler_service
+from app.services import audit, request_guard, schedule_calc, scheduler_service
 
 router = APIRouter(prefix="/api/schedules", tags=["schedules"])
 
@@ -91,6 +91,7 @@ async def create_schedule(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ScheduledTaskOut:
+    await request_guard.verify_user_request(request, user, db)
     try:
         created = await scheduler_service.create_task(
             db,
@@ -103,12 +104,24 @@ async def create_schedule(
             target_mode=body.target_mode,
             conversation_id=body.conversation_id,
             model_route=body.model_route,
+            model_id=body.model_id,
             skill_names=body.skill_names,
             enabled=body.enabled,
             max_runs=body.max_runs,
             source="manual",
         )
     except scheduler_service.ScheduleServiceError as exc:
+        if exc.status_code == 403:
+            await audit.record(
+                "model.access_denied",
+                actor=user,
+                target_type="scheduled_task",
+                outcome="failure",
+                severity="warning",
+                risk_score=75,
+                request=request,
+                metadata={"channel": "schedule_create", "model_id": str(body.model_id) if body.model_id else None},
+            )
         raise HTTPException(exc.status_code, exc.detail) from exc
 
     await audit.record(
@@ -144,6 +157,7 @@ async def update_schedule(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ScheduledTaskOut:
+    await request_guard.verify_user_request(request, user, db)
     try:
         updated = await scheduler_service.update_task(
             db,
@@ -157,11 +171,25 @@ async def update_schedule(
             target_mode=body.target_mode,
             conversation_id=body.conversation_id,
             model_route=body.model_route,
+            model_id=body.model_id,
+            clear_model_id=body.clear_model_id,
             skill_names=body.skill_names,
             enabled=body.enabled,
             max_runs=body.max_runs,
         )
     except scheduler_service.ScheduleServiceError as exc:
+        if exc.status_code == 403:
+            await audit.record(
+                "model.access_denied",
+                actor=user,
+                target_type="scheduled_task",
+                target_id=str(task_id),
+                outcome="failure",
+                severity="warning",
+                risk_score=75,
+                request=request,
+                metadata={"channel": "schedule_update", "model_id": str(body.model_id) if body.model_id else None},
+            )
         raise HTTPException(exc.status_code, exc.detail) from exc
 
     await audit.record(
@@ -202,6 +230,7 @@ async def run_schedule_now(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ScheduledTaskRunOut:
+    await request_guard.verify_user_request(request, user, db)
     try:
         run_out = await scheduler_service.trigger_task_now(db, user, task_id)
     except scheduler_service.ScheduleServiceError as exc:

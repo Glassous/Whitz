@@ -1,7 +1,8 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import zlib from "node:zlib";
-import { apiRequest } from "../api";
+import { apiRequest, computeHmacSignature } from "../api";
 import { ensureAccessToken } from "../auth/authService";
 import { loadConfig } from "../config";
 import { scoped } from "../logger";
@@ -27,15 +28,43 @@ export function isBuiltinLoggedIn(): boolean {
   return Boolean(s.refresh_token || s.llm_api_key);
 }
 
-export async function ensureBuiltinKey(): Promise<string> {
-  const existing = readSecrets().llm_api_key?.trim();
-  if (existing) return existing;
+export async function ensureBuiltinCredentials(): Promise<{ key: string; signingSecret: string }> {
+  const secrets = readSecrets();
+  const existingKey = secrets.llm_api_key?.trim();
+  const existingSecret = secrets.llm_signing_secret?.trim();
+  if (existingKey && existingSecret) {
+    return { key: existingKey, signingSecret: existingSecret };
+  }
   const token = await ensureAccessToken();
   if (!token) throw new Error("请先在 Whitz 客户端登录账号以使用内置模型");
-  const resp = await apiRequest<{ key: string }>("/desktop/llm-key", { method: "POST", token });
-  if (!resp?.key) throw new Error("未能获取 Whitz 内置模型凭证");
-  writeSecrets({ llm_api_key: resp.key });
-  return resp.key;
+  const resp = await apiRequest<{ key: string; signing_secret: string }>("/desktop/llm-key", {
+    method: "POST",
+    token,
+  });
+  if (!resp?.key || !resp?.signing_secret) throw new Error("未能获取 Whitz 内置模型凭证");
+  writeSecrets({ llm_api_key: resp.key, llm_signing_secret: resp.signing_secret });
+  return { key: resp.key, signingSecret: resp.signing_secret };
+}
+
+export async function ensureBuiltinKey(): Promise<string> {
+  const creds = await ensureBuiltinCredentials();
+  return creds.key;
+}
+
+export function desktopSignedHeaders(
+  signingSecret: string,
+  method: string,
+  fullPath: string,
+  body: Buffer | string,
+): Record<string, string> {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  return {
+    "User-Agent": "WhitzDesktop/1.0",
+    "X-Desktop-Timestamp": ts,
+    "X-Desktop-Nonce": nonce,
+    "X-Desktop-Signature": computeHmacSignature(signingSecret, method, fullPath, ts, nonce, body),
+  };
 }
 
 export function localGatewayBaseUrl(): string | null {
@@ -88,11 +117,16 @@ async function handleModels(res: http.ServerResponse): Promise<void> {
     data: [{ id: "whitz-default", object: "model", owned_by: "whitz" }],
   };
   try {
-    const key = readSecrets().llm_api_key?.trim();
-    if (key) {
+    const creds = await ensureBuiltinCredentials().catch(() => null);
+    if (creds) {
       const base = targetBaseUrl();
-      const resp = await fetch(`${base.toString().replace(/\/+$/, "")}/models`, {
-        headers: { Authorization: `Bearer ${key}`, "Accept-Encoding": "identity" },
+      const modelsUrl = new URL(`${base.toString().replace(/\/+$/, "")}/models`);
+      const resp = await fetch(modelsUrl.toString(), {
+        headers: {
+          Authorization: `Bearer ${creds.key}`,
+          "Accept-Encoding": "identity",
+          ...desktopSignedHeaders(creds.signingSecret, "GET", modelsUrl.pathname, ""),
+        },
         signal: AbortSignal.timeout(8000),
       });
       if (resp.ok) {
@@ -118,7 +152,7 @@ function proxyRequestToUpstream(
   res: http.ServerResponse,
   upstreamSubPath: string,
   body: Buffer,
-  llmKey: string,
+  creds: { key: string; signingSecret: string },
 ): void {
   const base = targetBaseUrl();
   const targetUrl = new URL(`${base.pathname.replace(/\/+$/, "")}${upstreamSubPath}`, base.origin);
@@ -130,15 +164,20 @@ function proxyRequestToUpstream(
       lower === "content-length" ||
       lower === "accept-encoding" ||
       lower === "connection" ||
-      lower === "authorization"
+      lower === "authorization" ||
+      lower === "user-agent"
     ) {
       continue;
     }
     if (typeof val === "string") headers[key] = val;
     else if (Array.isArray(val)) headers[key] = val.join(", ");
   }
-  headers["Authorization"] = `Bearer ${llmKey}`;
+  headers["Authorization"] = `Bearer ${creds.key}`;
   headers["Accept-Encoding"] = "identity";
+  Object.assign(
+    headers,
+    desktopSignedHeaders(creds.signingSecret, req.method || "POST", targetUrl.pathname, body),
+  );
   if (body.length) headers["Content-Length"] = String(body.length);
 
   const transport = targetUrl.protocol === "https:" ? https : http;
@@ -241,15 +280,15 @@ function createGatewayServer(): http.Server {
     req.on("end", () => {
       const body = Buffer.concat(chunks);
       void (async () => {
-        let llmKey: string;
+        let creds: { key: string; signingSecret: string };
         try {
-          llmKey = await ensureBuiltinKey();
+          creds = await ensureBuiltinCredentials();
         } catch (err) {
           const message = err instanceof Error ? err.message : "请先登录 Whitz 账号";
           sendOpenAIError(res, 401, message, "whitz_auth_required");
           return;
         }
-        proxyRequestToUpstream(req, res, route, body, llmKey);
+        proxyRequestToUpstream(req, res, route, body, creds);
       })();
     });
   });

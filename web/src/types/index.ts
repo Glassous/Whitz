@@ -73,7 +73,47 @@ export interface AuthResponse {
   token_type: string;
   expires_in?: number;
   refresh_expires_in?: number;
+  session_secret?: string | null;
   user: User;
+}
+
+export interface PublicModelItem {
+  id: string;
+  slug: string;
+  display_name: string;
+  description: string;
+  provider_name: string;
+  min_tier: MembershipTier;
+  credit_multiplier: number;
+  supports_vision: boolean;
+  supports_thinking: boolean;
+  supports_native_pdf: boolean;
+  supports_tools: boolean;
+  context_window: number;
+  max_output_tokens: number;
+  is_default: boolean;
+  accessible: boolean;
+  locked_reason: string | null;
+}
+
+export interface PublicModelList {
+  tier: MembershipTier;
+  default_model_id: string | null;
+  items: PublicModelItem[];
+}
+
+export interface UserCreditLedgerItem {
+  id: string;
+  tokens: number;
+  raw_tokens?: number | null;
+  multiplier?: number | null;
+  credits: number;
+  kind: string;
+  bucket: string;
+  tier: string;
+  model_slug?: string | null;
+  note?: string | null;
+  created_at: string;
 }
 
 export type EmailCodePurpose = "register" | "login" | "reset_password";
@@ -653,6 +693,7 @@ export interface ScheduledTask {
   schedule_description: string;
   timezone: string;
   model_route: ScheduleModelRoute;
+  model_id?: string | null;
   skill_names: string[];
   enabled: boolean;
   status: "active" | "paused" | "completed" | "error" | string;

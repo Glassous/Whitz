@@ -576,6 +576,7 @@ export interface DesktopUser {
 export interface DesktopSession {
   user: DesktopUser;
   access_token: string;
+  session_secret?: string | null;
   expires_in: number;
 }
 

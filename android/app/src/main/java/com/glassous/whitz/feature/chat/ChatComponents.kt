@@ -85,6 +85,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -137,6 +138,7 @@ import com.glassous.whitz.core.model.MemoryPendingItem
 import com.glassous.whitz.core.model.Message
 import com.glassous.whitz.core.model.PendingControl
 import com.glassous.whitz.core.model.Plan
+import com.glassous.whitz.core.model.PublicModelItem
 import com.glassous.whitz.core.model.ReasoningBlock
 import com.glassous.whitz.core.model.ReasoningTool
 import com.glassous.whitz.core.model.ScheduledTaskPendingItem
@@ -3076,6 +3078,206 @@ fun SkillPickerDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss, shapes = ButtonDefaults.shapesFor(36.dp)) { Text("完成") }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ModelPickerDialog(
+    models: List<PublicModelItem>,
+    selectedModelId: String?,
+    currentTier: String,
+    loading: Boolean,
+    onSelect: (String?) -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalWhitzColors.current
+    var upgradeHint by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.canvas,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("切换对话模型", fontWeight = FontWeight.SemiBold, color = colors.fg)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surface,
+                ) {
+                    Text(
+                        text = currentTier.uppercase(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.fgMuted,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                upgradeHint?.let { hint ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.warningWeak,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = hint,
+                                fontSize = 12.sp,
+                                color = colors.fg,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSettings()
+                                },
+                            ) {
+                                Text("升级会员", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                if (loading && models.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+                        WhitzLoadingIndicator(size = 24.dp)
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        item(key = "__auto__") {
+                            val selected = selectedModelId == null
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        upgradeHint = null
+                                        onSelect(null)
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = {
+                                        upgradeHint = null
+                                        onSelect(null)
+                                        onDismiss()
+                                    },
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Auto 智能路由", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
+                                    Text(
+                                        "在当前会员可用模型内按任务自动选择",
+                                        fontSize = 12.sp,
+                                        color = colors.fgMuted,
+                                    )
+                                }
+                            }
+                        }
+
+                        items(models, key = { it.id }) { m ->
+                            val selected = selectedModelId == m.id
+                            val multText = "${((m.creditMultiplier * 100).toInt() / 100.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }}x"
+                            val tierTag = when (m.minTier.lowercase()) {
+                                "pro" -> "Pro 专属"
+                                "plus" -> "Plus 专属"
+                                else -> null
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (!m.accessible) {
+                                            upgradeHint = m.lockedReason ?: "该模型需要升级会员后使用"
+                                        } else {
+                                            upgradeHint = null
+                                            onSelect(m.id)
+                                            onDismiss()
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    enabled = m.accessible,
+                                    onClick = {
+                                        if (m.accessible) {
+                                            upgradeHint = null
+                                            onSelect(m.id)
+                                            onDismiss()
+                                        }
+                                    },
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = m.displayName,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.sp,
+                                            color = if (m.accessible) colors.fg else colors.fgMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Surface(shape = RoundedCornerShape(6.dp), color = colors.surface) {
+                                            Text(
+                                                text = multText,
+                                                fontSize = 11.sp,
+                                                color = colors.fgMuted,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                        if (tierTag != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (m.accessible) colors.active else colors.dangerWeak,
+                                            ) {
+                                                Text(
+                                                    text = if (m.accessible) m.minTier.uppercase() else "🔒 $tierTag",
+                                                    fontSize = 10.sp,
+                                                    color = if (m.accessible) colors.fg else colors.danger,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (m.description.isNotBlank() || m.providerName.isNotBlank()) {
+                                        Text(
+                                            text = m.description.ifBlank { m.providerName },
+                                            fontSize = 12.sp,
+                                            color = colors.fgFaint,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss, shapes = ButtonDefaults.shapesFor(36.dp)) { Text("关闭") }
         },
     )
 }

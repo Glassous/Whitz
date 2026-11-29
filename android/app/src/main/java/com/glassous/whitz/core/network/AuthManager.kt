@@ -54,6 +54,9 @@ class AuthManager(
         if (auth.refreshToken.isNotBlank()) {
             storage.saveRefreshToken(auth.refreshToken)
         }
+        if (!auth.sessionSecret.isNullOrBlank()) {
+            storage.saveSessionSecret(auth.sessionSecret)
+        }
         storage.saveUser(auth.user)
         _user.value = auth.user
     }

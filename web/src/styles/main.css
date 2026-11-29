@@ -1009,8 +1009,13 @@ progress.upload-progress:indeterminate {
   anchor-name: --skill-picker-anchor;
 }
 
+.model-picker-anchor {
+  anchor-name: --model-picker-anchor;
+}
+
 [popover].whitz-popover,
-[popover].skill-picker-popover {
+[popover].skill-picker-popover,
+[popover].model-picker-popover {
   border: 1px solid var(--line);
   border-radius: 1rem;
   background: var(--canvas);
@@ -1030,13 +1035,15 @@ progress.upload-progress:indeterminate {
 
 @media (prefers-reduced-motion: no-preference) {
   [popover].whitz-popover,
-  [popover].skill-picker-popover {
+  [popover].skill-picker-popover,
+  [popover].model-picker-popover {
     transform: translateY(6px) scale(0.98);
   }
 }
 
 [popover]:is(:popover-open, .\:popover-open).whitz-popover,
-[popover]:is(:popover-open, .\:popover-open).skill-picker-popover {
+[popover]:is(:popover-open, .\:popover-open).skill-picker-popover,
+[popover]:is(:popover-open, .\:popover-open).model-picker-popover {
   opacity: 1;
 
   @starting-style {
@@ -1054,7 +1061,8 @@ progress.upload-progress:indeterminate {
 
 @media (prefers-reduced-motion: reduce) {
   [popover].whitz-popover,
-  [popover].skill-picker-popover {
+  [popover].skill-picker-popover,
+  [popover].model-picker-popover {
     transition-duration: 0.08s;
   }
 }
@@ -1073,10 +1081,20 @@ progress.upload-progress:indeterminate {
   .skill-picker-popover[data-align="end"] {
     position-area: block-start span-inline-start;
   }
+
+  .model-picker-popover {
+    position-anchor: --model-picker-anchor;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    margin-block: 0.5rem;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, block-start span-inline-start, block-end span-inline-end;
+  }
 }
 
 @supports not (position-area: block-start) {
-  :where(.skill-picker-popover) {
+  :where(.skill-picker-popover, .model-picker-popover) {
     position: fixed;
     inset: auto;
     inset-block-end: 5.5rem;

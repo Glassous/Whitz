@@ -27,6 +27,7 @@ import type {
 } from "../types";
 import { useConversationsStore } from "./conversations";
 import { useFilesStore } from "./files";
+import { useModelsStore } from "./models";
 
 let seq = 0;
 const tempId = (prefix: string) => `${prefix}-${Date.now()}-${seq++}`;
@@ -1166,6 +1167,7 @@ export const useChatStore = defineStore("chat", () => {
     path: string,
     body: Record<string, unknown>,
     fallbackError: string,
+    modelId?: string | null,
   ) {
     const targetConvId = convId.value;
     if (!targetConvId) return;
@@ -1175,7 +1177,7 @@ export const useChatStore = defineStore("chat", () => {
     const myController = new AbortController();
     controller = myController;
     try {
-      const headers = await chatTicketHeaders(targetConvId, "send");
+      const headers = await chatTicketHeaders(targetConvId, "send", modelId);
       headers["Idempotency-Key"] =
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -1233,10 +1235,13 @@ export const useChatStore = defineStore("chat", () => {
       created_at: new Date().toISOString(),
     });
     pushAssistantPlaceholder();
+    const modelsStore = useModelsStore();
+    const modelId = modelsStore.selectedModelId;
     const body: Record<string, unknown> = { content, rag_scope: { ...ragScope.value } };
+    if (modelId) body.model_id = modelId;
     if (fileIds.length) body.file_ids = fileIds;
     if (skillNames.length) body.skill_names = skillNames;
-    await streamTurn(`/conversations/${convId.value}/messages`, body, "发送失败");
+    await streamTurn(`/conversations/${convId.value}/messages`, body, "发送失败", modelId);
   }
 
   async function regenerate(assistantMessageId: string) {
@@ -1288,10 +1293,14 @@ export const useChatStore = defineStore("chat", () => {
     pendingUserTargetId = null;
     messages.value = messages.value.slice(0, prevUserIdx >= 0 ? prevUserIdx + 1 : idx);
     pushAssistantPlaceholder();
+    const modelId = useModelsStore().selectedModelId;
+    const body: Record<string, unknown> = { rag_scope: { ...ragScope.value } };
+    if (modelId) body.model_id = modelId;
     await streamTurn(
       `/conversations/${convId.value}/messages/${assistantMessageId}/regenerate`,
-      { rag_scope: { ...ragScope.value } },
+      body,
       "重新生成失败",
+      modelId,
     );
   }
 
@@ -1331,10 +1340,19 @@ export const useChatStore = defineStore("chat", () => {
     pushAssistantPlaceholder();
 
     const fileIds = attachedFiles.map((f) => f.id);
+    const modelId = useModelsStore().selectedModelId;
+    const body: Record<string, unknown> = {
+      content,
+      file_ids: fileIds,
+      skill_names: skillNames,
+      rag_scope: { ...ragScope.value },
+    };
+    if (modelId) body.model_id = modelId;
     await streamTurn(
       `/conversations/${convId.value}/messages/${userMessageId}/edit`,
-      { content, file_ids: fileIds, skill_names: skillNames, rag_scope: { ...ragScope.value } },
+      body,
       "保存并重发失败",
+      modelId,
     );
   }
 

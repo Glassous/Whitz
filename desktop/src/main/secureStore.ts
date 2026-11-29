@@ -9,8 +9,10 @@ const logger = scoped("secrets");
 export interface SecretData {
   refresh_token?: string;
   refresh_expires_in?: number;
+  session_secret?: string;
   last_user?: Record<string, unknown>;
   llm_api_key?: string;
+  llm_signing_secret?: string;
   provider_keys?: Record<string, string>;
   device_id?: string;
 }

@@ -11,6 +11,7 @@ interface TokenResponse {
   refresh_token: string;
   expires_in: number;
   refresh_expires_in: number;
+  session_secret?: string | null;
   user: DesktopUser;
 }
 
@@ -22,13 +23,19 @@ let accessTokenExpiresAt = 0;
 function toSession(resp: TokenResponse): DesktopSession {
   accessToken = resp.access_token;
   accessTokenExpiresAt = Date.now() + Math.max(30, resp.expires_in) * 1000;
-  return { user: resp.user, access_token: resp.access_token, expires_in: resp.expires_in };
+  return {
+    user: resp.user,
+    access_token: resp.access_token,
+    session_secret: resp.session_secret ?? readSecrets().session_secret ?? null,
+    expires_in: resp.expires_in,
+  };
 }
 
 function storeRefresh(resp: TokenResponse): void {
   writeSecrets({
     refresh_token: resp.refresh_token,
     refresh_expires_in: resp.refresh_expires_in,
+    session_secret: resp.session_secret ?? readSecrets().session_secret,
     last_user: resp.user as unknown as Record<string, unknown>,
   });
 }
@@ -72,9 +79,15 @@ export async function resetPassword(email: string, code: string, password: strin
   });
 }
 
-export async function persistRefreshToken(token: string, refreshExpiresIn?: number): Promise<void> {
+export async function persistRefreshToken(
+  token: string,
+  refreshExpiresIn?: number,
+  sessionSecret?: string | null,
+): Promise<void> {
   if (!token) return;
-  writeSecrets({ refresh_token: token, refresh_expires_in: refreshExpiresIn });
+  const patch: Record<string, unknown> = { refresh_token: token, refresh_expires_in: refreshExpiresIn };
+  if (sessionSecret) patch.session_secret = sessionSecret;
+  writeSecrets(patch);
 }
 
 export async function refreshSession(): Promise<{ session: DesktopSession | null; reason: "ok" | "unauthorized" | "error" }> {
@@ -111,6 +124,7 @@ export async function currentSession(): Promise<DesktopSession | null> {
         display_name: "Whitz 用户",
       } as DesktopUser),
       access_token: accessToken,
+      session_secret: secrets.session_secret ?? null,
       expires_in: Math.floor((accessTokenExpiresAt - Date.now()) / 1000),
     };
   }
@@ -138,6 +152,6 @@ export async function logout(): Promise<void> {
   }
   accessToken = null;
   accessTokenExpiresAt = 0;
-  clearSecrets(["refresh_token", "refresh_expires_in"]);
+  clearSecrets(["refresh_token", "refresh_expires_in", "session_secret", "llm_api_key", "llm_signing_secret"]);
   emit(null);
 }

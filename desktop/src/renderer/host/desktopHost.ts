@@ -21,6 +21,7 @@ export function createDesktopHost(apiBase: string): HostAdapter {
             refresh_token: "",
             token_type: "bearer",
             expires_in: result.session.expires_in,
+            session_secret: result.session.session_secret ?? null,
             user: result.session.user as unknown as User,
           };
           return { reason: "ok", auth };
@@ -33,7 +34,7 @@ export function createDesktopHost(apiBase: string): HostAdapter {
     persistSession(auth: AuthResponse) {
       if (!auth.refresh_token) return;
       void desktop()
-        .auth.persist(auth.refresh_token, auth.refresh_expires_in)
+        .auth.persist(auth.refresh_token, auth.refresh_expires_in, auth.session_secret)
         .catch(() => undefined);
     },
     async revokeSession() {

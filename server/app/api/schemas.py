@@ -124,6 +124,7 @@ class UserOut(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
+    session_secret: str = ""
     token_type: str = "bearer"
     expires_in: int
     refresh_expires_in: int
@@ -333,6 +334,7 @@ class SendMessageRequest(BaseModel):
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     skill_names: list[str] = Field(default_factory=list, max_length=10)
     model_route: ModelRouteType = "auto"
+    model_id: uuid.UUID | None = None
     rag_scope: RagScopeRequest | None = None
 
     @model_validator(mode="after")
@@ -347,6 +349,7 @@ class EditMessageRequest(BaseModel):
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     skill_names: list[str] = Field(default_factory=list, max_length=10)
     model_route: ModelRouteType = "auto"
+    model_id: uuid.UUID | None = None
     rag_scope: RagScopeRequest | None = None
 
     @model_validator(mode="after")
@@ -358,6 +361,7 @@ class EditMessageRequest(BaseModel):
 
 class RegenerateMessageRequest(BaseModel):
     model_route: ModelRouteType = "auto"
+    model_id: uuid.UUID | None = None
     rag_scope: RagScopeRequest | None = None
 
 
@@ -449,6 +453,7 @@ class FileDownloadUrlOut(BaseModel):
 class ChatTicketRequest(BaseModel):
     action: Literal["send", "reconnect", "stop", "approval", "clarify"]
     nonce: str = Field(min_length=8, max_length=64)
+    model_id: uuid.UUID | None = None
 
 
 class ChatTicketOut(BaseModel):
@@ -536,6 +541,9 @@ class UserCreditLedgerItemOut(BaseModel):
     id: int
     created_at: datetime
     tokens: int
+    raw_tokens: int | None = None
+    multiplier: float = 1.0
+    model_slug: str | None = None
     credits: float
     kind: str
     bucket: str = "plan"
@@ -1019,6 +1027,7 @@ class ScheduledTaskCreateRequest(BaseModel):
     target_mode: ScheduleTargetModeLiteral = "dedicated"
     conversation_id: uuid.UUID | None = None
     model_route: ScheduleModelRouteLiteral = "auto"
+    model_id: uuid.UUID | None = None
     skill_names: list[str] = Field(default_factory=list, max_length=10)
     enabled: bool = True
     max_runs: int | None = Field(default=None, ge=1, le=10000)
@@ -1033,6 +1042,8 @@ class ScheduledTaskUpdateRequest(BaseModel):
     target_mode: ScheduleTargetModeLiteral | None = None
     conversation_id: uuid.UUID | None = None
     model_route: ScheduleModelRouteLiteral | None = None
+    model_id: uuid.UUID | None = None
+    clear_model_id: bool = False
     skill_names: list[str] | None = Field(default=None, max_length=10)
     enabled: bool | None = None
     max_runs: int | None = Field(default=None, ge=1, le=10000)
@@ -1079,6 +1090,7 @@ class ScheduledTaskOut(BaseModel):
     schedule_description: str = ""
     timezone: str = "Asia/Shanghai"
     model_route: str = "auto"
+    model_id: uuid.UUID | None = None
     skill_names: list[str] = Field(default_factory=list)
     enabled: bool = True
     status: str = "active"

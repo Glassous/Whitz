@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import { loadConfig } from "./config";
+import { readSecrets } from "./secureStore";
 
 export class ApiError extends Error {
   status: number;
@@ -29,16 +31,45 @@ async function parseBody(resp: Response): Promise<unknown> {
   }
 }
 
+export function computeHmacSignature(
+  secret: string,
+  method: string,
+  fullPath: string,
+  timestamp: string,
+  nonce: string,
+  bodyBytes: string | Buffer,
+): string {
+  const bodyHash = crypto.createHash("sha256").update(bodyBytes).digest("hex");
+  const canonical = `${method.toUpperCase()}\n${fullPath}\n${timestamp}\n${nonce}\n${bodyHash}`;
+  return crypto.createHmac("sha256", secret).update(canonical, "utf-8").digest("hex");
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const config = loadConfig();
-  const headers: Record<string, string> = { Accept: "application/json", ...(options.headers ?? {}) };
+  const method = (options.method ?? "GET").toUpperCase();
+  const bodyStr = options.body === undefined ? "" : JSON.stringify(options.body);
+  const fullUrl = new URL(`${config.apiBase}${path}`);
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "User-Agent": "WhitzDesktop/1.0",
+    "X-Whitz-Client": "desktop",
+    ...(options.headers ?? {}),
+  };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  const sessionSecret = !path.startsWith("/auth/") ? readSecrets().session_secret : undefined;
+  if (sessionSecret) {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const nonce = crypto.randomUUID();
+    headers["X-Whitz-Timestamp"] = ts;
+    headers["X-Whitz-Nonce"] = nonce;
+    headers["X-Whitz-Signature"] = computeHmacSignature(sessionSecret, method, fullUrl.pathname, ts, nonce, bodyStr);
+  }
 
-  const resp = await fetch(`${config.apiBase}${path}`, {
-    method: options.method ?? "GET",
+  const resp = await fetch(fullUrl.toString(), {
+    method,
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: options.body === undefined ? undefined : bodyStr,
     signal: AbortSignal.timeout(options.timeoutMs ?? config.requestTimeoutMs),
   }).catch((err: unknown) => {
     throw new ApiError(0, err instanceof Error ? err.message : "network_error");

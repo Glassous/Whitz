@@ -403,11 +403,15 @@ class SemanticCache:
         *,
         user_id: str,
         model_route: str,
+        model_id: str | None = None,
+        user_tier: str = "free",
         rag_scope: dict[str, Any] | None = None,
     ) -> str:
         epoch = await self.store.get_epoch(user_id)
         rhash = scope_hash(rag_scope)
-        return f"{user_id}:{model_route or 'auto'}:{rhash}:e{epoch}"
+        model_key = (model_id or model_route or "auto").strip() or "auto"
+        tier_key = (user_tier or "free").strip().lower() or "free"
+        return f"{user_id}:{tier_key}:{model_key}:{rhash}:e{epoch}"
 
     async def invalidate_user(self, user_id: str) -> str:
         return await self.store.bump_epoch(user_id)
@@ -418,6 +422,8 @@ class SemanticCache:
         user_id: str,
         query: str,
         model_route: str = "auto",
+        model_id: str | None = None,
+        user_tier: str = "free",
         rag_scope: dict[str, Any] | None = None,
         has_attachments: bool = False,
         has_images: bool = False,
@@ -446,7 +452,13 @@ class SemanticCache:
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
-        skey = await self._build_scope_key(user_id=user_id, model_route=model_route, rag_scope=rag_scope)
+        skey = await self._build_scope_key(
+            user_id=user_id,
+            model_route=model_route,
+            model_id=model_id,
+            user_tier=user_tier,
+            rag_scope=rag_scope,
+        )
         q_sha = query_hash(query)
 
         # L1: O(1) exact hash hit
@@ -495,6 +507,8 @@ class SemanticCache:
         query: str,
         response_text: str,
         model_route: str = "auto",
+        model_id: str | None = None,
+        user_tier: str = "free",
         model_name: str = "",
         rag_scope: dict[str, Any] | None = None,
         original_tokens: int = 0,
@@ -507,7 +521,13 @@ class SemanticCache:
             return False
         if self.has_write_side_effects(tool_events):
             return False
-        skey = await self._build_scope_key(user_id=user_id, model_route=model_route, rag_scope=rag_scope)
+        skey = await self._build_scope_key(
+            user_id=user_id,
+            model_route=model_route,
+            model_id=model_id,
+            user_tier=user_tier,
+            rag_scope=rag_scope,
+        )
         q_norm = normalize_query(query)
         q_sha = query_hash(query)
         q_vec = await self._embed(q_norm) or []

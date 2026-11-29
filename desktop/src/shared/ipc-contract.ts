@@ -258,7 +258,7 @@ export interface WorkApi {
     resetPassword(email: string, code: string, password: string): Promise<void>;
     refresh(): Promise<AuthRefreshResult>;
     logout(): Promise<void>;
-    persist(refreshToken: string, refreshExpiresIn?: number): Promise<void>;
+    persist(refreshToken: string, refreshExpiresIn?: number, sessionSecret?: string | null): Promise<void>;
   };
 
   policy: {

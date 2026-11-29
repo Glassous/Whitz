@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { api } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
 import { useConversationsStore } from "../../stores/conversations";
+import { useModelsStore } from "../../stores/models";
 import { useSchedulesStore, type ScheduleFormPayload } from "../../stores/schedules";
 import type {
   ScheduleModelRoute,
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 
 const auth = useAuthStore();
 const convs = useConversationsStore();
+const modelsStore = useModelsStore();
 const schedules = useSchedulesStore();
 
 const SCHEDULE_TYPES: { value: ScheduleType; label: string }[] = [
@@ -72,6 +74,7 @@ const timezone = ref("Asia/Shanghai");
 const targetMode = ref<ScheduleTargetMode>("dedicated");
 const targetConvId = ref("");
 const modelRoute = ref<ScheduleModelRoute>("auto");
+const selectedModelId = ref<string>("");
 const selectedSkills = ref<string[]>([]);
 const availableSkills = ref<SkillItem[]>([]);
 
@@ -123,7 +126,9 @@ function hydrateForm() {
     targetMode.value = "dedicated";
     targetConvId.value = "";
     modelRoute.value = "auto";
+    selectedModelId.value = "";
     selectedSkills.value = [];
+    void modelsStore.fetch();
     return;
   }
   name.value = t.name;
@@ -133,7 +138,9 @@ function hydrateForm() {
   targetMode.value = t.target_mode || "dedicated";
   targetConvId.value = t.conversation_id || "";
   modelRoute.value = t.model_route || "auto";
+  selectedModelId.value = t.model_id || "";
   selectedSkills.value = [...(t.skill_names || [])];
+  void modelsStore.fetch();
 
   const cfg = t.schedule_config || {};
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -288,6 +295,7 @@ async function onSubmit() {
     target_mode: targetMode.value,
     conversation_id: targetMode.value === "conversation" ? targetConvId.value : null,
     model_route: modelRoute.value,
+    model_id: selectedModelId.value || null,
     skill_names: selectedSkills.value,
   };
 
@@ -480,7 +488,25 @@ async function onSubmit() {
         </div>
 
         <div>
-          <label class="mb-1 block text-[12.5px] font-medium text-fg">模型策略</label>
+          <label class="mb-1 block text-[12.5px] font-medium text-fg">执行模型</label>
+          <select
+            v-model="selectedModelId"
+            class="focus-ring w-full rounded-xl border border-line bg-surface px-3 py-2 text-[13px] text-fg"
+          >
+            <option value="">跟随路由策略 ({{ MODEL_ROUTES.find((m) => m.value === modelRoute)?.label || "Auto" }})</option>
+            <option
+              v-for="m in modelsStore.items"
+              :key="m.id"
+              :value="m.id"
+              :disabled="!m.accessible"
+            >
+              {{ m.display_name }} ({{ m.credit_multiplier }}x{{ m.accessible ? "" : ` · 需 ${m.min_tier.toUpperCase()}` }})
+            </option>
+          </select>
+        </div>
+
+        <div v-if="!selectedModelId">
+          <label class="mb-1 block text-[12.5px] font-medium text-fg">路由策略</label>
           <select
             v-model="modelRoute"
             class="focus-ring w-full rounded-xl border border-line bg-surface px-3 py-2 text-[13px] text-fg"

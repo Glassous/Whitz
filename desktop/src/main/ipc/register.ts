@@ -81,7 +81,11 @@ export function registerIpc(): void {
   handle(IPC.authResetPassword, (email: string, code: string, password: string) => resetPassword(email, code, password));
   handle(IPC.authRefresh, () => refreshSession());
   handle(IPC.authLogout, () => logout());
-  handle(IPC.authPersist, (token: string, expiresIn?: number) => persistRefreshToken(token, expiresIn));
+  handle(
+    IPC.authPersist,
+    (token: string, expiresIn?: number, sessionSecret?: string | null) =>
+      persistRefreshToken(token, expiresIn, sessionSecret),
+  );
 
   handle(IPC.policyGet, () => getPolicy());
   handle(IPC.policyRefresh, () => refreshPolicy());

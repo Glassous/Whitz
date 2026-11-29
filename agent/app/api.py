@@ -89,6 +89,9 @@ class CreateRunRequest(BaseModel):
     allow_hitl: bool = True
     max_tool_iterations: int | None = None
     model_route: str = "auto"
+    model_id: str | None = None
+    user_tier: str = "free"
+    allowed_model_ids: list[str] | None = None
     rag_scope: dict[str, Any] | None = None
     bypass_cache: bool = False
     idempotency_key: str | None = None
@@ -309,6 +312,9 @@ def create_app(
             "status": "queued",
             "route": body.model_route,
             "model": "",
+            "model_id": body.model_id,
+            "model_slug": "",
+            "credit_multiplier": 1.0,
             "output": "",
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
             "plan": None,
@@ -345,6 +351,9 @@ def create_app(
             "status": meta.get("status"),
             "route": meta.get("route"),
             "model": meta.get("model"),
+            "model_id": meta.get("model_id"),
+            "model_slug": meta.get("model_slug"),
+            "credit_multiplier": meta.get("credit_multiplier", 1.0),
             "output": meta.get("output") or "",
             "usage": meta.get("usage"),
             "plan": meta.get("plan"),

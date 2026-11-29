@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -101,17 +102,30 @@ class SseClient(
 
         val baseUrl = authManager.storage.getApiBaseUrl().trimEnd('/')
         val cleanPath = if (path.startsWith("/")) path else "/$path"
+        val fullUrlStr = baseUrl + cleanPath
+        val encodedPath = runCatching { fullUrlStr.toHttpUrl().encodedPath }.getOrDefault(cleanPath)
 
         fun buildRequest(): Request {
+            val bodyBytes = if (method == "POST") {
+                (bodyJson ?: "{}").toByteArray(Charsets.UTF_8)
+            } else {
+                ByteArray(0)
+            }
             val builder = Request.Builder()
-                .url(baseUrl + cleanPath)
+                .url(fullUrlStr)
                 .header("Accept", "text/event-stream")
+            RequestSigner.signedHeaders(
+                storage = authManager.storage,
+                method = method,
+                encodedPath = encodedPath,
+                bodyBytes = bodyBytes,
+            ).forEach { (k, v) -> builder.header(k, v) }
             extraHeaders.forEach { (k, v) -> builder.header(k, v) }
             authManager.storage.accessToken?.let { token ->
                 builder.header("Authorization", "Bearer $token")
             }
             if (method == "POST") {
-                val rb = (bodyJson ?: "{}").toRequestBody("application/json; charset=utf-8".toMediaType())
+                val rb = bodyBytes.toRequestBody("application/json; charset=utf-8".toMediaType())
                 builder.post(rb)
             } else {
                 builder.get()

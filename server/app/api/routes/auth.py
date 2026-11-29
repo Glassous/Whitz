@@ -38,7 +38,7 @@ from app.core.security import (
 )
 from app.db.models import RefreshToken, User
 from app.db.session import get_db
-from app.services import audit, cross_chat_memory, email as email_service
+from app.services import audit, cross_chat_memory, email as email_service, request_guard
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -57,12 +57,14 @@ async def issue_tokens(
     session_id = session_id or uuid.uuid4()
     family_id = family_id or session_id
     refresh = generate_refresh_token()
+    session_secret, enc_session_secret = await request_guard.issue_session_secret(session_id)
     db.add(
         RefreshToken(
             user_id=user.id,
             token_hash=hash_refresh_token(refresh),
             session_id=session_id,
             family_id=family_id,
+            encrypted_session_secret=enc_session_secret,
             user_agent=_user_agent(request),
             client_ip=_client_ip(request),
             last_used_at=now,
@@ -74,6 +76,7 @@ async def issue_tokens(
     return TokenResponse(
         access_token=create_access_token(user.id, session_id, user.token_version or 0),
         refresh_token=refresh,
+        session_secret=session_secret,
         expires_in=settings.jwt_access_ttl_minutes * 60,
         refresh_expires_in=settings.jwt_refresh_ttl_days * 86400,
         user=UserOut.model_validate(user),
@@ -386,6 +389,7 @@ async def refresh(
     session_id = token.session_id or token.id
     family_id = token.family_id or token.id
     new_refresh = generate_refresh_token()
+    session_secret, enc_session_secret = await request_guard.issue_session_secret(session_id)
     token.revoked_at = now
     token.rotated_at = now
     token.last_used_at = now
@@ -396,6 +400,7 @@ async def refresh(
             token_hash=hash_refresh_token(new_refresh),
             session_id=session_id,
             family_id=family_id,
+            encrypted_session_secret=enc_session_secret,
             user_agent=_user_agent(request),
             client_ip=_client_ip(request),
             last_used_at=now,
@@ -407,6 +412,7 @@ async def refresh(
     return TokenResponse(
         access_token=create_access_token(user.id, session_id, user.token_version or 0),
         refresh_token=new_refresh,
+        session_secret=session_secret,
         expires_in=settings.jwt_access_ttl_minutes * 60,
         refresh_expires_in=settings.jwt_refresh_ttl_days * 86400,
         user=UserOut.model_validate(user),

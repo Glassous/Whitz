@@ -628,18 +628,24 @@ def _build_extractive_summary(filename: str, specs: list[ChunkSpec]) -> tuple[st
     return summary, keywords
 
 
-def _is_vision_caption_configured() -> bool:
+async def _resolve_vision_caption_endpoint(db: AsyncSession) -> tuple[str, str, str] | None:
+    from app.services import model_registry
+
     settings = get_settings()
     if not getattr(settings, "rag_image_indexing_enabled", True):
-        return False
-    base = (settings.llm_vision_base_url or settings.llm_base_url or "").strip().rstrip("/")
-    model = (settings.llm_vision_model or (settings.llm_model if settings.llm_supports_vision else "")).strip()
-    return bool(base and model and not base.startswith("http://llm.test"))
+        return None
+    rm = await model_registry.resolve_role_endpoint(db, "vision")
+    if rm is None or not rm.supports_vision or not rm.base_url or not rm.upstream_model:
+        return None
+    if rm.base_url.startswith("http://llm.test"):
+        return None
+    return rm.base_url, rm.api_key, rm.upstream_model
 
 
 async def _caption_image_with_vision(
     raw: bytes | None,
     *,
+    db: AsyncSession | None = None,
     filename: str,
     mime_type: str,
     storage_key: str = "",
@@ -650,12 +656,17 @@ async def _caption_image_with_vision(
     Prefers native COS signed URL (zero RAM / zero base64 inflation), falling back to base64 if URL is unavailable.
     """
     settings = get_settings()
-    if not _is_vision_caption_configured():
+    if db is not None:
+        endpoint = await _resolve_vision_caption_endpoint(db)
+    else:
+        from app.db.session import SessionLocal
+
+        async with SessionLocal() as tmp_db:
+            endpoint = await _resolve_vision_caption_endpoint(tmp_db)
+    if endpoint is None:
         return None
 
-    base = (settings.llm_vision_base_url or settings.llm_base_url or "").strip().rstrip("/")
-    api_key = (settings.llm_vision_api_key or settings.llm_api_key or "").strip()
-    model = (settings.llm_vision_model or (settings.llm_model if settings.llm_supports_vision else "")).strip()
+    base, api_key, model = endpoint
 
     image_url_value: str | None = None
     if storage_key and settings.cos_configured:
@@ -786,11 +797,12 @@ async def index_file_chunks(
     vision_failed = False
 
     if record.category == "image":
-        vision_configured = _is_vision_caption_configured()
+        vision_configured = (await _resolve_vision_caption_endpoint(db)) is not None
         if raw is None and vision_configured and not (settings.cos_configured and record.storage_key):
             vision_configured = False
         caption = await _caption_image_with_vision(
             raw,
+            db=db,
             filename=record.filename,
             mime_type=record.mime_type,
             storage_key=record.storage_key or "",

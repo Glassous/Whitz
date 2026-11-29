@@ -51,6 +51,30 @@ class TokenStorage(context: Context) {
         return decrypt(raw)
     }
 
+    fun saveSessionSecret(secret: String?) {
+        if (secret.isNullOrBlank()) return
+        val encrypted = encrypt(secret)
+        prefs.edit().putString(KEY_SESSION_SECRET, encrypted).apply()
+    }
+
+    fun getSessionSecret(): String? {
+        val raw = prefs.getString(KEY_SESSION_SECRET, null) ?: return null
+        return decrypt(raw)
+    }
+
+    fun getSelectedModelId(): String? {
+        val raw = prefs.getString(KEY_SELECTED_MODEL, null)?.trim()
+        return if (raw.isNullOrBlank()) null else raw
+    }
+
+    fun saveSelectedModelId(modelId: String?) {
+        if (modelId.isNullOrBlank()) {
+            prefs.edit().remove(KEY_SELECTED_MODEL).apply()
+        } else {
+            prefs.edit().putString(KEY_SELECTED_MODEL, modelId.trim()).apply()
+        }
+    }
+
     fun saveUser(user: User) {
         val json = WhitzJson.encodeToString(User.serializer(), user)
         prefs.edit().putString(KEY_USER, json).apply()
@@ -74,6 +98,7 @@ class TokenStorage(context: Context) {
         accessExpMs = null
         prefs.edit()
             .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_SESSION_SECRET)
             .remove(KEY_USER)
             .apply()
     }
@@ -185,6 +210,8 @@ class TokenStorage(context: Context) {
         private const val KEY_ALIAS = "whitz_refresh_token_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_REFRESH_TOKEN = "refresh_token_enc"
+        private const val KEY_SESSION_SECRET = "session_secret_enc"
+        private const val KEY_SELECTED_MODEL = "selected_model_id"
         private const val KEY_USER = "user_json"
         private const val KEY_THEME = "theme_pref"
         private const val KEY_ONE_HANDED_ENABLED = "one_handed_enabled"

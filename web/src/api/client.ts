@@ -13,10 +13,75 @@ function credentials(): RequestCredentials {
   return getHost().transport.credentials;
 }
 
-// The access token stays in memory; the refresh token lives in an HttpOnly cookie.
+// The access token and per-session HMAC secret stay in memory; refresh token lives in HttpOnly cookie / OS store.
 let accessToken: string | null = null;
+let sessionSecret: string | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let lastRefreshAt = 0;
+
+function toHex(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function resolveRequestPathname(fullUrl: string): string {
+  try {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "http://localhost";
+    return new URL(fullUrl, origin).pathname;
+  } catch {
+    const q = fullUrl.indexOf("?");
+    return q >= 0 ? fullUrl.slice(0, q) : fullUrl;
+  }
+}
+
+export function getSessionSecret(): string | null {
+  return sessionSecret;
+}
+
+export async function signRequestHeaders(
+  method: string,
+  fullUrl: string,
+  bodyStr = "",
+): Promise<Record<string, string>> {
+  const host = getHost();
+  const headers: Record<string, string> = {
+    "X-Whitz-Client": host.kind === "desktop" ? "desktop" : "web",
+  };
+  const secret = sessionSecret;
+  const subtle = globalThis.crypto?.subtle;
+  if (!secret || !subtle) {
+    return headers;
+  }
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce =
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${ts}-${Math.random().toString(36).slice(2, 14)}`;
+  const enc = new TextEncoder();
+  const bodyDigest = await subtle.digest("SHA-256", enc.encode(bodyStr));
+  const bodyHash = toHex(bodyDigest);
+  const path = resolveRequestPathname(fullUrl);
+  const canonical = `${method.toUpperCase()}\n${path}\n${ts}\n${nonce}\n${bodyHash}`;
+  const hmacKey = await subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sigBuf = await subtle.sign("HMAC", hmacKey, enc.encode(canonical));
+  headers["X-Whitz-Timestamp"] = ts;
+  headers["X-Whitz-Nonce"] = nonce;
+  headers["X-Whitz-Signature"] = toHex(sigBuf);
+  return headers;
+}
 
 function parseJwtExpMs(token: string): number | null {
   try {
@@ -52,6 +117,9 @@ export function setSession(auth: AuthResponse): void {
 
 function applySession(auth: AuthResponse, persist: boolean): void {
   accessToken = auth.access_token;
+  if (typeof auth.session_secret === "string" && auth.session_secret) {
+    sessionSecret = auth.session_secret;
+  }
   lastRefreshAt = Date.now();
   localStorage.setItem(USER_KEY, JSON.stringify(auth.user));
   scheduleAutoRefresh(auth.expires_in);
@@ -64,6 +132,7 @@ export function updateAccessToken(token: string): void {
 
 export function clearSession(): void {
   accessToken = null;
+  sessionSecret = null;
   lastRefreshAt = 0;
   if (refreshTimer) {
     clearTimeout(refreshTimer);
@@ -209,28 +278,33 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     await refreshOnce();
   }
 
-  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
-  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  const token = getAccessToken();
-  if (token) headers["Authorization"] = "Bearer " + token;
+  const fullUrl = baseUrl() + path;
+  const bodyStr = opts.body !== undefined ? JSON.stringify(opts.body) : "";
+  const buildHeaders = async (): Promise<Record<string, string>> => {
+    const signed = isAuthPath ? {} : await signRequestHeaders(method, fullUrl, bodyStr);
+    const out: Record<string, string> = { ...signed, ...(opts.headers ?? {}) };
+    if (opts.body !== undefined) out["Content-Type"] = "application/json";
+    const token = getAccessToken();
+    if (token) out["Authorization"] = "Bearer " + token;
+    return out;
+  };
 
-  let resp = await fetch(baseUrl() + path, {
+  let resp = await fetch(fullUrl, {
     method,
-    headers,
+    headers: await buildHeaders(),
     credentials: credentials(),
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    body: opts.body !== undefined ? bodyStr : undefined,
     signal: opts.signal,
   });
 
   if (resp.status === 401 && !isAuthPath) {
     const res = await refreshOnce();
     if (res === "ok") {
-      const retryHeaders = { ...headers, Authorization: "Bearer " + getAccessToken() };
-      resp = await fetch(baseUrl() + path, {
+      resp = await fetch(fullUrl, {
         method,
-        headers: retryHeaders,
+        headers: await buildHeaders(),
         credentials: credentials(),
-        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        body: opts.body !== undefined ? bodyStr : undefined,
         signal: opts.signal,
       });
     }

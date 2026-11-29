@@ -19,6 +19,7 @@ const router = createRouter({
         { path: "ops", name: "ops", component: () => import("../views/OpsDashboardView.vue") },
         { path: "quant", name: "quant", component: () => import("../views/QuantDashboardView.vue") },
         { path: "automation", name: "automation", component: () => import("../views/AutomationDashboardView.vue") },
+        { path: "models", name: "models", component: () => import("../views/ModelsView.vue") },
         { path: "users", name: "users", component: () => import("../views/UsersView.vue") },
         {
           path: "invite-codes",

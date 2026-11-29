@@ -238,15 +238,29 @@ async def settle(
     message_id: uuid.UUID | None = None,
     conversation_id: uuid.UUID | None = None,
     source_ref: str | None = None,
+    multiplier: float = 1.0,
+    model_id: uuid.UUID | None = None,
+    model_slug: str | None = None,
 ) -> bool:
     """Record consumption for a finished run. Idempotent per assistant message or source_ref.
 
     Consumes from the rolling `plan` bucket first; if plan rolling window is exhausted and the user
-    holds non-expiring `bonus` credits, deducts from `bonus` instead.
+    holds non-expiring `bonus` credits, deducts from `bonus` instead. Applies ``multiplier`` to
+    convert raw upstream tokens into billed ledger tokens.
     """
     if tokens <= 0:
         logger.warning("run finished without token usage user=%s message=%s", user_id, message_id)
         return False
+    raw_tokens = abs(int(tokens))
+    eff_mult = max(0.01, float(multiplier or 1.0))
+    billed_tokens = max(1, round(raw_tokens * eff_mult))
+    clean_slug = (model_slug or "").strip()[:64] or None
+    note_str: str | None = None
+    if clean_slug:
+        note_str = f"{clean_slug} ({eff_mult:g}x)"[:255]
+    elif eff_mult != 1.0:
+        note_str = f"{eff_mult:g}x"
+
     user = await db.get(User, user_id)
     tier = effective_tier(user) if user is not None else FREE
     bucket = "plan"
@@ -267,13 +281,18 @@ async def settle(
 
     values = {
         "user_id": user_id,
-        "tokens": -abs(int(tokens)),
+        "tokens": -billed_tokens,
+        "raw_tokens": raw_tokens,
+        "multiplier": eff_mult,
         "kind": "consume",
         "bucket": bucket,
         "tier": tier,
+        "model_id": model_id,
+        "model_slug": clean_slug,
         "conversation_id": conversation_id,
         "message_id": message_id,
         "source_ref": source_ref,
+        "note": note_str,
     }
     stmt = insert(CreditLedger).values(**values)
     if message_id is not None:
@@ -342,6 +361,9 @@ async def list_user_ledger(
             "id": r.id,
             "created_at": r.created_at,
             "tokens": int(r.tokens or 0),
+            "raw_tokens": int(r.raw_tokens) if r.raw_tokens is not None else None,
+            "multiplier": float(r.multiplier or 1.0),
+            "model_slug": getattr(r, "model_slug", None),
             "credits": round(int(r.tokens or 0) / tpc, 2),
             "kind": r.kind,
             "bucket": getattr(r, "bucket", None) or "plan",

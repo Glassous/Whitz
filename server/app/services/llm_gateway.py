@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.db.models import DesktopLlmKey, User
 from app.db.session import SessionLocal
-from app.services import limits, membership, usage
+from app.services import limits, membership, model_registry, usage
 
 logger = logging.getLogger("whitz.desktop_llm")
 
@@ -57,11 +57,20 @@ def hash_key(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-async def issue_key(db: AsyncSession, user: User, label: str = "desktop") -> str:
+async def issue_key(db: AsyncSession, user: User, label: str = "desktop") -> tuple[str, str]:
     token = KEY_PREFIX + secrets.token_urlsafe(32)
-    db.add(DesktopLlmKey(user_id=user.id, token_hash=hash_key(token), label=label[:80]))
+    signing_secret = secrets.token_urlsafe(32)
+    enc_secret, _ = model_registry.encrypt_secret(signing_secret)
+    db.add(
+        DesktopLlmKey(
+            user_id=user.id,
+            token_hash=hash_key(token),
+            encrypted_signing_secret=enc_secret,
+            label=label[:80],
+        )
+    )
     await db.commit()
-    return token
+    return token, signing_secret
 
 
 async def revoke_keys(db: AsyncSession, user: User) -> None:
@@ -72,7 +81,7 @@ async def revoke_keys(db: AsyncSession, user: User) -> None:
     await db.commit()
 
 
-async def user_for_key(db: AsyncSession, token: str) -> User:
+async def authenticate_desktop_key(db: AsyncSession, token: str) -> tuple[User, str]:
     if not token or not token.startswith(KEY_PREFIX):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "无效的桌面模型凭证")
     row = (
@@ -92,6 +101,12 @@ async def user_for_key(db: AsyncSession, token: str) -> User:
     if row.last_used_at is None or (now - row.last_used_at).total_seconds() > 300:
         row.last_used_at = now
         await db.commit()
+    signing_secret = model_registry.decrypt_secret(row.encrypted_signing_secret)
+    return user, signing_secret
+
+
+async def user_for_key(db: AsyncSession, token: str) -> User:
+    user, _ = await authenticate_desktop_key(db, token)
     return user
 
 
@@ -102,17 +117,93 @@ def upstream_base() -> str:
 
 def model_alias() -> str:
     """Model name exposed to desktop clients."""
-    return get_settings().desktop_llm_model_alias or get_settings().llm_model
+    return get_settings().desktop_llm_model_alias or get_settings().llm_model or "whitz-default"
 
 
 def upstream_model() -> str:
-    """Real model name sent to the LLM provider.
-
-    Desktop clients ask for ``model_alias``; the proxy must rewrite it because
-    providers reject the public alias.
-    """
+    """Real model name sent to the LLM provider (legacy fallback)."""
     settings = get_settings()
     return settings.desktop_llm_upstream_model or settings.llm_model or model_alias()
+
+
+async def list_models_for_user(db: AsyncSession, user: User) -> list[dict[str, Any]]:
+    tier = membership.effective_tier(user)
+    all_models = await model_registry.list_runtime_models(db, include_disabled=False)
+    desktop_models = [
+        m for m in all_models if m.desktop_enabled and model_registry.is_tier_allowed(tier, m.min_tier)
+    ]
+    default_rm = await model_registry.resolve_role_endpoint(db, "desktop")
+    alias = model_alias()
+    items: list[dict[str, Any]] = []
+    if default_rm and default_rm.desktop_enabled and model_registry.is_tier_allowed(tier, default_rm.min_tier):
+        items.append(
+            {
+                "id": alias,
+                "object": "model",
+                "owned_by": "whitz",
+                "display_name": f"{default_rm.display_name} (默认)",
+                "min_tier": default_rm.min_tier,
+                "credit_multiplier": default_rm.credit_multiplier,
+                "context_window": default_rm.context_window,
+                "max_output_tokens": default_rm.max_output_tokens,
+                "capabilities": {
+                    "reasoning": default_rm.supports_thinking,
+                    "vision": default_rm.supports_vision,
+                    "tools": default_rm.supports_tools,
+                },
+            }
+        )
+    elif not all_models:
+        items.append(
+            {
+                "id": alias,
+                "object": "model",
+                "owned_by": "whitz",
+                "context_window": 128000,
+                "max_output_tokens": 16384,
+                "capabilities": {"reasoning": True, "vision": True, "tools": True},
+            }
+        )
+    for m in desktop_models:
+        if m.slug == alias:
+            continue
+        items.append(
+            {
+                "id": m.slug,
+                "model_id": str(m.id),
+                "object": "model",
+                "owned_by": m.provider_name or "whitz",
+                "display_name": m.display_name,
+                "min_tier": m.min_tier,
+                "credit_multiplier": m.credit_multiplier,
+                "context_window": m.context_window,
+                "max_output_tokens": m.max_output_tokens,
+                "capabilities": {
+                    "reasoning": m.supports_thinking,
+                    "vision": m.supports_vision,
+                    "tools": m.supports_tools,
+                },
+            }
+        )
+    return items
+
+
+async def resolve_desktop_model(
+    db: AsyncSession,
+    user: User,
+    requested_model: str | None,
+) -> model_registry.RuntimeModel:
+    rm, _tier, _pool = await model_registry.resolve_user_model(
+        db,
+        user,
+        requested_model or model_alias(),
+        channel="desktop",
+    )
+    if rm is None:
+        rm = await model_registry.resolve_role_endpoint(db, "desktop")
+    if rm is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "平台暂未配置可用模型")
+    return rm
 
 
 def _estimate_tokens(payload: Any, output_chars: int = 0) -> int:
@@ -120,12 +211,26 @@ def _estimate_tokens(payload: Any, output_chars: int = 0) -> int:
     return max(0, len(text) // 4 + output_chars // 4)
 
 
-async def _settle(user_id: uuid.UUID, tokens: int) -> None:
+async def _settle(
+    user_id: uuid.UUID,
+    tokens: int,
+    *,
+    model_id: uuid.UUID | None = None,
+    model_slug: str | None = None,
+    multiplier: float = 1.0,
+) -> None:
     if tokens <= 0:
         return
     async with SessionLocal() as session:
         await usage.record_tokens(session, user_id, tokens)
-        await membership.settle(session, user_id, tokens)
+        await membership.settle(
+            session,
+            user_id,
+            tokens,
+            multiplier=multiplier,
+            model_id=model_id,
+            model_slug=model_slug,
+        )
 
 
 async def preflight(db: AsyncSession, user: User) -> membership.Plan:
@@ -137,11 +242,11 @@ async def preflight(db: AsyncSession, user: User) -> membership.Plan:
     return plan
 
 
-def sanitize_body(body: dict) -> dict:
+def sanitize_body(body: dict, rm: model_registry.RuntimeModel | None = None) -> dict:
     settings = get_settings()
     payload = dict(body)
-    payload["model"] = upstream_model()
-    limit = max(1, int(settings.desktop_llm_max_tokens))
+    payload["model"] = rm.upstream_model if rm is not None else upstream_model()
+    limit = max(1, int(rm.max_output_tokens if rm is not None else settings.desktop_llm_max_tokens))
     # Newer OpenAI models reject max_tokens; preserve whichever field the client used.
     if "max_completion_tokens" in payload:
         requested = payload.get("max_completion_tokens")
@@ -200,14 +305,20 @@ def _parse_sse_data_line(line: bytes) -> tuple[int, int]:
     return tok, chars
 
 
-async def proxy_non_stream(user: User, body: dict) -> dict:
-    payload = sanitize_body(body)
+async def proxy_non_stream(
+    user: User,
+    body: dict,
+    rm: model_registry.RuntimeModel | None = None,
+) -> dict:
+    payload = sanitize_body(body, rm)
+    base = rm.base_url if rm is not None else upstream_base()
+    api_key = rm.api_key if rm is not None else get_settings().llm_api_key
     started = time.monotonic()
     http = client()
     try:
         resp = await http.post(
-            f"{upstream_base()}/chat/completions",
-            headers={"Authorization": f"Bearer {get_settings().llm_api_key}"},
+            f"{base}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
             json=payload,
         )
     except httpx.HTTPError as exc:
@@ -219,13 +330,35 @@ async def proxy_non_stream(user: User, body: dict) -> dict:
     tokens = usage.tokens_from_usage(data.get("usage")) or _estimate_tokens(payload) + _estimate_tokens(
         data.get("choices") or []
     )
-    await _settle(user.id, tokens)
-    logger.info("desktop llm done user=%s tokens=%s ms=%s", user.id, tokens, int((time.monotonic() - started) * 1000))
+    if rm is not None:
+        await _settle(
+            user.id,
+            tokens,
+            model_id=rm.id,
+            model_slug=rm.slug,
+            multiplier=rm.credit_multiplier,
+        )
+    else:
+        await _settle(user.id, tokens)
+    logger.info(
+        "desktop llm done user=%s model=%s mult=%s tokens=%s ms=%s",
+        user.id,
+        rm.slug if rm else payload.get("model"),
+        rm.credit_multiplier if rm else 1.0,
+        tokens,
+        int((time.monotonic() - started) * 1000),
+    )
     return data
 
 
-async def proxy_stream(user: User, body: dict) -> AsyncIterator[bytes]:
-    payload = sanitize_body(body)
+async def proxy_stream(
+    user: User,
+    body: dict,
+    rm: model_registry.RuntimeModel | None = None,
+) -> AsyncIterator[bytes]:
+    payload = sanitize_body(body, rm)
+    base = rm.base_url if rm is not None else upstream_base()
+    api_key = rm.api_key if rm is not None else get_settings().llm_api_key
     payload["stream"] = True
     options = payload.get("stream_options") if isinstance(payload.get("stream_options"), dict) else {}
     payload["stream_options"] = {**options, "include_usage": True}
@@ -237,9 +370,9 @@ async def proxy_stream(user: User, body: dict) -> AsyncIterator[bytes]:
         http = client()
         async with http.stream(
             "POST",
-            f"{upstream_base()}/chat/completions",
+            f"{base}/chat/completions",
             headers={
-                "Authorization": f"Bearer {get_settings().llm_api_key}",
+                "Authorization": f"Bearer {api_key}",
                 "Accept": "text/event-stream",
                 "Accept-Encoding": "identity",
             },
@@ -270,7 +403,16 @@ async def proxy_stream(user: User, body: dict) -> AsyncIterator[bytes]:
         if upstream_ok:
             billed = tokens or (_estimate_tokens(payload, output_chars) if output_chars > 0 else 0)
             if billed > 0:
-                await _settle(user.id, billed)
+                if rm is not None:
+                    await _settle(
+                        user.id,
+                        billed,
+                        model_id=rm.id,
+                        model_slug=rm.slug,
+                        multiplier=rm.credit_multiplier,
+                    )
+                else:
+                    await _settle(user.id, billed)
 
 
 def _extract_usage(chunk: bytes) -> int:

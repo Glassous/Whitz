@@ -1,5 +1,5 @@
 import { getHost } from "../host";
-import { ApiError, getAccessToken, handleUnauthorized, isAccessTokenExpiringSoon, tryRefresh } from "./client";
+import { ApiError, getAccessToken, handleUnauthorized, isAccessTokenExpiringSoon, signRequestHeaders, tryRefresh } from "./client";
 
 export interface SSEEvent {
   id?: string | null;
@@ -111,31 +111,37 @@ export async function* streamSSE(
   if (isAccessTokenExpiringSoon()) {
     await tryRefresh();
   }
-  const headers: Record<string, string> = {
-    ...extraHeaders,
-    "Content-Type": "application/json",
-    Accept: "text/event-stream",
-  };
-  const token = getAccessToken();
-  if (token) headers["Authorization"] = "Bearer " + token;
-
   const host = getHost();
-  let resp = await fetch(host.transport.baseUrl + path, {
+  const fullUrl = host.transport.baseUrl + path;
+  const bodyStr = JSON.stringify(body);
+  const buildHeaders = async (): Promise<Record<string, string>> => {
+    const signed = await signRequestHeaders("POST", fullUrl, bodyStr);
+    const h: Record<string, string> = {
+      ...signed,
+      ...extraHeaders,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    };
+    const token = getAccessToken();
+    if (token) h["Authorization"] = "Bearer " + token;
+    return h;
+  };
+
+  let resp = await fetch(fullUrl, {
     method: "POST",
-    headers,
+    headers: await buildHeaders(),
     credentials: host.transport.credentials,
-    body: JSON.stringify(body),
+    body: bodyStr,
     signal,
   });
 
   if (resp.status === 401) {
     if (await tryRefresh()) {
-      headers["Authorization"] = "Bearer " + getAccessToken();
-      resp = await fetch(host.transport.baseUrl + path, {
+      resp = await fetch(fullUrl, {
         method: "POST",
-        headers,
+        headers: await buildHeaders(),
         credentials: host.transport.credentials,
-        body: JSON.stringify(body),
+        body: bodyStr,
         signal,
       });
     } else {
@@ -165,22 +171,30 @@ export async function* streamSSEGet(
   if (isAccessTokenExpiringSoon()) {
     await tryRefresh();
   }
-  const headers: Record<string, string> = { ...extraHeaders, Accept: "text/event-stream" };
-  const token = getAccessToken();
-  if (token) headers["Authorization"] = "Bearer " + token;
   const host = getHost();
-  let resp = await fetch(host.transport.baseUrl + path, {
+  const fullUrl = host.transport.baseUrl + path;
+  const buildHeaders = async (): Promise<Record<string, string>> => {
+    const signed = await signRequestHeaders("GET", fullUrl, "");
+    const h: Record<string, string> = {
+      ...signed,
+      ...extraHeaders,
+      Accept: "text/event-stream",
+    };
+    const token = getAccessToken();
+    if (token) h["Authorization"] = "Bearer " + token;
+    return h;
+  };
+  let resp = await fetch(fullUrl, {
     method: "GET",
-    headers,
+    headers: await buildHeaders(),
     credentials: host.transport.credentials,
     signal,
   });
   if (resp.status === 401) {
     if (await tryRefresh()) {
-      headers["Authorization"] = "Bearer " + getAccessToken();
-      resp = await fetch(host.transport.baseUrl + path, {
+      resp = await fetch(fullUrl, {
         method: "GET",
-        headers,
+        headers: await buildHeaders(),
         credentials: host.transport.credentials,
         signal,
       });

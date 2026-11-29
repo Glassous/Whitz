@@ -203,15 +203,17 @@ def _extract_json_payload(raw_text: str) -> Any:
     return None
 
 
-def _llm_endpoint_and_model() -> tuple[str, str, str]:
-    settings = get_settings()
-    base = (settings.llm_fast_base_url or settings.llm_base_url or "").strip().rstrip("/")
-    api_key = (settings.llm_fast_api_key or settings.llm_api_key or "").strip()
-    model = (settings.llm_fast_model or settings.llm_model or "").strip()
-    if not base or not api_key or not model:
+async def _llm_endpoint_and_model() -> tuple[str, str, str]:
+    from app.db.session import SessionLocal
+    from app.services import model_registry
+
+    async with SessionLocal() as db:
+        rm = await model_registry.resolve_role_endpoint(db, "fast")
+    if rm is None or not rm.base_url or not rm.api_key or not rm.upstream_model:
         raise PostServiceError(503, "模型服务未配置")
+    base = rm.base_url.strip().rstrip("/")
     url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-    return url, api_key, model
+    return url, rm.api_key, rm.upstream_model
 
 
 def _estimate_tokens(messages: list[dict[str, str]], output_text: str) -> int:
@@ -235,7 +237,7 @@ async def _call_llm_json(
     max_tokens: int = 2400,
 ) -> tuple[Any, int]:
     """Call OpenAI-compatible chat completions and return (parsed_json, total_tokens)."""
-    url, api_key, model = _llm_endpoint_and_model()
+    url, api_key, model = await _llm_endpoint_and_model()
     payload = {
         "model": model,
         "messages": messages,

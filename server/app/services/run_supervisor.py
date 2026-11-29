@@ -59,7 +59,32 @@ async def settle_usage_once(db: AsyncSession, user_id: uuid.UUID, assistant: Mes
     """Exactly-once billing, usage_daily recording, and run telemetry settlement."""
     if not await _claim_settlement_once(assistant.run_id, assistant.id):
         return
-    tokens = usage.tokens_from_usage((assistant.tool_payload or {}).get("usage"))
+    from app.services import model_registry
+
+    payload = assistant.tool_payload if isinstance(assistant.tool_payload, dict) else {}
+    runtime = payload.get("runtime") if isinstance(payload.get("runtime"), dict) else {}
+    parsed_model_id: uuid.UUID | None = None
+    model_slug = str(runtime.get("model_slug") or "").strip() or None
+    multiplier = float(runtime.get("credit_multiplier") or 1.0)
+    raw_mid = runtime.get("model_id")
+    if raw_mid:
+        try:
+            parsed_model_id = uuid.UUID(str(raw_mid))
+        except ValueError:
+            parsed_model_id = None
+    # Re-resolve authoritative multiplier & slug from DB/registry when possible
+    lookup_key = parsed_model_id or runtime.get("model")
+    if lookup_key:
+        try:
+            rm = await model_registry.get_runtime_model(db, lookup_key)
+            if rm is not None:
+                parsed_model_id = rm.id
+                model_slug = rm.slug
+                multiplier = rm.credit_multiplier
+        except Exception:
+            pass
+
+    tokens = usage.tokens_from_usage(payload.get("usage"))
     if tokens > 0:
         await usage.record_tokens(db, user_id, tokens)
         await membership.settle(
@@ -68,6 +93,9 @@ async def settle_usage_once(db: AsyncSession, user_id: uuid.UUID, assistant: Mes
             tokens,
             message_id=assistant.id,
             conversation_id=assistant.conversation_id,
+            multiplier=multiplier,
+            model_id=parsed_model_id,
+            model_slug=model_slug,
         )
     elif assistant.status == "completed":
         logger.warning("run completed without token usage message=%s", assistant.id)
@@ -77,6 +105,8 @@ async def settle_usage_once(db: AsyncSession, user_id: uuid.UUID, assistant: Mes
         conversation_id=assistant.conversation_id,
         assistant=assistant,
         run_id=assistant.run_id,
+        model_id=parsed_model_id,
+        credit_multiplier=multiplier,
     )
 
 

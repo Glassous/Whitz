@@ -559,10 +559,9 @@ class ChatPipeline:
         elif name == "graph.node":
             extra = dict(self.assistant.tool_payload or {})
             runtime = dict(extra.get("runtime") or {})
-            if payload.get("route"):
-                runtime["route"] = payload["route"]
-            if payload.get("model"):
-                runtime["model"] = payload["model"]
+            for k in ("route", "model", "model_id", "model_slug", "credit_multiplier"):
+                if payload.get(k) is not None and payload.get(k) != "":
+                    runtime[k] = payload[k]
             if runtime:
                 extra["runtime"] = runtime
                 self.assistant.tool_payload = extra
@@ -889,8 +888,8 @@ class ChatPipeline:
             runtime = dict(extra.get("runtime") or {})
             if isinstance(payload.get("runtime"), dict):
                 runtime.update(payload["runtime"])
-            for k in ("route", "model"):
-                if payload.get(k):
+            for k in ("route", "model", "model_id", "model_slug", "credit_multiplier"):
+                if payload.get(k) is not None and payload.get(k) != "":
                     runtime[k] = payload[k]
             if self.started_at:
                 now_ts = time.time()
@@ -1514,6 +1513,9 @@ async def _launch_supervised_turn(
     *,
     conversation_history: list[dict[str, str]] | None = None,
     model_route: str = "auto",
+    model_id: str | None = None,
+    user_tier: str = "free",
+    allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
@@ -1544,6 +1546,9 @@ async def _launch_supervised_turn(
         instructions=turn_ctx.get("instructions"),
         conversation_history=conversation_history,
         model_route=model_route or "auto",
+        model_id=model_id,
+        user_tier=user_tier or "free",
+        allowed_model_ids=allowed_model_ids,
         attachments=turn_ctx.get("attachments"),
         skills=turn_ctx.get("skills"),
         requested_skills=turn_ctx.get("requested_skills"),
@@ -1564,6 +1569,12 @@ async def _launch_supervised_turn(
     conv.active_run_status = "running"
     conv.pending_control = None
     assistant.run_id = run_id
+    if model_id:
+        extra = dict(assistant.tool_payload or {})
+        rt = dict(extra.get("runtime") or {})
+        rt.setdefault("model_id", str(model_id))
+        extra["runtime"] = rt
+        assistant.tool_payload = extra
     await db.commit()
 
     # Launch detached Single-Writer RunSupervisor (survives HTTP SSE disconnects completely!)
@@ -1596,6 +1607,9 @@ async def stream_chat(
     file_ids: list[uuid.UUID] | None = None,
     skill_names: list[str] | None = None,
     model_route: str = "auto",
+    model_id: str | None = None,
+    user_tier: str = "free",
+    allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
@@ -1692,6 +1706,9 @@ async def stream_chat(
                 turn_ctx,
                 conversation_history=history or None,
                 model_route=model_route,
+                model_id=model_id,
+                user_tier=user_tier,
+                allowed_model_ids=allowed_model_ids,
                 rag_scope=rag_scope,
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
@@ -1740,6 +1757,9 @@ async def stream_regenerate(
     api_key: str,
     target_message_id: uuid.UUID,
     model_route: str = "auto",
+    model_id: str | None = None,
+    user_tier: str = "free",
+    allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
@@ -1907,6 +1927,9 @@ async def stream_regenerate(
                 turn_ctx,
                 conversation_history=history or None,
                 model_route=model_route,
+                model_id=model_id,
+                user_tier=user_tier,
+                allowed_model_ids=allowed_model_ids,
                 rag_scope=rag_scope,
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
@@ -1957,6 +1980,9 @@ async def stream_edit(
     file_ids: list[uuid.UUID] | None = None,
     skill_names: list[str] | None = None,
     model_route: str = "auto",
+    model_id: str | None = None,
+    user_tier: str = "free",
+    allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
@@ -2121,6 +2147,9 @@ async def stream_edit(
                 turn_ctx,
                 conversation_history=history or None,
                 model_route=model_route,
+                model_id=model_id,
+                user_tier=user_tier,
+                allowed_model_ids=allowed_model_ids,
                 rag_scope=rag_scope,
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,

@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_openai import ChatOpenAI
 
 from app.core.config import AgentSettings, get_settings
+from app.core.model_catalog import CatalogEntry, aclose_catalog_client
 from whitz_rag.embeddings import (
     EmbeddingClient as _SharedEmbeddingClient,
     RerankClient as _SharedRerankClient,
@@ -203,7 +204,11 @@ async def aclose_shared_http_clients() -> None:
                 pass
     _SHARED_API_CLIENT = None
     _SHARED_LLM_CLIENT = None
+    await aclose_catalog_client()
     await aclose_shared_rag_clients()
+
+
+TIER_ORDER: dict[str, int] = {"free": 0, "plus": 1, "pro": 2}
 
 
 @dataclass(frozen=True)
@@ -213,6 +218,13 @@ class ModelEndpoint:
     api_key: str
     model: str
     supports_vision: bool = False
+    model_id: str | None = None
+    slug: str = ""
+    min_tier: str = "free"
+    credit_multiplier: float = 1.0
+    supports_thinking: bool = True
+    thinking_param_style: str = "auto"
+    supports_native_pdf: bool = False
 
 
 def deterministic_embedding(text: str, dim: int = 1536) -> list[float]:
@@ -278,13 +290,103 @@ class RerankClient(_SharedRerankClient):
 
 
 class ModelRouter:
-    """Task-aware OpenAI-compatible model router with Redis circuit-breaker and fallback chain."""
+    """Task-aware OpenAI-compatible model router with tier filtering, Redis circuit-breaker, and fallback chain."""
 
-    def __init__(self, settings: AgentSettings | None = None, redis_client: Any = None) -> None:
+    def __init__(
+        self,
+        settings: AgentSettings | None = None,
+        redis_client: Any = None,
+        *,
+        catalog: list[CatalogEntry] | None = None,
+        user_tier: str = "free",
+        requested_model_id: str | None = None,
+        allowed_model_ids: set[str] | list[str] | None = None,
+    ) -> None:
         self.settings = settings or get_settings()
         self.redis = redis_client
+        self.user_tier = (user_tier or "free").strip().lower()
+        self.requested_model_id = (requested_model_id or "").strip() or None
+        self.allowed_model_ids: set[str] | None = (
+            {str(x).strip() for x in allowed_model_ids if str(x).strip()}
+            if allowed_model_ids is not None
+            else None
+        )
+        self._catalog: list[CatalogEntry] | None = list(catalog) if catalog is not None else None
+
+    def _effective_catalog(self) -> list[CatalogEntry]:
+        if self._catalog is None:
+            return []
+        u_rank = TIER_ORDER.get(self.user_tier, 0)
+        out: list[CatalogEntry] = []
+        for entry in self._catalog:
+            if not entry.is_enabled:
+                continue
+            m_rank = TIER_ORDER.get((entry.min_tier or "free").lower(), 0)
+            if u_rank < m_rank:
+                continue
+            if self.allowed_model_ids is not None and entry.id not in self.allowed_model_ids:
+                continue
+            out.append(entry)
+        return out
+
+    def has_configured_model(self) -> bool:
+        if self._catalog is not None:
+            return len(self._effective_catalog()) > 0
+        return bool((self.settings.llm_model or "").strip() and (self.settings.llm_base_url or "").strip())
+
+    def _entry_to_endpoint(self, entry: CatalogEntry, route: str) -> ModelEndpoint:
+        return ModelEndpoint(
+            route=route,
+            base_url=entry.base_url,
+            api_key=entry.api_key,
+            model=entry.upstream_model,
+            supports_vision=entry.supports_vision,
+            model_id=entry.id,
+            slug=entry.slug,
+            min_tier=entry.min_tier,
+            credit_multiplier=entry.credit_multiplier,
+            supports_thinking=entry.supports_thinking,
+            thinking_param_style=entry.thinking_param_style,
+            supports_native_pdf=entry.supports_native_pdf,
+        )
+
+    def _selected_entry(self) -> CatalogEntry | None:
+        if not self.requested_model_id:
+            return None
+        for entry in self._effective_catalog():
+            if entry.id == self.requested_model_id or entry.slug.lower() == self.requested_model_id.lower():
+                return entry
+        return None
 
     def endpoint_for(self, route: str) -> ModelEndpoint:
+        if self._catalog is not None:
+            pool = self._effective_catalog()
+            if not pool:
+                return ModelEndpoint(route=route or "default", base_url="", api_key="", model="", supports_vision=False)
+            selected = self._selected_entry()
+            if selected is not None and route in ("default", "auto", ""):
+                return self._entry_to_endpoint(selected, "default")
+            target_role = (route or "default").strip().lower()
+            for entry in pool:
+                if target_role in entry.system_roles:
+                    if target_role == "vision" and not entry.supports_vision:
+                        continue
+                    return self._entry_to_endpoint(entry, target_role)
+            if selected is not None:
+                return self._entry_to_endpoint(selected, "default")
+            if target_role != "default":
+                for entry in pool:
+                    if "default" in entry.system_roles:
+                        if target_role == "vision" and not entry.supports_vision:
+                            continue
+                        return self._entry_to_endpoint(entry, target_role)
+            if target_role == "vision":
+                for entry in pool:
+                    if entry.supports_vision:
+                        return self._entry_to_endpoint(entry, "vision")
+                return ModelEndpoint(route="vision", base_url="", api_key="", model="", supports_vision=False)
+            return self._entry_to_endpoint(pool[0], target_role or "default")
+
         s = self.settings
         primary_base = (s.llm_base_url or "").strip()
         primary_key = (s.llm_api_key or "").strip()
@@ -343,6 +445,21 @@ class ModelRouter:
                         return True
         return False
 
+    def _has_fast_endpoint(self) -> bool:
+        if self._catalog is not None:
+            return any("fast" in e.system_roles for e in self._effective_catalog())
+        return bool(self.settings.llm_fast_model.strip())
+
+    def _has_reasoning_endpoint(self) -> bool:
+        if self._catalog is not None:
+            return any("reasoning" in e.system_roles for e in self._effective_catalog())
+        return bool(self.settings.llm_reasoning_model.strip())
+
+    def _has_vision_endpoint(self) -> bool:
+        if self._catalog is not None:
+            return any("vision" in e.system_roles and e.supports_vision for e in self._effective_catalog())
+        return bool(self.settings.llm_vision_model.strip())
+
     def infer_route(
         self,
         requested_route: str | None = "auto",
@@ -355,6 +472,15 @@ class ModelRouter:
         msgs = messages or []
         needs_vision = bool(has_images or self._has_image_content(msgs))
         has_native_files = self._has_native_file_content(msgs)
+
+        # When the user explicitly chose a concrete model, honor it instead of auto-downgrading.
+        if self.requested_model_id and self._selected_entry() is not None and not task_hint:
+            sel_ep = self.endpoint_for("default")
+            if needs_vision and not sel_ep.supports_vision:
+                ep_vis = self.endpoint_for("vision")
+                if ep_vis.model and ep_vis.supports_vision:
+                    return "vision"
+            return "default"
 
         if req in ("default", "fast", "reasoning", "vision"):
             if needs_vision:
@@ -390,7 +516,7 @@ class ModelRouter:
                 break
 
         low = last_text.lower().strip("!！。.~～ ")
-        if low and self.settings.llm_fast_model.strip() and (low in _TRIVIAL_GREETINGS or (len(low) <= 6 and "?" not in low and "？" not in low)):
+        if low and self._has_fast_endpoint() and (low in _TRIVIAL_GREETINGS or (len(low) <= 6 and "?" not in low and "？" not in low)):
             return "fast"
         return "default"
 
@@ -578,6 +704,25 @@ class ModelRouter:
         req = (requested_route or "auto").strip().lower()
         mode_cfg = (self.settings.llm_thinking_mode or "auto").strip().lower()
 
+        if self.requested_model_id and self._selected_entry() is not None:
+            ep = self.endpoint_for("default")
+            if needs_vision := (has_images or self._has_image_content(messages or [])):
+                if not ep.supports_vision and self._has_vision_endpoint():
+                    return False, "vision", "explicit_model_vision_fallback"
+            if not ep.supports_thinking or mode_cfg == "disabled":
+                return False, "default", "explicit_model_direct"
+            if mode_cfg == "enabled":
+                return True, "default", "explicit_model_thinking"
+            user_text = self._last_user_text(messages or [])
+            if not user_text:
+                return False, "default", "explicit_model_empty"
+            low = user_text.lower().strip("!！。.~～ ")
+            if low in _TRIVIAL_GREETINGS or (
+                len(low) <= 8 and "?" not in low and "？" not in low and not _COMPLEX_REASONING_RE.search(user_text)
+            ):
+                return False, "default", "explicit_model_trivial"
+            return True, "default", "explicit_model_thinking"
+
         if req == "reasoning":
             return True, "reasoning", "explicit_reasoning_route"
         if req == "fast":
@@ -587,13 +732,13 @@ class ModelRouter:
         if req == "default":
             return False, "default", "explicit_default_route"
         if mode_cfg == "enabled":
-            return True, ("reasoning" if self.settings.llm_reasoning_model.strip() else "default"), "global_enabled"
+            return True, ("reasoning" if self._has_reasoning_endpoint() else "default"), "global_enabled"
         if mode_cfg == "disabled":
-            return False, ("fast" if self.settings.llm_fast_model.strip() else "default"), "global_disabled"
+            return False, ("fast" if self._has_fast_endpoint() else "default"), "global_disabled"
 
         msgs = messages or []
         if has_images or self._has_image_content(msgs):
-            if self.settings.llm_vision_model.strip():
+            if self._has_vision_endpoint():
                 ep = self.endpoint_for("vision")
                 return False, ("vision" if (ep.model and ep.supports_vision) else "default"), "multimodal_image"
             return True, "default", "multimodal_image_thinking"
@@ -608,9 +753,9 @@ class ModelRouter:
         if low in _TRIVIAL_GREETINGS or (
             len(low) <= 8 and "?" not in low and "？" not in low and not _COMPLEX_REASONING_RE.search(user_text)
         ):
-            return False, ("fast" if self.settings.llm_fast_model.strip() else "default"), "trivial_query"
+            return False, ("fast" if self._has_fast_endpoint() else "default"), "trivial_query"
 
-        thinking_route = "reasoning" if self.settings.llm_reasoning_model.strip() else "default"
+        thinking_route = "reasoning" if self._has_reasoning_endpoint() else "default"
         if len(user_text) >= 180 or "```" in user_text or _COMPLEX_REASONING_RE.search(user_text):
             return True, thinking_route, "heuristic_complex_thinking"
 
@@ -622,6 +767,12 @@ class ModelRouter:
         return True, thinking_route, "auto_thinking"
 
     def fallback_chain(self, route: str) -> list[ModelEndpoint]:
+        # When user explicitly chose a concrete model, never silently jump to another tier's model;
+        # only allow fallback to the same model or tier-safe default if needed.
+        if self.requested_model_id and self._selected_entry() is not None and route == "default":
+            ep = self.endpoint_for("default")
+            return [ep] if (ep.model and ep.base_url) else [self.endpoint_for("default")]
+
         order_map = {
             "vision": ["vision", "default"],
             "reasoning": ["reasoning", "default", "fast"],
@@ -647,11 +798,13 @@ class ModelRouter:
 
     @staticmethod
     def _cb_open_key(ep: ModelEndpoint) -> str:
-        return f"agent:cb:open:{ep.route}:{ep.model or 'unset'}"
+        ident = ep.model_id or ep.model or "unset"
+        return f"agent:cb:open:{ep.route}:{ident}"
 
     @staticmethod
     def _cb_fail_key(ep: ModelEndpoint) -> str:
-        return f"agent:cb:fails:{ep.route}:{ep.model or 'unset'}"
+        ident = ep.model_id or ep.model or "unset"
+        return f"agent:cb:fails:{ep.route}:{ident}"
 
     async def is_circuit_open(self, ep: ModelEndpoint) -> bool:
         if self.redis is None:
@@ -712,9 +865,15 @@ class ModelRouter:
         if (
             include_thinking_params
             and thinking_enabled is not None
+            and ep.supports_thinking
             and not self.is_thinking_param_unsupported(ep)
         ):
-            style = self._resolve_thinking_style(ep.model, self.settings.llm_thinking_param_style)
+            pref_style = (
+                ep.thinking_param_style
+                if ep.thinking_param_style and ep.thinking_param_style != "auto"
+                else self.settings.llm_thinking_param_style
+            )
+            style = self._resolve_thinking_style(ep.model, pref_style)
             if style == "deepseek":
                 kwargs["extra_body"] = {"thinking": {"type": "enabled" if thinking_enabled else "disabled"}}
             elif style == "qwen":

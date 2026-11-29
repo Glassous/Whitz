@@ -14,6 +14,8 @@ os.environ["LLM_API_KEY"] = "sk-test"
 os.environ["LLM_MODEL"] = "test-model"
 os.environ["AGENT_INTERNAL_TOKEN"] = "test-agent-token"
 os.environ["REDIS_URL"] = "memory://"
+os.environ.setdefault("ANTI_CURL_STRICT_MODE", "false")
+os.environ.setdefault("BLOCK_CLI_USER_AGENTS", "false")
 
 import asyncpg
 import httpx

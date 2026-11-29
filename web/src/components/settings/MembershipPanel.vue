@@ -2,11 +2,13 @@
 import { computed, onMounted, ref } from "vue";
 import { useAuthStore } from "../../stores/auth";
 import { useCreditsStore } from "../../stores/credits";
+import { useModelsStore } from "../../stores/models";
 import BaseButton from "../ui/BaseButton.vue";
 import type { MembershipPlan, MembershipTier } from "../../types";
 
 const auth = useAuthStore();
 const credits = useCreditsStore();
+const models = useModelsStore();
 
 const redeemCode = ref("");
 const redeemMsg = ref<string | null>(null);
@@ -103,6 +105,7 @@ async function redeem() {
     redeemCode.value = "";
     redeemMsg.value = `已升级至 ${info.tier_label}（至 ${fmtDate(info.expires_at)}）`;
     await auth.refreshUser();
+    await models.fetch(true);
   } catch (e: any) {
     redeemErr.value =
       typeof e?.detail?.detail === "string" ? e.detail.detail : (e?.message ?? "兑换失败，请检查邀请码");

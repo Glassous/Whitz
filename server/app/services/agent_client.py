@@ -152,6 +152,9 @@ class AgentClient:
         instructions: str | None = None,
         conversation_history: list[dict[str, str]] | None = None,
         model_route: str = "auto",
+        model_id: str | None = None,
+        user_tier: str = "free",
+        allowed_model_ids: list[str] | None = None,
         attachments: list[dict[str, Any]] | None = None,
         skills: list[dict[str, Any]] | None = None,
         requested_skills: list[str] | None = None,
@@ -177,6 +180,7 @@ class AgentClient:
             "assistant_name": (assistant_name or "").strip() or "Whitz",
             "input": input_text,
             "model_route": model_route or "auto",
+            "user_tier": user_tier or "free",
             "persona": persona or "",
             "timezone": (timezone or "").strip() or "Asia/Shanghai",
             "memory_enabled": bool(memory_enabled),
@@ -186,6 +190,10 @@ class AgentClient:
         }
         if max_tool_iterations is not None:
             payload["max_tool_iterations"] = int(max_tool_iterations)
+        if model_id:
+            payload["model_id"] = str(model_id)
+        if allowed_model_ids is not None:
+            payload["allowed_model_ids"] = list(allowed_model_ids)
         if rolling_summary:
             payload["rolling_summary"] = rolling_summary
         if cross_chat_context:

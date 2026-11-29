@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.db.models import User
+from app.db.session import get_db
+from app.services import model_registry
 from app.services.agent_client import AgentClient, AgentError
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
@@ -34,18 +37,24 @@ _DEFAULT_TOPOLOGY = {
 
 
 @router.get("/status")
-async def agent_status(user: User = Depends(get_current_user)) -> dict:
+async def agent_status(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
     settings = get_settings()
     client = AgentClient(user.agent_namespace, user.agent_api_key)
     try:
         info = await client.health_info()
         if not info.get("ready"):
             return {"ready": False, "status": "warming_up"}
+        default_rm = await model_registry.resolve_role_endpoint(db, "default")
+        all_enabled = await model_registry.list_runtime_models(db, include_disabled=False)
         return {
             "ready": True,
             "status": "online",
             "engine": "langgraph",
-            "model": settings.llm_model or None,
+            "model": default_rm.display_name if default_rm else None,
+            "models_configured": len(all_enabled) > 0,
             "sandbox_mode": info.get("sandbox_mode") or settings.sandbox_mode,
         }
     except AgentError as exc:

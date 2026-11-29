@@ -4,6 +4,8 @@ import { ACCEPT_ATTR, SUPPORTED_TYPES_SUMMARY, categoryLabel, formatFileSize, va
 import { isImageExt, serializeFileToken } from "../../lib/fileTokens";
 import type { ConversationFile, UploadTask } from "../../types";
 import SkillPickerPopover from "./SkillPickerPopover.vue";
+import ModelPickerPopover from "./ModelPickerPopover.vue";
+import { useModelsStore } from "../../stores/models";
 import AppIcon from "../ui/AppIcon.vue";
 import Spinner from "../ui/Spinner.vue";
 
@@ -35,6 +37,7 @@ const emit = defineEmits<{
 const NORMAL_MAX_HEIGHT = 160;
 
 const editorRef = ref<HTMLDivElement | null>(null);
+const modelsStore = useModelsStore();
 const fileInput = ref<HTMLInputElement | null>(null);
 const queuedSend = ref(false);
 const canExpand = ref(false);
@@ -704,6 +707,7 @@ onMounted(() => {
     smQuery.addEventListener("change", onSmChange);
   }
   void nextTick(updateExpandState);
+  void modelsStore.fetch();
 });
 
 onBeforeUnmount(() => {
@@ -961,6 +965,25 @@ onBeforeUnmount(() => {
             </span>
           </button>
 
+          <button
+            type="button"
+            popovertarget="chat-model-picker"
+            class="model-picker-anchor focus-ring flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+            :class="modelsStore.selectedModel ? 'bg-surface text-fg' : ''"
+            :disabled="disabled"
+            aria-label="切换对话模型"
+            :title="`当前模型：${modelsStore.activeLabel}`"
+          >
+            <span class="max-w-[112px] truncate sm:max-w-[150px]">{{ modelsStore.activeLabel }}</span>
+            <span
+              v-if="modelsStore.activeMultiplier !== null && modelsStore.activeMultiplier !== 1"
+              class="rounded bg-canvas px-1 py-0.5 text-[10px] font-semibold tabular-nums text-fg-faint"
+            >
+              {{ modelsStore.activeMultiplier }}x
+            </span>
+            <AppIcon name="chevron-down" class="h-3.5 w-3.5 shrink-0 opacity-70" :stroke-width="2" />
+          </button>
+
           <span v-if="queuedSend && sendLockedByUpload" class="inline-flex items-center gap-1.5 text-[12px] text-accent">
             <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
             <span>等待上传完成自动发送…</span>
@@ -1057,5 +1080,6 @@ onBeforeUnmount(() => {
       :selected-skills="selectedSkills ?? []"
       @update:selected-skills="emit('update:selectedSkills', $event)"
     />
+    <ModelPickerPopover />
   </div>
 </template>

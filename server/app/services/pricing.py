@@ -133,10 +133,28 @@ async def resolve_and_calculate_cost(
     prompt_tokens: int,
     completion_tokens: int,
 ) -> float:
+    from app.services import model_registry
+
     try:
         rates = await list_custom_rates(db)
     except Exception:
         rates = []
+    # Prefer Admin-configured per-model pricing in llm_models when non-zero.
+    cleaned_model = (model_name or "").strip().lower()
+    if cleaned_model:
+        try:
+            models = await model_registry.list_runtime_models(db, include_disabled=True)
+            for m in models:
+                if (m.upstream_model.lower() == cleaned_model or m.slug.lower() == cleaned_model) and (
+                    m.input_usd_per_1m > 0.0 or m.output_usd_per_1m > 0.0
+                ):
+                    cost = (
+                        max(0, int(prompt_tokens)) * m.input_usd_per_1m
+                        + max(0, int(completion_tokens)) * m.output_usd_per_1m
+                    ) / 1_000_000.0
+                    return round(cost, 6)
+        except Exception:
+            pass
     return calculate_cost_usd(
         model_name=model_name,
         model_route=model_route,

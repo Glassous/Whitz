@@ -171,15 +171,16 @@ async def ensure_main_conversation(db: AsyncSession, user: User) -> Conversation
         return existing
 
 
-def _fast_llm_config() -> tuple[str, str, str] | None:
-    settings = get_settings()
-    base = (settings.llm_fast_base_url or settings.llm_base_url or "").strip().rstrip("/")
-    api_key = (settings.llm_fast_api_key or settings.llm_api_key or "").strip()
-    model = (settings.llm_fast_model or settings.llm_model or "").strip()
-    if not base or not model or base.startswith("http://llm.test"):
+async def _fast_llm_config() -> tuple[str, str, str] | None:
+    from app.services import model_registry
+
+    async with SessionLocal() as db:
+        rm = await model_registry.resolve_role_endpoint(db, "fast")
+    if rm is None or not rm.base_url or not rm.upstream_model or rm.base_url.startswith("http://llm.test"):
         return None
+    base = rm.base_url.strip().rstrip("/")
     url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-    return url, api_key, model
+    return url, rm.api_key, rm.upstream_model
 
 
 async def _call_fast_llm(
@@ -190,7 +191,7 @@ async def _call_fast_llm(
     temperature: float = 0.1,
     timeout_seconds: float = 20.0,
 ) -> str | None:
-    cfg = _fast_llm_config()
+    cfg = await _fast_llm_config()
     if cfg is None:
         return None
     url, api_key, model = cfg

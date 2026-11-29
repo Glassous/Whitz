@@ -381,6 +381,7 @@ fun ChatScreen(
     var showSearch by remember { mutableStateOf(false) }
     var showContextState by remember { mutableStateOf(false) }
     var showSkillPicker by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
     var showLibraryPicker by remember { mutableStateOf(false) }
     var showCreateFile by remember { mutableStateOf(false) }
     var fileRenameTarget by remember { mutableStateOf<ConversationFile?>(null) }
@@ -677,6 +678,7 @@ fun ChatScreen(
     BackHandler(enabled = showSearch) { showSearch = false }
     BackHandler(enabled = showContextState) { showContextState = false }
     BackHandler(enabled = showSkillPicker) { showSkillPicker = false }
+    BackHandler(enabled = showModelPicker) { showModelPicker = false }
     BackHandler(enabled = showLibraryPicker) { showLibraryPicker = false }
     BackHandler(enabled = plusMenuExpanded) { dismissPlusMenu() }
     BackHandler(enabled = mainPanelOpen) { mainPanelOpen = false }
@@ -2033,11 +2035,15 @@ fun ChatScreen(
                 }
             }
 
+                val selectedModelLabel = remember(ui.availableModels, ui.selectedModelId) {
+                    ui.availableModels.firstOrNull { it.id == ui.selectedModelId }?.displayName
+                }
                 ComposerPlusMenuOverlay(
                     visible = plusMenuExpanded,
                     anchorBounds = { plusAnchorBounds },
                     alignEnd = oneHanded.enabled && oneHanded.side == OneHandedSide.RIGHT,
                     selectedSkillCount = ui.selectedSkillNames.size,
+                    selectedModelLabel = selectedModelLabel,
                     showAttachMenu = showAttachMenu,
                     onDismiss = dismissPlusMenu,
                     onOpenAttachMenu = {
@@ -2059,6 +2065,11 @@ fun ChatScreen(
                     onOpenSkillPicker = {
                         dismissPlusMenu()
                         showSkillPicker = true
+                    },
+                    onOpenModelPicker = {
+                        dismissPlusMenu()
+                        vm.fetchModels()
+                        showModelPicker = true
                     },
                 )
 
@@ -2228,6 +2239,18 @@ fun ChatScreen(
             selectedNames = ui.selectedSkillNames,
             onToggle = { vm.toggleSkillSelection(it) },
             onDismiss = { showSkillPicker = false },
+        )
+    }
+
+    if (showModelPicker) {
+        ModelPickerDialog(
+            models = ui.availableModels,
+            selectedModelId = ui.selectedModelId,
+            currentTier = ui.modelsTier,
+            loading = ui.modelsLoading,
+            onSelect = { vm.selectModel(it) },
+            onOpenSettings = onOpenSettings,
+            onDismiss = { showModelPicker = false },
         )
     }
 
@@ -3375,6 +3398,7 @@ private fun ComposerPlusMenuOverlay(
     anchorBounds: () -> Rect?,
     alignEnd: Boolean = false,
     selectedSkillCount: Int,
+    selectedModelLabel: String? = null,
     showAttachMenu: Boolean,
     onDismiss: () -> Unit,
     onOpenAttachMenu: () -> Unit,
@@ -3383,6 +3407,7 @@ private fun ComposerPlusMenuOverlay(
     onCreateWorkspaceFile: () -> Unit,
     onPickFromLibrary: () -> Unit,
     onOpenSkillPicker: () -> Unit,
+    onOpenModelPicker: () -> Unit,
 ) {
     val origin = if (alignEnd) TransformOrigin(1f, 1f) else TransformOrigin(0f, 1f)
     // Scrim outside the card: tapping any other area dismisses the card
@@ -3461,6 +3486,13 @@ private fun ComposerPlusMenuOverlay(
                             label = if (selectedSkillCount > 0) "技能 ($selectedSkillCount)" else "技能",
                             highlighted = selectedSkillCount > 0,
                             onClick = onOpenSkillPicker,
+                        )
+
+                        WhitzFloatingMenuItem(
+                            icon = Icons.Default.Psychology,
+                            label = if (!selectedModelLabel.isNullOrBlank()) "模型：$selectedModelLabel" else "模型：Auto",
+                            highlighted = !selectedModelLabel.isNullOrBlank(),
+                            onClick = onOpenModelPicker,
                         )
                     }
                 }

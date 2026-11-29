@@ -183,6 +183,7 @@ class DesktopLlmKey(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    encrypted_signing_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
     label: Mapped[str] = mapped_column(String(80), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -197,6 +198,7 @@ class RefreshToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     family_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    encrypted_session_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(256), nullable=True)
     client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     replaced_by_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -246,9 +248,13 @@ class CreditLedger(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    raw_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    multiplier: Mapped[float] = mapped_column(Float, default=1.0, server_default="1")
     kind: Mapped[str] = mapped_column(String(16), default="consume")
     bucket: Mapped[str] = mapped_column(String(16), default="plan", server_default="plan")
     tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    model_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    model_slug: Mapped[str | None] = mapped_column(String(64), nullable=True)
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     source_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -718,6 +724,8 @@ class RunTelemetry(Base):
     message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     model_route: Mapped[str] = mapped_column(String(32), default="auto", server_default="auto")
     model_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    model_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    credit_multiplier: Mapped[float] = mapped_column(Float, default=1.0, server_default="1")
     status: Mapped[str] = mapped_column(String(24), default="completed", server_default="completed")
     ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -920,6 +928,9 @@ class ScheduledTask(Base):
     schedule_config: Mapped[dict] = mapped_column(JSONB, default=dict)
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai", server_default="Asia/Shanghai")
     model_route: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
+    model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_models.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     skill_names: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", index=True)
     status: Mapped[str] = mapped_column(String(24), default="active", server_default="active", index=True)
@@ -1137,6 +1148,48 @@ class UserMcpServer(Base):
     last_status: Mapped[str] = mapped_column(String(24), default="configured", server_default="configured")
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class LlmModel(Base):
+    """Admin-managed OpenAI-compatible LLM model catalog with tier gating and credit multiplier."""
+
+    __tablename__ = "llm_models"
+    __table_args__ = (
+        Index("ix_llm_models_enabled_sort", "is_enabled", "sort_order"),
+        Index("ix_llm_models_tier", "min_tier"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    provider_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    base_url: Mapped[str] = mapped_column(String(512))
+    upstream_model: Mapped[str] = mapped_column(String(160))
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_key_hint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    min_tier: Mapped[str] = mapped_column(String(16), default="free", server_default="free")
+    credit_multiplier: Mapped[float] = mapped_column(Float, default=1.0, server_default="1")
+    input_usd_per_1m: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    output_usd_per_1m: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    supports_vision: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    supports_thinking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    thinking_param_style: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
+    supports_native_pdf: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    supports_tools: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    context_window: Mapped[int] = mapped_column(Integer, default=128000, server_default="128000")
+    max_output_tokens: Mapped[int] = mapped_column(Integer, default=8192, server_default="8192")
+    system_roles: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    is_user_selectable: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    desktop_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    sort_order: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

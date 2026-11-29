@@ -15,6 +15,7 @@ import type { AuthResponse, User } from "../types";
 import { useConversationsStore } from "./conversations";
 import { useChatStore } from "./chat";
 import { useCreditsStore } from "./credits";
+import { useModelsStore } from "./models";
 
 export type LogoutReason = "manual" | "expired";
 
@@ -78,6 +79,7 @@ export const useAuthStore = defineStore("auth", () => {
     clearLogoutNotice();
     setSession(auth);
     user.value = auth.user;
+    void useModelsStore().fetch(true);
   }
 
   async function init() {
@@ -89,6 +91,7 @@ export const useAuthStore = defineStore("auth", () => {
           user.value = freshUser;
           localStorage.setItem(getUserStorageKey(), JSON.stringify(freshUser));
           clearLogoutNotice();
+          void useModelsStore().fetch(true);
         } catch {
           if (!getAccessToken()) {
             clearSession();
@@ -137,6 +140,7 @@ export const useAuthStore = defineStore("auth", () => {
     useConversationsStore().reset();
     useChatStore().reset();
     useCreditsStore().reset();
+    useModelsStore().reset();
   }
 
   function forceLogout(reason?: LogoutReason) {

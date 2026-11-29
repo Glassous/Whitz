@@ -973,3 +973,82 @@ export interface WebSearchDashboard {
   }>;
   generated_at: string;
 }
+
+export type SystemModelRole = "default" | "fast" | "reasoning" | "vision" | "desktop";
+export type ThinkingParamStyle = "auto" | "deepseek" | "qwen" | "openai" | "none";
+
+export interface AdminModelItem {
+  id: string;
+  slug: string;
+  display_name: string;
+  description: string;
+  provider_name: string;
+  base_url: string;
+  upstream_model: string;
+  has_api_key: boolean;
+  api_key_hint: string;
+  min_tier: MembershipTier;
+  credit_multiplier: number;
+  input_usd_per_1m: number;
+  output_usd_per_1m: number;
+  supports_vision: boolean;
+  supports_thinking: boolean;
+  thinking_param_style: ThinkingParamStyle;
+  supports_native_pdf: boolean;
+  supports_tools: boolean;
+  context_window: number;
+  max_output_tokens: number;
+  system_roles: SystemModelRole[];
+  is_user_selectable: boolean;
+  desktop_enabled: boolean;
+  is_enabled: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminModelRoleSummary {
+  id: string;
+  slug: string;
+  display_name: string;
+  min_tier: MembershipTier;
+}
+
+export interface AdminModelList {
+  items: AdminModelItem[];
+  roles: Record<SystemModelRole, AdminModelRoleSummary | null>;
+}
+
+export interface AdminModelPayload {
+  slug?: string;
+  display_name: string;
+  description: string;
+  provider_name: string;
+  base_url: string;
+  upstream_model: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  min_tier: MembershipTier;
+  credit_multiplier: number;
+  input_usd_per_1m: number;
+  output_usd_per_1m: number;
+  supports_vision: boolean;
+  supports_thinking: boolean;
+  thinking_param_style: ThinkingParamStyle;
+  supports_native_pdf: boolean;
+  supports_tools: boolean;
+  context_window: number;
+  max_output_tokens: number;
+  system_roles: SystemModelRole[];
+  is_user_selectable: boolean;
+  desktop_enabled: boolean;
+  is_enabled: boolean;
+  sort_order: number;
+}
+
+export interface AdminModelProbeResult {
+  ok: boolean;
+  latency_ms: number;
+  model: string;
+  preview: string;
+}

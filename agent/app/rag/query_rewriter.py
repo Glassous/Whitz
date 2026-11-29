@@ -214,12 +214,22 @@ async def build_query_plan(
     # L2: On-demand Fast LLM rewrite ONLY when multi-turn context + anaphora/deictic reference exist
     settings = get_settings()
     has_prior_turns = sum(1 for m in messages if isinstance(m, HumanMessage)) >= 2
+    has_cfg_model = (
+        router.has_configured_model()
+        if (router is not None and hasattr(router, "has_configured_model"))
+        else bool(settings.llm_model.strip())
+    )
+    ep_base_url = (
+        router.endpoint_for("fast").base_url
+        if (router is not None and hasattr(router, "endpoint_for"))
+        else settings.llm_base_url
+    ) or ""
     needs_rewrite = (
         allow_llm_rewrite
         and settings.rag_query_rewrite_enabled
         and router is not None
-        and bool(settings.llm_model.strip())
-        and not settings.llm_base_url.strip().startswith("http://llm.test")
+        and has_cfg_model
+        and not ep_base_url.strip().startswith("http://llm.test")
         and has_prior_turns
         and (bool(_DEICTIC_RE.search(cleaned_query)) or len(cleaned_query) >= 90)
     )

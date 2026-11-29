@@ -32,6 +32,7 @@ import com.glassous.whitz.core.model.MessageReaction
 import com.glassous.whitz.core.model.PendingControl
 import com.glassous.whitz.core.model.Plan
 import com.glassous.whitz.core.model.PlanItem
+import com.glassous.whitz.core.model.PublicModelItem
 import com.glassous.whitz.core.model.ReasoningBlock
 import com.glassous.whitz.core.model.ReasoningTool
 import com.glassous.whitz.core.model.ScheduledTaskPendingItem
@@ -172,6 +173,11 @@ data class ChatUiState(
     // Skills picker
     val enabledSkills: List<SkillItem> = emptyList(),
     val selectedSkillNames: List<String> = emptyList(),
+    // Models picker
+    val availableModels: List<PublicModelItem> = emptyList(),
+    val selectedModelId: String? = null,
+    val modelsTier: String = "free",
+    val modelsLoading: Boolean = false,
     // Search
     val searchResults: List<ConversationSearchHit> = emptyList(),
     val unifiedSearchResults: UnifiedSearchResponse? = null,
@@ -372,6 +378,7 @@ class ChatViewModel(
         viewModelScope.launch { fetchAgentStatus() }
         viewModelScope.launch { fetchCredits() }
         viewModelScope.launch { fetchEnabledSkills() }
+        viewModelScope.launch { fetchModels() }
     }
 
     private suspend fun refreshMainConversationNow() {
@@ -462,6 +469,43 @@ class ChatViewModel(
         } catch (_: Throwable) {
             /* ignore */
         }
+    }
+
+    fun fetchModels() {
+        viewModelScope.launch {
+            _ui.update { it.copy(modelsLoading = true) }
+            try {
+                val res = container.network.api.getModels()
+                val stored = container.storage.getSelectedModelId()
+                val validSelected = res.items.firstOrNull { it.id == stored && it.accessible }?.id
+                if (stored != null && validSelected == null) {
+                    container.storage.saveSelectedModelId(null)
+                }
+                _ui.update {
+                    it.copy(
+                        availableModels = res.items,
+                        modelsTier = res.tier,
+                        selectedModelId = validSelected,
+                        modelsLoading = false,
+                    )
+                }
+            } catch (_: Throwable) {
+                _ui.update { it.copy(modelsLoading = false) }
+            }
+        }
+    }
+
+    fun selectModel(modelId: String?) {
+        val state = _ui.value
+        if (modelId == null) {
+            container.storage.saveSelectedModelId(null)
+            _ui.update { it.copy(selectedModelId = null) }
+            return
+        }
+        val item = state.availableModels.firstOrNull { it.id == modelId } ?: return
+        if (!item.accessible) return
+        container.storage.saveSelectedModelId(item.id)
+        _ui.update { it.copy(selectedModelId = item.id) }
     }
 
     fun startNewConversation() {
@@ -1010,9 +1054,13 @@ class ChatViewModel(
         return conv.id
     }
 
-    private suspend fun chatTicketHeaders(convId: String, action: String): Map<String, String> {
+    private suspend fun chatTicketHeaders(
+        convId: String,
+        action: String,
+        modelId: String? = null,
+    ): Map<String, String> {
         val nonce = UUID.randomUUID().toString()
-        val res = container.network.api.createTicket(convId, TicketRequest(action, nonce))
+        val res = container.network.api.createTicket(convId, TicketRequest(action, nonce, modelId))
         return mapOf("X-Chat-Ticket" to res.ticket, "X-Chat-Nonce" to nonce)
     }
 
@@ -1089,8 +1137,12 @@ class ChatViewModel(
             )
         }
 
+        val modelId = _ui.value.selectedModelId
         val bodyObj = buildJsonObject {
             put("content", JsonPrimitive(content))
+            if (!modelId.isNullOrBlank()) {
+                put("model_id", JsonPrimitive(modelId))
+            }
             if (attachedFiles.isNotEmpty()) {
                 put("file_ids", buildJsonArray { attachedFiles.forEach { add(JsonPrimitive(it.id)) } })
             }
@@ -1099,7 +1151,7 @@ class ChatViewModel(
             }
             put("rag_scope", buildRagScopeJson())
         }
-        streamTurn(convId, "/conversations/$convId/messages", bodyObj.toString(), "发送失败")
+        streamTurn(convId, "/conversations/$convId/messages", bodyObj.toString(), "发送失败", modelId)
     }
 
     fun regenerate(assistantMessageId: String) {
@@ -1163,10 +1215,14 @@ class ChatViewModel(
                 reconnecting = false,
             )
         }
+        val modelId = _ui.value.selectedModelId
         val regenBody = buildJsonObject {
             put("rag_scope", buildRagScopeJson())
+            if (!modelId.isNullOrBlank()) {
+                put("model_id", JsonPrimitive(modelId))
+            }
         }
-        streamTurn(convId, "/conversations/$convId/messages/$assistantMessageId/regenerate", regenBody.toString(), "重新生成失败")
+        streamTurn(convId, "/conversations/$convId/messages/$assistantMessageId/regenerate", regenBody.toString(), "重新生成失败", modelId)
     }
 
     fun editAndResend(userMessageId: String, newContent: String) {
@@ -1234,21 +1290,31 @@ class ChatViewModel(
                 reconnecting = false,
             )
         }
+        val modelId = _ui.value.selectedModelId
         val bodyObj = buildJsonObject {
             put("content", JsonPrimitive(trimmed))
+            if (!modelId.isNullOrBlank()) {
+                put("model_id", JsonPrimitive(modelId))
+            }
             put("file_ids", buildJsonArray { attached.forEach { add(JsonPrimitive(it.id)) } })
             put("skill_names", buildJsonArray { skills.forEach { add(JsonPrimitive(it)) } })
             put("rag_scope", buildRagScopeJson())
         }
-        streamTurn(convId, "/conversations/$convId/messages/$userMessageId/edit", bodyObj.toString(), "保存并重发失败")
+        streamTurn(convId, "/conversations/$convId/messages/$userMessageId/edit", bodyObj.toString(), "保存并重发失败", modelId)
     }
 
-    private fun streamTurn(convId: String, path: String, bodyJson: String, fallbackError: String) {
+    private fun streamTurn(
+        convId: String,
+        path: String,
+        bodyJson: String,
+        fallbackError: String,
+        modelId: String? = null,
+    ) {
         streamJob?.cancel()
         lastEventId = null
         streamJob = viewModelScope.launch {
             try {
-                val ticketHeaders = chatTicketHeaders(convId, "send")
+                val ticketHeaders = chatTicketHeaders(convId, "send", modelId)
                 val headers = ticketHeaders + ("Idempotency-Key" to UUID.randomUUID().toString())
                 if (_ui.value.currentConvId != convId) return@launch
                 container.network.sseClient.streamPost(path, bodyJson, headers).collect { ev ->
