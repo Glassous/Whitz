@@ -171,11 +171,14 @@ async def ensure_main_conversation(db: AsyncSession, user: User) -> Conversation
         return existing
 
 
-async def _fast_llm_config() -> tuple[str, str, str] | None:
+async def _fast_llm_config(db: AsyncSession | None = None) -> tuple[str, str, str] | None:
     from app.services import model_registry
 
-    async with SessionLocal() as db:
+    if db is not None:
         rm = await model_registry.resolve_role_endpoint(db, "fast")
+    else:
+        async with SessionLocal() as tmp_db:
+            rm = await model_registry.resolve_role_endpoint(tmp_db, "fast")
     if rm is None or not rm.base_url or not rm.upstream_model or rm.base_url.startswith("http://llm.test"):
         return None
     base = rm.base_url.strip().rstrip("/")
@@ -187,11 +190,12 @@ async def _call_fast_llm(
     system_prompt: str,
     user_prompt: str,
     *,
+    db: AsyncSession | None = None,
     max_tokens: int = 512,
     temperature: float = 0.1,
     timeout_seconds: float = 20.0,
 ) -> str | None:
-    cfg = await _fast_llm_config()
+    cfg = await _fast_llm_config(db=db)
     if cfg is None:
         return None
     url, api_key, model = cfg
@@ -378,7 +382,7 @@ async def refresh_side_chat_digest(
             '严格输出单行 JSON：{"summary":"120-260字精炼摘要","key_facts":["要点1","要点2"],"keywords":["词1","词2"]}'
         )
         user_prompt = f"旁聊标题：{conv.title}\n{prev_block}新增对话内容：\n" + "\n".join(transcript_lines)
-        raw = await _call_fast_llm(sys_prompt, user_prompt, max_tokens=450, temperature=0.1)
+        raw = await _call_fast_llm(sys_prompt, user_prompt, db=db, max_tokens=450, temperature=0.1)
         llm_parsed = _parse_digest_json(raw)
 
     if llm_parsed is not None:
@@ -856,7 +860,7 @@ async def _archive_conversation_episode_inner(
         f"待封存对话片段（共 {len(evicted)} 条消息）：\n{transcript}"
     )
 
-    raw = await _call_fast_llm(sys_prompt, user_prompt, max_tokens=850, temperature=0.1, timeout_seconds=25.0)
+    raw = await _call_fast_llm(sys_prompt, user_prompt, db=db, max_tokens=850, temperature=0.1, timeout_seconds=25.0)
     parsed = _parse_episode_and_state_json(raw)
     if parsed is not None:
         ep_data, state_patch = parsed

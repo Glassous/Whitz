@@ -25,11 +25,22 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.routes import conversations as conversations_routes
 from app.core import redis as redis_mod
+from app.db import session as db_session_mod
 from app.db.models import Base
 from app.db.session import get_db
 from app.main import create_app
 from app.services import audit as audit_service
+from app.services import chat_stream as chat_stream_service
+from app.services import cross_chat_memory as cross_chat_memory_service
 from app.services import email as email_service
+from app.services import file_chunks as file_chunks_service
+from app.services import llm_gateway as llm_gateway_service
+from app.services import ops_service
+from app.services import posts_service
+from app.services import rag_jobs as rag_jobs_service
+from app.services import run_supervisor as run_supervisor_service
+from app.services import scheduler_service
+from app.services import titles as titles_service
 
 PG = {"host": "localhost", "port": 5434, "user": "whitz", "password": "whitz_dev_password"}
 TEST_DB = "whitz_test"
@@ -113,7 +124,22 @@ async def engine():
 async def app(engine, monkeypatch):
     monkeypatch.setattr(conversations_routes, "AgentClient", FakeAgentClient)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(audit_service, "SessionLocal", session_factory)
+    for mod in (
+        db_session_mod,
+        audit_service,
+        chat_stream_service,
+        cross_chat_memory_service,
+        file_chunks_service,
+        llm_gateway_service,
+        ops_service,
+        posts_service,
+        rag_jobs_service,
+        run_supervisor_service,
+        scheduler_service,
+        titles_service,
+    ):
+        if hasattr(mod, "SessionLocal"):
+            monkeypatch.setattr(mod, "SessionLocal", session_factory)
     application = create_app()
 
     async def _override_get_db():
