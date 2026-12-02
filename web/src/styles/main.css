@@ -221,9 +221,12 @@ body {
 
 .no-scrollbar {
   scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+  width: 0;
+  height: 0;
 }
 
 .brand-mark {
@@ -1031,6 +1034,15 @@ progress.upload-progress:indeterminate {
   transition-duration: 0.16s;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   transition-behavior: allow-discrete;
+}
+
+[popover].model-picker-popover {
+  max-height: min(36rem, calc(100dvh - 6rem));
+}
+
+[popover]:is(:popover-open, .\:popover-open).model-picker-popover {
+  display: flex;
+  flex-direction: column;
 }
 
 @media (prefers-reduced-motion: no-preference) {

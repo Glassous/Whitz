@@ -58,10 +58,10 @@ function formatMultiplier(m: number): string {
     id="chat-model-picker"
     ref="popoverRef"
     popover="auto"
-    class="model-picker-popover w-[min(17.5rem,calc(100dvw-2rem))]"
+    class="model-picker-popover w-[min(23rem,calc(100dvw-2rem))]"
     @toggle="onTogglePopover"
   >
-    <div class="no-scrollbar max-h-[min(36rem,calc(100dvh-10rem))] space-y-0.5 overflow-y-auto p-1.5">
+    <div class="no-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-1.5">
       <div
         v-if="upgradePrompt"
         role="status"

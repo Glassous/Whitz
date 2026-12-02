@@ -7,6 +7,7 @@ import SkillPickerPopover from "./SkillPickerPopover.vue";
 import ModelPickerPopover from "./ModelPickerPopover.vue";
 import { useModelsStore } from "../../stores/models";
 import AppIcon from "../ui/AppIcon.vue";
+import ModelIcon from "../common/ModelIcon.vue";
 import Spinner from "../ui/Spinner.vue";
 
 const props = defineProps<{
@@ -974,6 +975,12 @@ onBeforeUnmount(() => {
             aria-label="切换对话模型"
             :title="`当前模型：${modelsStore.activeLabel}`"
           >
+            <ModelIcon
+              v-if="modelsStore.selectedModel"
+              :name="modelsStore.selectedModel.icon"
+              :fallback-text="modelsStore.selectedModel.provider_name || modelsStore.selectedModel.display_name"
+              size-class="h-3.5 w-3.5"
+            />
             <span class="max-w-[112px] truncate sm:max-w-[150px]">{{ modelsStore.activeLabel }}</span>
             <span
               v-if="modelsStore.activeMultiplier !== null && modelsStore.activeMultiplier !== 1"
