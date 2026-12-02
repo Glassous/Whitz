@@ -795,13 +795,13 @@ onMounted(() => {
                 class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
               >
                 <option value="standard">标准全天（不按时段打折）</option>
-                <option value="auto_offpeak">DeepSeek 自动分时（北京时间 00:30–08:30 空闲优惠）</option>
+                <option value="auto_offpeak">DeepSeek 自动分时（工作日 9:00–12:00 / 14:00–18:00 高峰，其余空闲）</option>
                 <option value="offpeak">强制空闲优惠价（全天按空闲折扣计价）</option>
               </select>
             </div>
             <div v-if="form.pricing_mode !== 'standard'">
               <label :for="`${fidPrefix}-offpeak-ratio`" class="mb-1 block text-xs font-medium text-fg-muted">
-                空闲时段折扣系数（如 V3 填 0.5，R1 填 0.25）
+                空闲时段折扣系数（0.01–1，如半价填 0.5）
               </label>
               <input
                 :id="`${fidPrefix}-offpeak-ratio`"

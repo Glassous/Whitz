@@ -20,7 +20,7 @@ def invalidate_custom_rates_cache() -> None:
 
 # Fallback USD rates per 1M tokens when no custom DB override exists.
 DEFAULT_MODEL_RATES: list[dict[str, Any]] = [
-    {"model_pattern": "deepseek-reasoner", "display_name": "DeepSeek R1 / Reasoner", "input_usd_per_1m": 0.55, "output_usd_per_1m": 2.19, "pricing_mode": "auto_offpeak", "offpeak_discount_ratio": 0.25},
+    {"model_pattern": "deepseek-reasoner", "display_name": "DeepSeek Reasoner", "input_usd_per_1m": 0.55, "output_usd_per_1m": 2.19, "pricing_mode": "auto_offpeak", "offpeak_discount_ratio": 0.50},
     {"model_pattern": "deepseek-chat", "display_name": "DeepSeek Chat / V3", "input_usd_per_1m": 0.27, "output_usd_per_1m": 1.10, "pricing_mode": "auto_offpeak", "offpeak_discount_ratio": 0.50},
     {"model_pattern": "qwen-max", "display_name": "Qwen Max", "input_usd_per_1m": 1.60, "output_usd_per_1m": 6.40},
     {"model_pattern": "qwen-plus", "display_name": "Qwen Plus", "input_usd_per_1m": 0.40, "output_usd_per_1m": 1.20},
@@ -51,13 +51,20 @@ def _normalize_pricing_mode(value: str | None) -> str:
     return "standard"
 
 
+_BJT = timezone(timedelta(hours=8))
+
+
 def is_deepseek_offpeak_utc(at: datetime | None = None) -> bool:
-    """DeepSeek off-peak window: UTC 16:30–00:30 (Beijing Time 00:30–08:30)."""
+    """DeepSeek off-peak window (ignoring holidays): BJT Mon-Fri 09:00-12:00 and 14:00-18:00 are peak; all else off-peak."""
     dt = at or datetime.now(timezone.utc)
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc)
-    utc_minutes = dt.hour * 60 + dt.minute
-    return utc_minutes >= (16 * 60 + 30) or utc_minutes < 30
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    bjt = dt.astimezone(_BJT)
+    if bjt.weekday() >= 5:
+        return True
+    bjt_minutes = bjt.hour * 60 + bjt.minute
+    is_peak = (9 * 60 <= bjt_minutes < 12 * 60) or (14 * 60 <= bjt_minutes < 18 * 60)
+    return not is_peak
 
 
 def _effective_time_factor(

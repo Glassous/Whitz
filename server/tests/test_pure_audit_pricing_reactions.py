@@ -139,13 +139,20 @@ def test_pricing_finops_and_routing_savings():
     assert usd_cur == "USD"
     assert usd_cost == pytest.approx(2.0, abs=1e-6)
 
-    # DeepSeek peak vs off-peak window (UTC 16:30-00:30 == Beijing 00:30-08:30)
-    from datetime import datetime, timezone
+    # DeepSeek peak vs off-peak window (BJT Mon-Fri 09:00-12:00 & 14:00-18:00 peak; else off-peak)
+    from datetime import datetime, timedelta, timezone
 
-    peak_dt = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)      # 20:00 BJT
-    offpeak_dt = datetime(2026, 12, 2, 18, 0, tzinfo=timezone.utc)   # 02:00 BJT
+    bjt = timezone(timedelta(hours=8))
+    peak_dt = datetime(2026, 12, 2, 10, 0, tzinfo=bjt)          # Wed 10:00 BJT (peak)
+    peak_pm_dt = datetime(2026, 12, 2, 15, 0, tzinfo=bjt)       # Wed 15:00 BJT (peak)
+    lunch_dt = datetime(2026, 12, 2, 13, 0, tzinfo=bjt)         # Wed 13:00 BJT (off-peak)
+    offpeak_dt = datetime(2026, 12, 2, 20, 0, tzinfo=bjt)       # Wed 20:00 BJT (off-peak)
+    weekend_dt = datetime(2026, 12, 5, 10, 0, tzinfo=bjt)       # Sat 10:00 BJT (off-peak)
     assert pricing.is_deepseek_offpeak_utc(peak_dt) is False
+    assert pricing.is_deepseek_offpeak_utc(peak_pm_dt) is False
+    assert pricing.is_deepseek_offpeak_utc(lunch_dt) is True
     assert pricing.is_deepseek_offpeak_utc(offpeak_dt) is True
+    assert pricing.is_deepseek_offpeak_utc(weekend_dt) is True
 
     ds_rates = [
         {

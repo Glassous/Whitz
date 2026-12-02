@@ -700,14 +700,14 @@ onMounted(() => {
               class="focus-ring h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-sm text-fg"
             >
               <option value="standard">标准全天</option>
-              <option value="auto_offpeak">DeepSeek 自动分时 (00:30–08:30 空闲)</option>
+              <option value="auto_offpeak">DeepSeek 自动分时 (工作日 9-12/14-18 高峰，其余空闲)</option>
               <option value="offpeak">强制空闲优惠</option>
             </select>
           </div>
           <BaseInput
             v-if="pricingForm.pricing_mode !== 'standard'"
             v-model="pricingForm.offpeak_discount_ratio"
-            label="空闲折扣系数 (如 0.5 / 0.25)"
+            label="空闲折扣系数 (0.01–1，半价填 0.5)"
             type="number"
           />
         </div>
