@@ -376,10 +376,11 @@ class SupervisedRun:
                     await settle_usage_once(db, self.user_id, assistant)
 
                     if assistant.status == "completed":
-                        if conv.kind == "side":
-                            cross_chat_memory.schedule_side_chat_digest_refresh(conv.id, self.user_id)
-                        # Unified L1 Working State + L2 Immutable Episode archival for BOTH main and long side chats
-                        cross_chat_memory.schedule_episode_archive_check(conv.id)
+                        if not getattr(conv, "is_scheduled", False):
+                            if conv.kind == "side":
+                                cross_chat_memory.schedule_side_chat_digest_refresh(conv.id, self.user_id)
+                            # Unified L1 Working State + L2 Immutable Episode archival for BOTH main and long side chats
+                            cross_chat_memory.schedule_episode_archive_check(conv.id)
                         # Episodic turn vectorization into message_chunks (low-signal turns filtered inside)
                         if self.user_content or assistant.content:
                             cross_chat_memory.schedule_turn_chunk_indexing(

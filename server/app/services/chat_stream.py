@@ -1292,6 +1292,15 @@ async def _pending_events_since(
     return events
 
 
+def _merge_stateless_rag_scope(rag_scope: dict[str, Any] | None) -> dict[str, Any]:
+    """Keep memory/file RAG enabled while disabling cross-chat episodic recall."""
+    merged = dict(rag_scope or {})
+    merged.setdefault("mode", "auto")
+    merged.setdefault("include_memory", True)
+    merged["include_chats"] = False
+    return merged
+
+
 async def _prepare_turn_context(
     db: AsyncSession,
     user: User,
@@ -1299,6 +1308,8 @@ async def _prepare_turn_context(
     file_ids: list[uuid.UUID] | None,
     skill_names: list[str] | None,
     query_text: str = "",
+    *,
+    stateless_context: bool = False,
 ) -> dict[str, Any]:
     conv_id = conv.id
     conv_files = await file_uploads.list_conversation_workspace_files(
@@ -1340,25 +1351,29 @@ async def _prepare_turn_context(
     # Slim context budget: include ALL current-conversation & attached files, plus at most 6 recent extra library files
     # (the remaining library files stay searchable via UnifiedKnowledgeRetriever without bloating every turn's prompt)
     seen_file_ids = {f.id for f in [*conv_files, *global_attached]}
-    recent_library_files = list(
-        (
-            await db.execute(
-                select(ConversationFile)
-                .where(
-                    ConversationFile.user_id == user.id,
-                    ConversationFile.status == "ready",
+    extra_library: list[ConversationFile] = []
+    if not stateless_context:
+        recent_library_files = list(
+            (
+                await db.execute(
+                    select(ConversationFile)
+                    .where(
+                        ConversationFile.user_id == user.id,
+                        ConversationFile.status == "ready",
+                    )
+                    .order_by(ConversationFile.created_at.desc())
+                    .limit(10)
                 )
-                .order_by(ConversationFile.created_at.desc())
-                .limit(10)
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
-    extra_library = [f for f in recent_library_files if f.id not in seen_file_ids]
+        extra_library = [f for f in recent_library_files if f.id not in seen_file_ids]
     all_context_files = [*conv_files, *global_attached, *extra_library[:6]]
     by_id = {f.id: f for f in all_context_files}
     attached_files = [by_id[fid] for fid in requested_ids if fid in by_id]
+    if stateless_context:
+        all_context_files = list(attached_files)
 
     all_user_skills = await skills_service.list_skills(db, user)
     enabled_skills = [s for s in all_user_skills if s.get("enabled")]
@@ -1449,23 +1464,24 @@ async def _prepare_turn_context(
 
     rolling_summary = ""
     cross_chat_context = ""
-    if conv.kind == "main":
-        try:
-            mem_ctx = await cross_chat_memory.build_main_chat_memory_context(
-                db, user, conv, query_text=query_text
-            )
-            rolling_summary = mem_ctx.get("rolling_summary") or ""
-            cross_chat_context = mem_ctx.get("cross_chat_context") or ""
-        except Exception as exc:
-            logger.warning("Main chat cross-session memory lookup failed: %s", exc)
+    if not stateless_context:
+        if conv.kind == "main":
+            try:
+                mem_ctx = await cross_chat_memory.build_main_chat_memory_context(
+                    db, user, conv, query_text=query_text
+                )
+                rolling_summary = mem_ctx.get("rolling_summary") or ""
+                cross_chat_context = mem_ctx.get("cross_chat_context") or ""
+            except Exception as exc:
+                logger.warning("Main chat cross-session memory lookup failed: %s", exc)
+                rolling_summary = cross_chat_memory.format_working_state_prompt(
+                    conv.working_state, rolling_summary=conv.rolling_summary
+                )
+        else:
+            # Long side chats also inject their structured L1 Working State when present
             rolling_summary = cross_chat_memory.format_working_state_prompt(
                 conv.working_state, rolling_summary=conv.rolling_summary
             )
-    else:
-        # Long side chats also inject their structured L1 Working State when present
-        rolling_summary = cross_chat_memory.format_working_state_prompt(
-            conv.working_state, rolling_summary=conv.rolling_summary
-        )
 
     memory_index = ""
     pinned_memories = ""
@@ -1648,9 +1664,13 @@ async def stream_chat(
                 conv.thread_id = str(uuid.uuid4())
                 await db.commit()
 
+            stateless = bool(getattr(conv, "is_scheduled", False))
             # Load cursor-aligned verbatim history (zero black-hole gaps & zero archived duplication)
-            history = await cross_chat_memory.load_cursor_aligned_history(db, conv)
-            turn_ctx = await _prepare_turn_context(db, user, conv, file_ids, skill_names, query_text=content)
+            history = [] if stateless else await cross_chat_memory.load_cursor_aligned_history(db, conv)
+            turn_ctx = await _prepare_turn_context(
+                db, user, conv, file_ids, skill_names, query_text=content, stateless_context=stateless
+            )
+            effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
             user_msg = Message(
                 conversation_id=conv.id,
@@ -1709,7 +1729,7 @@ async def stream_chat(
                 model_id=model_id,
                 user_tier=user_tier,
                 allowed_model_ids=allowed_model_ids,
-                rag_scope=rag_scope,
+                rag_scope=effective_rag_scope,
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
                 run_slot=run_slot,
@@ -1864,8 +1884,13 @@ async def stream_regenerate(
                     conv.working_state = None
                     conv.working_state_cursor_msg_id = None
             await db.flush()
+            stateless = bool(getattr(conv, "is_scheduled", False))
             # Use bounded cursor-aligned history (never unbounded full-chat dump)
-            history = await cross_chat_memory.load_cursor_aligned_history(db, conv, exclude_msg_id=user_msg.id)
+            history = (
+                []
+                if stateless
+                else await cross_chat_memory.load_cursor_aligned_history(db, conv, exclude_msg_id=user_msg.id)
+            )
 
             prompt_payload = user_msg.tool_payload or {}
             file_ids: list[uuid.UUID] = []
@@ -1878,8 +1903,9 @@ async def stream_regenerate(
             skill_names = [str(s) for s in (prompt_payload.get("skills") or []) if str(s).strip()]
 
             turn_ctx = await _prepare_turn_context(
-                db, user, conv, file_ids, skill_names, query_text=user_msg.content
+                db, user, conv, file_ids, skill_names, query_text=user_msg.content, stateless_context=stateless
             )
+            effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
             old_thread_id = conv.thread_id
             conv.thread_id = str(uuid.uuid4())
@@ -1930,7 +1956,7 @@ async def stream_regenerate(
                 model_id=model_id,
                 user_tier=user_tier,
                 allowed_model_ids=allowed_model_ids,
-                rag_scope=rag_scope,
+                rag_scope=effective_rag_scope,
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
                 run_slot=run_slot,
@@ -2078,9 +2104,13 @@ async def stream_edit(
                     conv.working_state = None
                     conv.working_state_cursor_msg_id = None
             await db.flush()
-            history = await cross_chat_memory.load_cursor_aligned_history(db, conv)
+            stateless = bool(getattr(conv, "is_scheduled", False))
+            history = [] if stateless else await cross_chat_memory.load_cursor_aligned_history(db, conv)
 
-            turn_ctx = await _prepare_turn_context(db, user, conv, eff_file_ids, skill_names, query_text=content)
+            turn_ctx = await _prepare_turn_context(
+                db, user, conv, eff_file_ids, skill_names, query_text=content, stateless_context=stateless
+            )
+            effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
             old_thread_id = conv.thread_id
             conv.thread_id = str(uuid.uuid4())
@@ -2150,7 +2180,7 @@ async def stream_edit(
                 model_id=model_id,
                 user_tier=user_tier,
                 allowed_model_ids=allowed_model_ids,
-                rag_scope=rag_scope,
+                rag_scope=effective_rag_scope,
                 max_seconds=max_seconds,
                 max_tool_iterations=max_tool_iterations,
                 run_slot=run_slot,

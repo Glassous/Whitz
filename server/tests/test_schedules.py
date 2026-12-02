@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.db.models import (
     Conversation,
     CreditLedger,
+    MemoryEntry,
     Message,
     ScheduledTask,
     ScheduledTaskPendingProposal,
@@ -316,3 +317,177 @@ async def test_dispatch_skips_when_credits_exhausted(register, engine, db):
         await db.execute(select(ScheduledTaskRun).where(ScheduledTaskRun.task_id == task.id))
     ).scalar_one()
     assert run_row.status == "skipped"
+
+
+async def test_scheduled_run_omits_history_and_summary_but_keeps_memory(register, engine, db, monkeypatch):
+    await register(email="schedmem@test.local", display_name="SchedMem")
+    user = (await db.execute(select(User).where(User.email == "schedmem@test.local"))).scalar_one()
+    user.memory_enabled = True
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    created_calls: list[dict] = []
+
+    class FakeRunClient:
+        def __init__(self, namespace: str | None = None, api_key: str | None = None) -> None:
+            pass
+
+        async def create_run(self, **kwargs):
+            created_calls.append(kwargs)
+            return {"run_id": f"fake-run-{uuid.uuid4().hex[:8]}", "status": "queued"}
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(scheduler_service, "AgentClient", FakeRunClient)
+    monkeypatch.setattr(chat_stream, "SessionLocal", session_factory)
+    monkeypatch.setattr(chat_stream.run_supervisor, "start_supervised_run", lambda **kwargs: (None, None))
+
+    db.add(
+        MemoryEntry(
+            user_id=user.id,
+            target="memory",
+            title="偏好语言",
+            content="用户偏好使用简洁中文汇报",
+            is_pinned=True,
+            priority=1,
+        )
+    )
+    conv = Conversation(
+        user_id=user.id,
+        kind="side",
+        title="[定时] 每日简报",
+        is_scheduled=True,
+        rolling_summary="昨天讨论了旧的股票代码 123456",
+        thread_id=str(uuid.uuid4()),
+    )
+    db.add(conv)
+    await db.flush()
+    db.add_all(
+        [
+            Message(conversation_id=conv.id, role="user", content="旧任务消息", status="completed"),
+            Message(conversation_id=conv.id, role="assistant", content="旧任务回复", status="completed"),
+        ]
+    )
+    past_due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    task = ScheduledTask(
+        user_id=user.id,
+        conversation_id=conv.id,
+        target_mode="dedicated",
+        name="每日简报",
+        prompt="生成今日简报",
+        schedule_type="daily",
+        schedule_config={"hour": 9, "minute": 0},
+        timezone="Asia/Shanghai",
+        enabled=True,
+        status="active",
+        next_run_at=past_due,
+    )
+    db.add(task)
+    await db.commit()
+
+    dispatched = await scheduler_service.dispatch_due_tasks(
+        session_factory=session_factory,
+        execute_inline=True,
+    )
+    assert dispatched == 1
+    assert len(created_calls) == 1
+    call = created_calls[0]
+    assert call["conversation_history"] is None
+    assert call["rolling_summary"] is None
+    assert call["cross_chat_context"] is None
+    assert call["bypass_cache"] is True
+    assert call["rag_scope"] == {"mode": "auto", "include_memory": True, "include_chats": False}
+    assert call["memory_enabled"] is True
+    assert "简洁中文汇报" in (call["pinned_memories"] or "")
+
+
+async def test_manual_chat_in_scheduled_conv_omits_history_but_keeps_memory(register, engine, db, monkeypatch):
+    await register(email="schedmanual@test.local", display_name="SchedManual")
+    user = (await db.execute(select(User).where(User.email == "schedmanual@test.local"))).scalar_one()
+    user.memory_enabled = True
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    created_calls: list[dict] = []
+
+    class FakeRunClient:
+        def __init__(self, namespace: str | None = None, api_key: str | None = None) -> None:
+            pass
+
+        async def create_run(self, **kwargs):
+            created_calls.append(kwargs)
+            return {"run_id": f"fake-run-{uuid.uuid4().hex[:8]}", "status": "queued"}
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(chat_stream, "AgentClient", FakeRunClient)
+    monkeypatch.setattr(chat_stream, "SessionLocal", session_factory)
+    monkeypatch.setattr(chat_stream.run_supervisor, "start_supervised_run", lambda **kwargs: (None, None))
+
+    db.add(
+        MemoryEntry(
+            user_id=user.id,
+            target="memory",
+            title="常用城市",
+            content="用户常驻上海",
+            is_pinned=True,
+            priority=1,
+        )
+    )
+    sched_conv = Conversation(
+        user_id=user.id,
+        kind="side",
+        title="[定时] 天气播报",
+        is_scheduled=True,
+        rolling_summary="昨日天气摘要",
+        thread_id=str(uuid.uuid4()),
+    )
+    normal_conv = Conversation(
+        user_id=user.id,
+        kind="side",
+        title="普通旁聊",
+        is_scheduled=False,
+        rolling_summary="普通对话历史摘要",
+        thread_id=str(uuid.uuid4()),
+    )
+    db.add_all([sched_conv, normal_conv])
+    await db.flush()
+    db.add_all(
+        [
+            Message(conversation_id=sched_conv.id, role="user", content="昨天天气如何", status="completed"),
+            Message(conversation_id=sched_conv.id, role="assistant", content="昨天晴天", status="completed"),
+            Message(conversation_id=normal_conv.id, role="user", content="普通历史问题", status="completed"),
+            Message(conversation_id=normal_conv.id, role="assistant", content="普通历史回答", status="completed"),
+        ]
+    )
+    await db.commit()
+
+    async for _ in chat_stream.stream_chat(
+        sched_conv.id,
+        user.id,
+        user.agent_namespace,
+        user.agent_api_key,
+        "今天有什么安排？",
+    ):
+        pass
+
+    async for _ in chat_stream.stream_chat(
+        normal_conv.id,
+        user.id,
+        user.agent_namespace,
+        user.agent_api_key,
+        "继续刚才的话题",
+    ):
+        pass
+
+    assert len(created_calls) == 2
+    sched_call, normal_call = created_calls
+    assert sched_call["conversation_history"] is None
+    assert sched_call["rolling_summary"] is None
+    assert sched_call["rag_scope"] == {"mode": "auto", "include_memory": True, "include_chats": False}
+    assert "常驻上海" in (sched_call["pinned_memories"] or "")
+
+    assert normal_call["conversation_history"] is not None
+    assert len(normal_call["conversation_history"]) == 2
+    assert "普通对话历史摘要" in (normal_call["rolling_summary"] or "")
+    assert normal_call["rag_scope"] is None

@@ -26,7 +26,7 @@ from app.db.models import (
 from app.db.session import SessionLocal
 from app.services import limits, membership, realtime_bus, schedule_calc, usage
 from app.services.agent_client import AgentClient, AgentError
-from app.services.cross_chat_memory import ensure_main_conversation, load_cursor_aligned_history
+from app.services.cross_chat_memory import ensure_main_conversation
 
 logger = logging.getLogger("whitz.scheduler")
 
@@ -807,7 +807,6 @@ async def _execute_claimed_task_run(
 
             client = AgentClient(user.agent_namespace, user.agent_api_key)
             prompt_display = f"[定时任务 · {task.name}]\n{task.prompt}"
-            history = await load_cursor_aligned_history(db, conv)
             turn_ctx = await chat_stream._prepare_turn_context(
                 db,
                 user,
@@ -815,6 +814,7 @@ async def _execute_claimed_task_run(
                 file_ids=None,
                 skill_names=list(task.skill_names or []),
                 query_text=task.prompt,
+                stateless_context=True,
             )
             user_payload = dict(turn_ctx.get("user_payload") or {})
             user_payload["scheduled_task"] = {
@@ -863,16 +863,18 @@ async def _execute_claimed_task_run(
                     user_msg.id,
                     task.prompt,
                     turn_ctx,
-                    conversation_history=history or None,
+                    conversation_history=None,
                     model_route=task.model_route or "auto",
                     model_id=str(selected_rm.id) if selected_rm else None,
                     user_tier=sched_user_tier,
                     allowed_model_ids=[str(m.id) for m in accessible_pool],
+                    rag_scope=chat_stream._merge_stateless_rag_scope(None),
                     max_seconds=plan.run_max_seconds,
                     max_tool_iterations=plan.max_tool_iterations,
                     run_slot=run_slot,
                     idempotency_key=f"sched-{task_run.id}",
                     allow_hitl=False,
+                    bypass_cache=True,
                     scheduled_run_id=task_run.id,
                 )
                 handed_off = True
