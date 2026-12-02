@@ -35,7 +35,21 @@ TIER_LABELS: dict[str, str] = {
     membership.PRO: "Pro",
 }
 VALID_SYSTEM_ROLES: tuple[str, ...] = ("default", "fast", "reasoning", "vision", "desktop")
-VALID_THINKING_STYLES: tuple[str, ...] = ("auto", "deepseek", "qwen", "openai", "none")
+VALID_THINKING_STYLES: tuple[str, ...] = (
+    "auto",
+    "deepseek",
+    "qwen",
+    "openai",
+    "anthropic",
+    "gemini",
+    "gemini_config",
+    "openrouter",
+    "doubao",
+    "glm",
+    "kimi",
+    "minimax",
+    "none",
+)
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 _VERSION_REDIS_KEY = "llm:models:version"

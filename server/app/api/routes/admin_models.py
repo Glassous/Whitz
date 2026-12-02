@@ -17,6 +17,22 @@ from app.services import audit, model_registry
 
 router = APIRouter(prefix="/api/admin/models", tags=["admin-models"], dependencies=[Depends(require_admin)])
 
+ThinkingParamStyleLiteral = Literal[
+    "auto",
+    "deepseek",
+    "qwen",
+    "openai",
+    "anthropic",
+    "gemini",
+    "gemini_config",
+    "openrouter",
+    "doubao",
+    "glm",
+    "kimi",
+    "minimax",
+    "none",
+]
+
 
 class AdminModelCreateIn(BaseModel):
     slug: str | None = Field(default=None, max_length=64)
@@ -36,7 +52,7 @@ class AdminModelCreateIn(BaseModel):
     offpeak_discount_ratio: float = Field(default=1.0, ge=0.01, le=1.0)
     supports_vision: bool = False
     supports_thinking: bool = False
-    thinking_param_style: Literal["auto", "deepseek", "qwen", "openai", "none"] = "auto"
+    thinking_param_style: ThinkingParamStyleLiteral = "auto"
     supports_native_pdf: bool = False
     supports_tools: bool = True
     context_window: int = Field(default=128000, ge=1024, le=4000000)
@@ -67,7 +83,7 @@ class AdminModelUpdateIn(BaseModel):
     offpeak_discount_ratio: float | None = Field(default=None, ge=0.01, le=1.0)
     supports_vision: bool | None = None
     supports_thinking: bool | None = None
-    thinking_param_style: Literal["auto", "deepseek", "qwen", "openai", "none"] | None = None
+    thinking_param_style: ThinkingParamStyleLiteral | None = None
     supports_native_pdf: bool | None = None
     supports_tools: bool | None = None
     context_window: int | None = Field(default=None, ge=1024, le=4000000)

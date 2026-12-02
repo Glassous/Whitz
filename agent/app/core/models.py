@@ -96,9 +96,13 @@ class WhitzChatOpenAI(ChatOpenAI):
         enable_thinking_cfg = (
             payload.get("enable_thinking") if "enable_thinking" in payload else extra.get("enable_thinking")
         )
+        reasoning_cfg = payload.get("reasoning") or extra.get("reasoning")
+        google_thinking_cfg = (extra.get("google") or {}).get("thinking_config") if isinstance(extra.get("google"), dict) else None
         thinking_active = (
             (isinstance(thinking_cfg, dict) and str(thinking_cfg.get("type") or "").lower() == "enabled")
             or (enable_thinking_cfg is True)
+            or (isinstance(reasoning_cfg, dict) and reasoning_cfg.get("enabled") is True)
+            or (isinstance(google_thinking_cfg, dict) and int(google_thinking_cfg.get("thinking_budget") or 0) > 0)
         )
 
         # Find the last genuine user turn (ignoring ephemeral multimodal tool observations).
@@ -523,15 +527,38 @@ class ModelRouter:
     @staticmethod
     def _resolve_thinking_style(model_name: str, style: str) -> str:
         s = (style or "auto").strip().lower()
-        if s in ("deepseek", "qwen", "openai", "none"):
+        if s in (
+            "deepseek",
+            "qwen",
+            "openai",
+            "anthropic",
+            "gemini",
+            "gemini_config",
+            "openrouter",
+            "doubao",
+            "glm",
+            "kimi",
+            "minimax",
+            "none",
+        ):
             return s
         low = (model_name or "").strip().lower()
         if not low:
             return "none"
-        if any(k in low for k in ("o1", "o3", "o4", "gpt-5")):
+        if any(k in low for k in ("o1", "o3", "o4", "gpt-5", "grok")):
             return "openai"
+        if "gemini" in low:
+            return "gemini"
+        if "claude" in low:
+            return "anthropic"
         if "qwen" in low or "qwq" in low:
             return "qwen"
+        if "doubao" in low or "seed-" in low:
+            return "doubao"
+        if "kimi" in low or "moonshot" in low:
+            return "kimi"
+        if "minimax" in low:
+            return "minimax"
         if "deepseek" in low or "glm" in low:
             # Always-on reasoners like deepseek-r1 / deepseek-reasoner don't take toggle flags
             if "reasoner" in low or "-r1" in low or low.endswith("r1"):
@@ -554,7 +581,19 @@ class ModelRouter:
         # messages is a message-format issue, NOT an unsupported thinking parameter — never blacklist!
         if "reasoning_content" in msg and "missing" in msg:
             return False
-        param_hit = any(k in msg for k in ("thinking", "enable_thinking", "reasoning_effort", "extra_body"))
+        param_hit = any(
+            k in msg
+            for k in (
+                "thinking",
+                "enable_thinking",
+                "reasoning_effort",
+                "extra_body",
+                "reasoning",
+                "thinking_config",
+                "budget_tokens",
+                "reasoning_split",
+            )
+        )
         reject_hit = any(k in msg for k in ("unknown", "unsupported", "invalid", "unrecognized", "extra_forbidden", "400", "422"))
         return param_hit and reject_hit
 
@@ -874,12 +913,43 @@ class ModelRouter:
                 else self.settings.llm_thinking_param_style
             )
             style = self._resolve_thinking_style(ep.model, pref_style)
-            if style == "deepseek":
+            if style in ("deepseek", "doubao", "glm", "kimi"):
                 kwargs["extra_body"] = {"thinking": {"type": "enabled" if thinking_enabled else "disabled"}}
+            elif style == "minimax":
+                kwargs["extra_body"] = {
+                    "thinking": {"type": "enabled" if thinking_enabled else "disabled"},
+                    "reasoning_split": True,
+                }
+            elif style == "anthropic":
+                if thinking_enabled:
+                    if max_tokens is not None and max_tokens > 1024:
+                        budget = max(1024, min(8192, max_tokens - 1024))
+                        kwargs["extra_body"] = {"thinking": {"type": "enabled", "budget_tokens": budget}}
+                    else:
+                        kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
+                else:
+                    kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
             elif style == "qwen":
                 kwargs["extra_body"] = {"enable_thinking": bool(thinking_enabled)}
-            elif style == "openai":
+            elif style in ("openai", "gemini"):
                 kwargs["reasoning_effort"] = "medium" if thinking_enabled else "low"
+            elif style == "gemini_config":
+                kwargs["extra_body"] = {
+                    "google": {
+                        "thinking_config": {
+                            "thinking_budget": 8192 if thinking_enabled else 0,
+                            "include_thoughts": bool(thinking_enabled),
+                        }
+                    }
+                }
+            elif style == "openrouter":
+                kwargs["extra_body"] = {
+                    "reasoning": (
+                        {"enabled": True, "effort": "medium"}
+                        if thinking_enabled
+                        else {"enabled": False}
+                    )
+                }
         return WhitzChatOpenAI(**kwargs)
 
     async def select_candidates(

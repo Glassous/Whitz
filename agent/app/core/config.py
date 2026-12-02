@@ -43,7 +43,21 @@ class AgentSettings(BaseSettings):
 
     # Autonomous thinking-mode control
     llm_thinking_mode: Literal["auto", "enabled", "disabled"] = "auto"
-    llm_thinking_param_style: Literal["auto", "deepseek", "qwen", "openai", "none"] = "auto"
+    llm_thinking_param_style: Literal[
+        "auto",
+        "deepseek",
+        "qwen",
+        "openai",
+        "anthropic",
+        "gemini",
+        "gemini_config",
+        "openrouter",
+        "doubao",
+        "glm",
+        "kimi",
+        "minimax",
+        "none",
+    ] = "auto"
     llm_adaptive_probe_enabled: bool = True
 
     # Native multimodal & direct attachment ingestion

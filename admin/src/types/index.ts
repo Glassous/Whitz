@@ -992,7 +992,20 @@ export interface WebSearchDashboard {
 }
 
 export type SystemModelRole = "default" | "fast" | "reasoning" | "vision" | "desktop";
-export type ThinkingParamStyle = "auto" | "deepseek" | "qwen" | "openai" | "none";
+export type ThinkingParamStyle =
+  | "auto"
+  | "deepseek"
+  | "qwen"
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "gemini_config"
+  | "openrouter"
+  | "doubao"
+  | "glm"
+  | "kimi"
+  | "minimax"
+  | "none";
 
 export interface AdminModelItem {
   id: string;

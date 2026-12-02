@@ -31,10 +31,18 @@ const TIER_META: Record<MembershipTier, { label: string; tone: "gray" | "brand" 
 };
 
 const THINKING_STYLES: Array<{ value: ThinkingParamStyle; label: string }> = [
-  { value: "auto", label: "Auto (按模型名推断)" },
-  { value: "deepseek", label: "DeepSeek (`thinking: {type: enabled}`)" },
-  { value: "qwen", label: "Qwen (`enable_thinking`)" },
-  { value: "openai", label: "OpenAI Reasoning (`reasoning_effort`)" },
+  { value: "auto", label: "Auto (按模型名自动推断)" },
+  { value: "deepseek", label: "DeepSeek (`thinking: {type}`)" },
+  { value: "qwen", label: "Qwen / SiliconFlow (`enable_thinking`)" },
+  { value: "openai", label: "OpenAI / xAI Grok (`reasoning_effort`)" },
+  { value: "anthropic", label: "Anthropic Claude (`thinking.budget_tokens`)" },
+  { value: "gemini", label: "Google Gemini (`reasoning_effort`)" },
+  { value: "gemini_config", label: "Google Gemini (`google.thinking_config`)" },
+  { value: "openrouter", label: "OpenRouter (`reasoning: {enabled, effort}`)" },
+  { value: "doubao", label: "火山方舟 Doubao (`thinking: {type}`)" },
+  { value: "glm", label: "智谱 GLM (`thinking: {type}`)" },
+  { value: "kimi", label: "Moonshot Kimi (`thinking: {type}`)" },
+  { value: "minimax", label: "MiniMax (`thinking` + `reasoning_split`)" },
   { value: "none", label: "不注入额外思考参数" },
 ];
 

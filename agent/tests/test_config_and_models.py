@@ -130,6 +130,45 @@ async def test_autonomous_thinking_decision_and_param_styles(monkeypatch):
     m_qw = qwen_router.build_chat_model(qwen_router.endpoint_for("default"), thinking_enabled=False)
     assert m_qw.extra_body == {"enable_thinking": False}
 
+    # Additional provider thinking param styles & auto-detection
+    for model_name, expected_style in (
+        ("claude-sonnet-4-6", "anthropic"),
+        ("gemini-2.5-flash", "gemini"),
+        ("doubao-seed-2-0-pro", "doubao"),
+        ("kimi-k2.5", "kimi"),
+        ("MiniMax-M2.5", "minimax"),
+        ("grok-3-mini", "openai"),
+    ):
+        assert ModelRouter._resolve_thinking_style(model_name, "auto") == expected_style
+
+    claude_router = ModelRouter(settings=AgentSettings(llm_base_url="https://api.example.com/v1", llm_model="claude-sonnet-4-6"))
+    m_claude = claude_router.build_chat_model(claude_router.endpoint_for("default"), max_tokens=4096, thinking_enabled=True)
+    assert m_claude.extra_body == {"thinking": {"type": "enabled", "budget_tokens": 3072}}
+
+    gemini_cfg_router = ModelRouter(
+        settings=AgentSettings(
+            llm_base_url="https://api.example.com/v1",
+            llm_model="gemini-2.5-flash",
+            llm_thinking_param_style="gemini_config",
+        )
+    )
+    m_gcfg = gemini_cfg_router.build_chat_model(gemini_cfg_router.endpoint_for("default"), thinking_enabled=True)
+    assert m_gcfg.extra_body == {"google": {"thinking_config": {"thinking_budget": 8192, "include_thoughts": True}}}
+
+    or_router = ModelRouter(
+        settings=AgentSettings(
+            llm_base_url="https://openrouter.ai/api/v1",
+            llm_model="anthropic/claude-3.7-sonnet",
+            llm_thinking_param_style="openrouter",
+        )
+    )
+    m_or = or_router.build_chat_model(or_router.endpoint_for("default"), thinking_enabled=True)
+    assert m_or.extra_body == {"reasoning": {"enabled": True, "effort": "medium"}}
+
+    mm_router = ModelRouter(settings=AgentSettings(llm_base_url="https://api.minimax.io/v1", llm_model="MiniMax-M2.5"))
+    m_mm = mm_router.build_chat_model(mm_router.endpoint_for("default"), thinking_enabled=True)
+    assert m_mm.extra_body == {"thinking": {"type": "enabled"}, "reasoning_split": True}
+
     assert ModelRouter.is_unsupported_thinking_param_error(RuntimeError("400 unknown field extra_body.thinking"))
     # DeepSeek missing reasoning_content error in tool loops must NEVER blacklist the model from thinking!
     assert not ModelRouter.is_unsupported_thinking_param_error(
