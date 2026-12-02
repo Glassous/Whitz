@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useModelsStore } from "../../stores/models";
 import { useSchedulesStore } from "../../stores/schedules";
 import type { ScheduledTask, ScheduledTaskRun } from "../../types";
 import BaseBadge from "../ui/BaseBadge.vue";
@@ -14,6 +15,7 @@ const emit = defineEmits<{
 }>();
 
 const schedules = useSchedulesStore();
+const modelsStore = useModelsStore();
 
 const searchQuery = ref("");
 const editorOpen = ref(false);
@@ -83,6 +85,15 @@ function targetModeLabel(task: ScheduledTask): string {
   if (task.target_mode === "main") return "主聊天";
   if (task.target_mode === "conversation") return "指定旁聊";
   return "专属旁聊";
+}
+
+function taskModelLabel(task: ScheduledTask): string {
+  if (task.model_id) {
+    const found = modelsStore.items.find((m) => m.id === task.model_id);
+    if (found) return `${found.display_name} (${found.credit_multiplier}x)`;
+    return "指定模型";
+  }
+  return "最便宜模型 (自动)";
 }
 
 function openCreate() {
@@ -165,6 +176,7 @@ async function onResolvePending(id: string, action: "approve" | "reject") {
 }
 
 onMounted(() => {
+  void modelsStore.fetch();
   void schedules.fetchAll().catch((e: any) => {
     actionError.value = extractError(e, "加载定时任务失败");
   });
@@ -281,6 +293,9 @@ onMounted(() => {
               </button>
               <span v-else class="rounded-full bg-canvas px-2.5 py-0.5 text-[11.5px] text-fg-faint">
                 {{ targetModeLabel(task) }}
+              </span>
+              <span class="rounded-full bg-canvas px-2.5 py-0.5 text-[11.5px] text-fg-muted">
+                {{ taskModelLabel(task) }}
               </span>
             </div>
 

@@ -54,13 +54,6 @@ const WEEKDAYS = [
   { value: 7, label: "日" },
 ];
 
-const MODEL_ROUTES: { value: ScheduleModelRoute; label: string }[] = [
-  { value: "auto", label: "自动路由" },
-  { value: "default", label: "标准均衡" },
-  { value: "fast", label: "快速响应" },
-  { value: "reasoning", label: "深度思考" },
-];
-
 const name = ref("");
 const prompt = ref("");
 const scheduleType = ref<ScheduleType>("daily");
@@ -77,6 +70,15 @@ const modelRoute = ref<ScheduleModelRoute>("auto");
 const selectedModelId = ref<string>("");
 const selectedSkills = ref<string[]>([]);
 const availableSkills = ref<SkillItem[]>([]);
+
+const cheapestModel = computed(() => {
+  const pool = modelsStore.items.filter((m) => m.accessible);
+  if (!pool.length) return null;
+  return [...pool].sort((a, b) => {
+    if (a.supports_tools !== b.supports_tools) return a.supports_tools ? -1 : 1;
+    return (a.credit_multiplier ?? 1) - (b.credit_multiplier ?? 1);
+  })[0];
+});
 
 const saving = ref(false);
 const error = ref<string | null>(null);
@@ -296,6 +298,7 @@ async function onSubmit() {
     conversation_id: targetMode.value === "conversation" ? targetConvId.value : null,
     model_route: modelRoute.value,
     model_id: selectedModelId.value || null,
+    ...(props.task && !selectedModelId.value ? { clear_model_id: true } : {}),
     skill_names: selectedSkills.value,
   };
 
@@ -488,12 +491,16 @@ async function onSubmit() {
         </div>
 
         <div>
-          <label class="mb-1 block text-[12.5px] font-medium text-fg">执行模型</label>
+          <label class="mb-1 block text-[12.5px] font-medium text-fg">执行模型（独立于聊天输入框）</label>
           <select
             v-model="selectedModelId"
             class="focus-ring w-full rounded-xl border border-line bg-surface px-3 py-2 text-[13px] text-fg"
           >
-            <option value="">跟随路由策略 ({{ MODEL_ROUTES.find((m) => m.value === modelRoute)?.label || "Auto" }})</option>
+            <option value="">
+              自动选择最便宜模型{{
+                cheapestModel ? `（${cheapestModel.display_name} · ${cheapestModel.credit_multiplier}x）` : ""
+              }}
+            </option>
             <option
               v-for="m in modelsStore.items"
               :key="m.id"
@@ -501,18 +508,6 @@ async function onSubmit() {
               :disabled="!m.accessible"
             >
               {{ m.display_name }} ({{ m.credit_multiplier }}x{{ m.accessible ? "" : ` · 需 ${m.min_tier.toUpperCase()}` }})
-            </option>
-          </select>
-        </div>
-
-        <div v-if="!selectedModelId">
-          <label class="mb-1 block text-[12.5px] font-medium text-fg">路由策略</label>
-          <select
-            v-model="modelRoute"
-            class="focus-ring w-full rounded-xl border border-line bg-surface px-3 py-2 text-[13px] text-fg"
-          >
-            <option v-for="mr in MODEL_ROUTES" :key="mr.value" :value="mr.value">
-              {{ mr.label }}
             </option>
           </select>
         </div>

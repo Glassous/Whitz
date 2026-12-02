@@ -562,6 +562,21 @@ async def resolve_user_model(
     return target, user_tier, accessible
 
 
+def select_cheapest_model(pool: list[RuntimeModel]) -> RuntimeModel | None:
+    """Pick the cheapest accessible model from ``pool`` (preferring tool-capable models)."""
+    if not pool:
+        return None
+    return min(
+        pool,
+        key=lambda m: (
+            not m.supports_tools,
+            float(m.credit_multiplier or 1.0),
+            float(m.input_usd_per_1m or 0.0) + float(m.output_usd_per_1m or 0.0),
+            int(m.sort_order or 0),
+        ),
+    )
+
+
 def serialize_public_model(m: RuntimeModel, user_tier: str) -> dict[str, Any]:
     accessible = is_tier_allowed(user_tier, m.min_tier)
     label = TIER_LABELS.get(m.min_tier, m.min_tier.upper())

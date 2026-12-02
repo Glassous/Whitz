@@ -23,6 +23,7 @@ export interface ScheduleFormPayload {
   conversation_id?: string | null;
   model_route: ScheduleModelRoute;
   model_id?: string | null;
+  clear_model_id?: boolean;
   skill_names: string[];
   enabled?: boolean;
 }

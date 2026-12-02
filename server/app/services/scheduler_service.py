@@ -600,6 +600,12 @@ async def resolve_proposal(
                 conv_uuid = uuid.UUID(str(p["conversation_id"]))
             except ValueError:
                 conv_uuid = None
+        model_uuid: uuid.UUID | None = None
+        if p.get("model_id"):
+            try:
+                model_uuid = uuid.UUID(str(p["model_id"]))
+            except ValueError:
+                model_uuid = None
         task_out = await create_task(
             db,
             user,
@@ -611,6 +617,7 @@ async def resolve_proposal(
             target_mode=str(p.get("target_mode") or "dedicated"),
             conversation_id=conv_uuid,
             model_route=str(p.get("model_route") or "auto"),
+            model_id=model_uuid,
             skill_names=p.get("skill_names") if isinstance(p.get("skill_names"), list) else None,
             max_runs=p.get("max_runs") if isinstance(p.get("max_runs"), int) else None,
             enabled=True,
@@ -769,6 +776,9 @@ async def _execute_claimed_task_run(
             except model_registry.ModelRegistryError as exc:
                 await _mark_run_skipped(db, task, task_run, f"模型权限校验未通过：{exc.detail}")
                 return
+
+            if selected_rm is None:
+                selected_rm = model_registry.select_cheapest_model(accessible_pool)
 
             plan = membership.plan_for(sched_user_tier)
             run_slot = await limits.acquire_run(user.id, plan.max_runs_per_user)

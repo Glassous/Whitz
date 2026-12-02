@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.db.models import (
     Conversation,
     CreditLedger,
+    LlmModel,
     MemoryEntry,
     Message,
     ScheduledTask,
@@ -15,7 +16,7 @@ from app.db.models import (
     ScheduledTaskRun,
     User,
 )
-from app.services import chat_stream, mcp_schedules, schedule_calc, scheduler_service
+from app.services import chat_stream, mcp_schedules, model_registry, schedule_calc, scheduler_service
 from tests.conftest import auth_header
 
 
@@ -491,3 +492,156 @@ async def test_manual_chat_in_scheduled_conv_omits_history_but_keeps_memory(regi
     assert len(normal_call["conversation_history"]) == 2
     assert "普通对话历史摘要" in (normal_call["rolling_summary"] or "")
     assert normal_call["rag_scope"] is None
+
+
+async def test_scheduled_run_defaults_to_cheapest_model_and_respects_explicit_model(register, engine, db, monkeypatch):
+    await register(email="schedmodel@test.local", display_name="SchedModel")
+    user = (await db.execute(select(User).where(User.email == "schedmodel@test.local"))).scalar_one()
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    created_calls: list[dict] = []
+
+    class FakeRunClient:
+        def __init__(self, namespace: str | None = None, api_key: str | None = None) -> None:
+            pass
+
+        async def create_run(self, **kwargs):
+            created_calls.append(kwargs)
+            return {"run_id": f"fake-run-{uuid.uuid4().hex[:8]}", "status": "queued"}
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(scheduler_service, "AgentClient", FakeRunClient)
+    monkeypatch.setattr(chat_stream, "SessionLocal", session_factory)
+    monkeypatch.setattr(chat_stream.run_supervisor, "start_supervised_run", lambda **kwargs: (None, None))
+
+    # Seed models: expensive default (free), cheap (free), pro_cheapest (pro, inaccessible to free user)
+    expensive = LlmModel(
+        slug=f"exp-{uuid.uuid4().hex[:6]}",
+        display_name="Expensive Default",
+        base_url="https://mock.local/v1",
+        upstream_model="exp-1",
+        min_tier="free",
+        credit_multiplier=3.0,
+        supports_tools=True,
+        system_roles=["default"],
+        is_user_selectable=True,
+        is_enabled=True,
+    )
+    cheap = LlmModel(
+        slug=f"cheap-{uuid.uuid4().hex[:6]}",
+        display_name="Cheap Model",
+        base_url="https://mock.local/v1",
+        upstream_model="cheap-1",
+        min_tier="free",
+        credit_multiplier=0.2,
+        supports_tools=True,
+        is_user_selectable=True,
+        is_enabled=True,
+    )
+    pro_cheap = LlmModel(
+        slug=f"procheap-{uuid.uuid4().hex[:6]}",
+        display_name="Pro Cheapest",
+        base_url="https://mock.local/v1",
+        upstream_model="pro-cheap-1",
+        min_tier="pro",
+        credit_multiplier=0.1,
+        supports_tools=True,
+        is_user_selectable=True,
+        is_enabled=True,
+    )
+    db.add_all([expensive, cheap, pro_cheap])
+    await db.commit()
+    await model_registry.invalidate_model_cache()
+
+    past_due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    auto_task = ScheduledTask(
+        user_id=user.id,
+        target_mode="dedicated",
+        name="自动最便宜模型任务",
+        prompt="执行自动任务",
+        schedule_type="once",
+        schedule_config={"run_at": past_due.isoformat()},
+        timezone="Asia/Shanghai",
+        model_id=None,
+        enabled=True,
+        status="active",
+        next_run_at=past_due,
+    )
+    explicit_task = ScheduledTask(
+        user_id=user.id,
+        target_mode="dedicated",
+        name="指定模型任务",
+        prompt="执行指定模型任务",
+        schedule_type="once",
+        schedule_config={"run_at": past_due.isoformat()},
+        timezone="Asia/Shanghai",
+        model_id=expensive.id,
+        enabled=True,
+        status="active",
+        next_run_at=past_due,
+    )
+    db.add_all([auto_task, explicit_task])
+    await db.commit()
+
+    dispatched = await scheduler_service.dispatch_due_tasks(
+        session_factory=session_factory,
+        execute_inline=True,
+    )
+    assert dispatched == 2
+    assert len(created_calls) == 2
+
+    # First task (model_id=None) must auto-select the cheapest accessible model (cheap)
+    assert created_calls[0]["model_id"] == str(cheap.id)
+    # Second task (model_id=expensive.id) must use its explicitly selected model
+    assert created_calls[1]["model_id"] == str(expensive.id)
+
+    # Clearing model_id via update_task reverts it to None (auto-cheapest)
+    updated = await scheduler_service.update_task(
+        db, user, explicit_task.id, clear_model_id=True
+    )
+    assert updated["model_id"] is None
+
+
+def test_select_cheapest_model_unit():
+    def _mk(slug: str, mult: float, *, in_usd: float = 1.0, out_usd: float = 2.0, tools: bool = True, sort: int = 0):
+        return model_registry.RuntimeModel(
+            id=uuid.uuid4(),
+            slug=slug,
+            display_name=slug,
+            description="",
+            provider_name="",
+            icon="",
+            base_url="https://mock.local/v1",
+            upstream_model=slug,
+            api_key="",
+            min_tier="free",
+            credit_multiplier=mult,
+            currency="USD",
+            input_usd_per_1m=in_usd,
+            cached_input_usd_per_1m=0.0,
+            output_usd_per_1m=out_usd,
+            pricing_mode="standard",
+            offpeak_discount_ratio=1.0,
+            supports_vision=False,
+            supports_thinking=False,
+            thinking_param_style="auto",
+            supports_native_pdf=False,
+            supports_tools=tools,
+            context_window=128000,
+            max_output_tokens=4096,
+            system_roles=(),
+            is_user_selectable=True,
+            desktop_enabled=True,
+            is_enabled=True,
+            sort_order=sort,
+        )
+
+    assert model_registry.select_cheapest_model([]) is None
+    m_exp = _mk("exp", 2.0)
+    m_cheap = _mk("cheap", 0.2)
+    m_no_tools = _mk("no-tools", 0.1, tools=False)
+    picked = model_registry.select_cheapest_model([m_exp, m_cheap, m_no_tools])
+    assert picked is not None
+    assert picked.slug == "cheap"
