@@ -20,8 +20,8 @@ def invalidate_custom_rates_cache() -> None:
 
 # Fallback USD rates per 1M tokens when no custom DB override exists.
 DEFAULT_MODEL_RATES: list[dict[str, Any]] = [
-    {"model_pattern": "deepseek-reasoner", "display_name": "DeepSeek R1 / Reasoner", "input_usd_per_1m": 0.55, "output_usd_per_1m": 2.19},
-    {"model_pattern": "deepseek-chat", "display_name": "DeepSeek Chat / V3", "input_usd_per_1m": 0.27, "output_usd_per_1m": 1.10},
+    {"model_pattern": "deepseek-reasoner", "display_name": "DeepSeek R1 / Reasoner", "input_usd_per_1m": 0.55, "output_usd_per_1m": 2.19, "pricing_mode": "auto_offpeak", "offpeak_discount_ratio": 0.25},
+    {"model_pattern": "deepseek-chat", "display_name": "DeepSeek Chat / V3", "input_usd_per_1m": 0.27, "output_usd_per_1m": 1.10, "pricing_mode": "auto_offpeak", "offpeak_discount_ratio": 0.50},
     {"model_pattern": "qwen-max", "display_name": "Qwen Max", "input_usd_per_1m": 1.60, "output_usd_per_1m": 6.40},
     {"model_pattern": "qwen-plus", "display_name": "Qwen Plus", "input_usd_per_1m": 0.40, "output_usd_per_1m": 1.20},
     {"model_pattern": "qwen-turbo", "display_name": "Qwen Turbo", "input_usd_per_1m": 0.08, "output_usd_per_1m": 0.24},
@@ -44,6 +44,37 @@ def _normalize_currency(value: str | None) -> str:
     return "CNY" if (value or "").strip().upper() == "CNY" else "USD"
 
 
+def _normalize_pricing_mode(value: str | None) -> str:
+    cleaned = (value or "").strip().lower()
+    if cleaned in ("auto_offpeak", "offpeak"):
+        return cleaned
+    return "standard"
+
+
+def is_deepseek_offpeak_utc(at: datetime | None = None) -> bool:
+    """DeepSeek off-peak window: UTC 16:30–00:30 (Beijing Time 00:30–08:30)."""
+    dt = at or datetime.now(timezone.utc)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    utc_minutes = dt.hour * 60 + dt.minute
+    return utc_minutes >= (16 * 60 + 30) or utc_minutes < 30
+
+
+def _effective_time_factor(
+    pricing_mode: str | None,
+    offpeak_discount_ratio: float | None,
+    occurred_at: datetime | None = None,
+) -> float:
+    mode = _normalize_pricing_mode(pricing_mode)
+    ratio = float(offpeak_discount_ratio if offpeak_discount_ratio is not None else 1.0)
+    ratio = max(0.01, min(1.0, ratio))
+    if mode == "offpeak":
+        return ratio
+    if mode == "auto_offpeak" and is_deepseek_offpeak_utc(occurred_at):
+        return ratio
+    return 1.0
+
+
 def _effective_cached_rate(in_rate: float, cached_in_rate: float | None) -> float:
     val = float(cached_in_rate or 0.0)
     return val if val > 0.0 else float(in_rate)
@@ -57,25 +88,32 @@ def _compute_three_part_cost(
     in_rate: float,
     out_rate: float,
     cached_in_rate: float | None = None,
+    pricing_mode: str | None = "standard",
+    offpeak_discount_ratio: float | None = 1.0,
+    occurred_at: datetime | None = None,
 ) -> float:
     safe_prompt = max(0, int(prompt_tokens))
     safe_cached = min(safe_prompt, max(0, int(cached_tokens)))
     uncached_prompt = safe_prompt - safe_cached
     eff_cached = _effective_cached_rate(in_rate, cached_in_rate)
+    time_factor = _effective_time_factor(pricing_mode, offpeak_discount_ratio, occurred_at)
     cost = (
-        uncached_prompt * float(in_rate)
-        + safe_cached * eff_cached
-        + max(0, int(completion_tokens)) * float(out_rate)
+        (
+            uncached_prompt * float(in_rate)
+            + safe_cached * eff_cached
+            + max(0, int(completion_tokens)) * float(out_rate)
+        )
+        * time_factor
     ) / 1_000_000.0
     return round(cost, 6)
 
 
-def match_rates(
+def match_rate_config(
     model_name: str | None,
     model_route: str | None,
     custom_rates: list[dict[str, Any]] | None = None,
-) -> tuple[float, float, float, str]:
-    """Resolve ``(input_per_1m, output_per_1m, cached_input_per_1m, currency)``."""
+) -> tuple[float, float, float, str, str, float]:
+    """Resolve ``(in_rate, out_rate, cached_in_rate, currency, pricing_mode, offpeak_discount_ratio)``."""
     cleaned_model = (model_name or "").strip().lower()
     cleaned_route = (model_route or "auto").strip().lower() or "auto"
 
@@ -92,8 +130,10 @@ def match_rates(
                     float(item["output_usd_per_1m"]),
                     float(item.get("cached_input_usd_per_1m") or 0.0),
                     _normalize_currency(item.get("currency")),
+                    _normalize_pricing_mode(item.get("pricing_mode")),
+                    float(item.get("offpeak_discount_ratio") or 1.0),
                 )
-        best_match: tuple[int, float, float, float, str] | None = None
+        best_match: tuple[int, float, float, float, str, str, float] | None = None
         for item in candidates:
             if not item.get("is_active", True):
                 continue
@@ -107,12 +147,24 @@ def match_rates(
                         float(item["output_usd_per_1m"]),
                         float(item.get("cached_input_usd_per_1m") or 0.0),
                         _normalize_currency(item.get("currency")),
+                        _normalize_pricing_mode(item.get("pricing_mode")),
+                        float(item.get("offpeak_discount_ratio") or 1.0),
                     )
         if best_match is not None:
-            return best_match[1], best_match[2], best_match[3], best_match[4]
+            return best_match[1], best_match[2], best_match[3], best_match[4], best_match[5], best_match[6]
 
     in_r, out_r = ROUTE_FALLBACK_RATES.get(cleaned_route, ROUTE_FALLBACK_RATES["default"])
-    return in_r, out_r, 0.0, "USD"
+    return in_r, out_r, 0.0, "USD", "standard", 1.0
+
+
+def match_rates(
+    model_name: str | None,
+    model_route: str | None,
+    custom_rates: list[dict[str, Any]] | None = None,
+) -> tuple[float, float, float, str]:
+    """Resolve ``(input_per_1m, output_per_1m, cached_input_per_1m, currency)``."""
+    in_r, out_r, cached_r, cur, _, _ = match_rate_config(model_name, model_route, custom_rates)
+    return in_r, out_r, cached_r, cur
 
 
 def match_rate(
@@ -133,8 +185,11 @@ def calculate_cost_with_currency(
     completion_tokens: int,
     cached_tokens: int = 0,
     custom_rates: list[dict[str, Any]] | None = None,
+    occurred_at: datetime | None = None,
 ) -> tuple[float, str]:
-    in_rate, out_rate, cached_in_rate, currency = match_rates(model_name, model_route, custom_rates)
+    in_rate, out_rate, cached_in_rate, currency, pricing_mode, offpeak_ratio = match_rate_config(
+        model_name, model_route, custom_rates
+    )
     cost = _compute_three_part_cost(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -142,6 +197,9 @@ def calculate_cost_with_currency(
         in_rate=in_rate,
         out_rate=out_rate,
         cached_in_rate=cached_in_rate,
+        pricing_mode=pricing_mode,
+        offpeak_discount_ratio=offpeak_ratio,
+        occurred_at=occurred_at,
     )
     return cost, currency
 
@@ -154,6 +212,7 @@ def calculate_cost_usd(
     completion_tokens: int,
     cached_tokens: int = 0,
     custom_rates: list[dict[str, Any]] | None = None,
+    occurred_at: datetime | None = None,
 ) -> float:
     cost, _ = calculate_cost_with_currency(
         model_name=model_name,
@@ -162,6 +221,7 @@ def calculate_cost_usd(
         completion_tokens=completion_tokens,
         cached_tokens=cached_tokens,
         custom_rates=custom_rates,
+        occurred_at=occurred_at,
     )
     return cost
 
@@ -198,6 +258,8 @@ async def list_custom_rates(db: AsyncSession, *, use_cache: bool = True) -> list
             "input_usd_per_1m": float(r.input_usd_per_1m),
             "cached_input_usd_per_1m": float(getattr(r, "cached_input_usd_per_1m", 0.0) or 0.0),
             "output_usd_per_1m": float(r.output_usd_per_1m),
+            "pricing_mode": _normalize_pricing_mode(getattr(r, "pricing_mode", None)),
+            "offpeak_discount_ratio": float(getattr(r, "offpeak_discount_ratio", 1.0) or 1.0),
             "is_active": bool(r.is_active),
             "updated_at": r.updated_at.isoformat() if r.updated_at else None,
         }
@@ -215,6 +277,7 @@ async def resolve_and_calculate_cost_with_currency(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int = 0,
+    occurred_at: datetime | None = None,
 ) -> tuple[float, str]:
     from app.services import model_registry
 
@@ -240,6 +303,9 @@ async def resolve_and_calculate_cost_with_currency(
                         in_rate=m.input_usd_per_1m,
                         out_rate=m.output_usd_per_1m,
                         cached_in_rate=getattr(m, "cached_input_usd_per_1m", 0.0),
+                        pricing_mode=getattr(m, "pricing_mode", "standard"),
+                        offpeak_discount_ratio=getattr(m, "offpeak_discount_ratio", 1.0),
+                        occurred_at=occurred_at,
                     )
                     return cost, _normalize_currency(getattr(m, "currency", None))
         except Exception:
@@ -251,6 +317,7 @@ async def resolve_and_calculate_cost_with_currency(
         completion_tokens=completion_tokens,
         cached_tokens=cached_tokens,
         custom_rates=rates,
+        occurred_at=occurred_at,
     )
 
 
@@ -262,6 +329,7 @@ async def resolve_and_calculate_cost(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int = 0,
+    occurred_at: datetime | None = None,
 ) -> float:
     cost, _ = await resolve_and_calculate_cost_with_currency(
         db,
@@ -270,6 +338,7 @@ async def resolve_and_calculate_cost(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         cached_tokens=cached_tokens,
+        occurred_at=occurred_at,
     )
     return cost
 
@@ -283,11 +352,15 @@ async def upsert_model_pricing(
     input_usd_per_1m: float,
     cached_input_usd_per_1m: float = 0.0,
     output_usd_per_1m: float,
+    pricing_mode: str = "standard",
+    offpeak_discount_ratio: float = 1.0,
     is_active: bool = True,
     actor_id: uuid.UUID | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     pattern = model_pattern.strip()
     norm_currency = _normalize_currency(currency)
+    norm_mode = _normalize_pricing_mode(pricing_mode)
+    norm_ratio = max(0.01, min(1.0, float(offpeak_discount_ratio or 1.0)))
     existing = (
         await db.execute(select(ModelPricing).where(ModelPricing.model_pattern == pattern))
     ).scalar_one_or_none()
@@ -299,6 +372,8 @@ async def upsert_model_pricing(
             "input_usd_per_1m": float(existing.input_usd_per_1m),
             "cached_input_usd_per_1m": float(existing.cached_input_usd_per_1m or 0.0),
             "output_usd_per_1m": float(existing.output_usd_per_1m),
+            "pricing_mode": _normalize_pricing_mode(getattr(existing, "pricing_mode", None)),
+            "offpeak_discount_ratio": float(getattr(existing, "offpeak_discount_ratio", 1.0) or 1.0),
             "is_active": bool(existing.is_active),
         }
         if existing
@@ -312,6 +387,8 @@ async def upsert_model_pricing(
             input_usd_per_1m=max(0.0, float(input_usd_per_1m)),
             cached_input_usd_per_1m=max(0.0, float(cached_input_usd_per_1m)),
             output_usd_per_1m=max(0.0, float(output_usd_per_1m)),
+            pricing_mode=norm_mode,
+            offpeak_discount_ratio=norm_ratio,
             is_active=bool(is_active),
             updated_by=actor_id,
         )
@@ -322,6 +399,8 @@ async def upsert_model_pricing(
         existing.input_usd_per_1m = max(0.0, float(input_usd_per_1m))
         existing.cached_input_usd_per_1m = max(0.0, float(cached_input_usd_per_1m))
         existing.output_usd_per_1m = max(0.0, float(output_usd_per_1m))
+        existing.pricing_mode = norm_mode
+        existing.offpeak_discount_ratio = norm_ratio
         existing.is_active = bool(is_active)
         existing.updated_by = actor_id
     await db.commit()
@@ -335,6 +414,8 @@ async def upsert_model_pricing(
         "input_usd_per_1m": float(existing.input_usd_per_1m),
         "cached_input_usd_per_1m": float(existing.cached_input_usd_per_1m or 0.0),
         "output_usd_per_1m": float(existing.output_usd_per_1m),
+        "pricing_mode": _normalize_pricing_mode(existing.pricing_mode),
+        "offpeak_discount_ratio": float(existing.offpeak_discount_ratio or 1.0),
         "is_active": bool(existing.is_active),
         "updated_at": existing.updated_at.isoformat() if existing.updated_at else None,
     }
@@ -388,6 +469,9 @@ async def recalculate_telemetry_costs(db: AsyncSession, *, days: int = 30, batch
                     in_rate=rm.input_usd_per_1m,
                     out_rate=rm.output_usd_per_1m,
                     cached_in_rate=getattr(rm, "cached_input_usd_per_1m", 0.0),
+                    pricing_mode=getattr(rm, "pricing_mode", "standard"),
+                    offpeak_discount_ratio=getattr(rm, "offpeak_discount_ratio", 1.0),
+                    occurred_at=row.created_at,
                 )
                 new_currency = _normalize_currency(getattr(rm, "currency", None))
             else:
@@ -398,6 +482,7 @@ async def recalculate_telemetry_costs(db: AsyncSession, *, days: int = 30, batch
                     completion_tokens=row.completion_tokens,
                     cached_tokens=int(getattr(row, "cached_tokens", 0) or 0),
                     custom_rates=rates,
+                    occurred_at=row.created_at,
                 )
             new_usd = new_cost if new_currency == "USD" else 0.0
             if (

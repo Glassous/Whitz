@@ -32,6 +32,8 @@ class AdminModelCreateIn(BaseModel):
     input_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
     cached_input_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
     output_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
+    pricing_mode: Literal["standard", "auto_offpeak", "offpeak"] = "standard"
+    offpeak_discount_ratio: float = Field(default=1.0, ge=0.01, le=1.0)
     supports_vision: bool = False
     supports_thinking: bool = False
     thinking_param_style: Literal["auto", "deepseek", "qwen", "openai", "none"] = "auto"
@@ -61,6 +63,8 @@ class AdminModelUpdateIn(BaseModel):
     input_usd_per_1m: float | None = Field(default=None, ge=0.0, le=10000.0)
     cached_input_usd_per_1m: float | None = Field(default=None, ge=0.0, le=10000.0)
     output_usd_per_1m: float | None = Field(default=None, ge=0.0, le=10000.0)
+    pricing_mode: Literal["standard", "auto_offpeak", "offpeak"] | None = None
+    offpeak_discount_ratio: float | None = Field(default=None, ge=0.01, le=1.0)
     supports_vision: bool | None = None
     supports_thinking: bool | None = None
     thinking_param_style: Literal["auto", "deepseek", "qwen", "openai", "none"] | None = None
@@ -154,6 +158,8 @@ async def create_admin_model(
         input_usd_per_1m=max(0.0, float(body.input_usd_per_1m)),
         cached_input_usd_per_1m=max(0.0, float(body.cached_input_usd_per_1m)),
         output_usd_per_1m=max(0.0, float(body.output_usd_per_1m)),
+        pricing_mode=body.pricing_mode,
+        offpeak_discount_ratio=max(0.01, min(1.0, float(body.offpeak_discount_ratio))),
         supports_vision=bool(body.supports_vision),
         supports_thinking=bool(body.supports_thinking),
         thinking_param_style=t_style,
@@ -250,6 +256,10 @@ async def update_admin_model(
             row.cached_input_usd_per_1m = max(0.0, float(body.cached_input_usd_per_1m))
         if body.output_usd_per_1m is not None:
             row.output_usd_per_1m = max(0.0, float(body.output_usd_per_1m))
+        if body.pricing_mode is not None:
+            row.pricing_mode = body.pricing_mode
+        if body.offpeak_discount_ratio is not None:
+            row.offpeak_discount_ratio = max(0.01, min(1.0, float(body.offpeak_discount_ratio)))
         if body.supports_vision is not None:
             row.supports_vision = bool(body.supports_vision)
         if body.supports_thinking is not None:

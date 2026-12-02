@@ -43,6 +43,8 @@ const pricingForm = ref({
   input_usd_per_1m: "0.40",
   cached_input_usd_per_1m: "0",
   output_usd_per_1m: "1.50",
+  pricing_mode: "standard" as "standard" | "auto_offpeak" | "offpeak",
+  offpeak_discount_ratio: "0.5",
 });
 
 const numberFormat = new Intl.NumberFormat("zh-CN");
@@ -132,6 +134,11 @@ async function savePricing() {
       input_usd_per_1m: Number(pricingForm.value.input_usd_per_1m),
       cached_input_usd_per_1m: Number(pricingForm.value.cached_input_usd_per_1m || 0),
       output_usd_per_1m: Number(pricingForm.value.output_usd_per_1m),
+      pricing_mode: pricingForm.value.pricing_mode,
+      offpeak_discount_ratio:
+        pricingForm.value.pricing_mode === "standard"
+          ? 1.0
+          : Math.min(1.0, Math.max(0.01, Number(pricingForm.value.offpeak_discount_ratio || 0.5))),
       is_active: true,
     });
     pricingForm.value.model_pattern = "";
@@ -685,6 +692,25 @@ onMounted(() => {
           <BaseInput v-model="pricingForm.cached_input_usd_per_1m" :label="`缓存命中 (${pricingForm.currency === 'CNY' ? '¥' : '$'}/1M)`" type="number" />
           <BaseInput v-model="pricingForm.output_usd_per_1m" :label="`输出 (${pricingForm.currency === 'CNY' ? '¥' : '$'}/1M)`" type="number" />
         </div>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div>
+            <label class="mb-1 block text-[12px] font-medium text-fg-muted">分时计价模式</label>
+            <select
+              v-model="pricingForm.pricing_mode"
+              class="focus-ring h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-sm text-fg"
+            >
+              <option value="standard">标准全天</option>
+              <option value="auto_offpeak">DeepSeek 自动分时 (00:30–08:30 空闲)</option>
+              <option value="offpeak">强制空闲优惠</option>
+            </select>
+          </div>
+          <BaseInput
+            v-if="pricingForm.pricing_mode !== 'standard'"
+            v-model="pricingForm.offpeak_discount_ratio"
+            label="空闲折扣系数 (如 0.5 / 0.25)"
+            type="number"
+          />
+        </div>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <BaseButton size="sm" variant="secondary" :loading="recalculating" @click="recalculateCosts">
             按最新单价重算近 30 天成本
@@ -703,6 +729,9 @@ onMounted(() => {
                   (Cache {{ c.currency === "CNY" ? "¥" : "$" }}{{ c.cached_input_usd_per_1m }})
                 </template>
                 / Out {{ c.currency === "CNY" ? "¥" : "$" }}{{ c.output_usd_per_1m }}
+                <template v-if="c.pricing_mode && c.pricing_mode !== 'standard'">
+                  · {{ c.pricing_mode === "offpeak" ? "空闲" : "分时" }} {{ c.offpeak_discount_ratio ?? 1 }}x
+                </template>
               </span>
             </div>
           </div>

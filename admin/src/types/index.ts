@@ -678,6 +678,8 @@ export interface QuantFeedbackOverview {
   generated_at: string;
 }
 
+export type PricingMode = "standard" | "auto_offpeak" | "offpeak";
+
 export interface ModelPricingResponse {
   custom: Array<{
     id: string;
@@ -687,6 +689,8 @@ export interface ModelPricingResponse {
     input_usd_per_1m: number;
     cached_input_usd_per_1m?: number;
     output_usd_per_1m: number;
+    pricing_mode?: PricingMode;
+    offpeak_discount_ratio?: number;
     is_active: boolean;
     updated_at: string | null;
   }>;
@@ -1006,6 +1010,8 @@ export interface AdminModelItem {
   input_usd_per_1m: number;
   cached_input_usd_per_1m: number;
   output_usd_per_1m: number;
+  pricing_mode: PricingMode;
+  offpeak_discount_ratio: number;
   supports_vision: boolean;
   supports_thinking: boolean;
   thinking_param_style: ThinkingParamStyle;
@@ -1049,6 +1055,8 @@ export interface AdminModelPayload {
   input_usd_per_1m: number;
   cached_input_usd_per_1m: number;
   output_usd_per_1m: number;
+  pricing_mode: PricingMode;
+  offpeak_discount_ratio: number;
   supports_vision: boolean;
   supports_thinking: boolean;
   thinking_param_style: ThinkingParamStyle;

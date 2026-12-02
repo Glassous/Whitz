@@ -745,24 +745,40 @@ def _build_context_header(record: ConversationFile, locator: str, section: str) 
 
 async def sync_filename_change(db: AsyncSession, record: ConversationFile) -> int:
     """Synchronize `file_chunks.context_header` and `search_tsv` when a file is renamed."""
+    from sqlalchemy import update as sa_update
+
     rows = list(
         (
             await db.execute(
-                select(FileChunk).where(FileChunk.file_id == record.id).order_by(FileChunk.chunk_index.asc())
+                select(
+                    FileChunk.id,
+                    FileChunk.locator,
+                    FileChunk.section_path,
+                    FileChunk.content,
+                )
+                .where(FileChunk.file_id == record.id)
+                .order_by(FileChunk.chunk_index.asc())
             )
-        )
-        .scalars()
-        .all()
+        ).all()
     )
     if not rows:
         return 0
-    for chunk in rows:
-        sec = getattr(chunk, "section_path", "") or ""
-        new_header = _build_context_header(record, chunk.locator or "", sec)
-        chunk.context_header = new_header
-        chunk.search_tsv = func.to_tsvector("simple", f"{new_header}\n{chunk.content}")
+    updated_count = 0
+    for chunk_id, locator, section_path, content in rows:
+        sec = section_path or ""
+        new_header = _build_context_header(record, locator or "", sec)
+        res = await db.execute(
+            sa_update(FileChunk)
+            .where(FileChunk.id == chunk_id)
+            .values(
+                context_header=new_header,
+                search_tsv=func.to_tsvector("simple", f"{new_header}\n{content}"),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        updated_count += int(res.rowcount or 0)
     await db.commit()
-    return len(rows)
+    return updated_count
 
 
 async def index_file_chunks(

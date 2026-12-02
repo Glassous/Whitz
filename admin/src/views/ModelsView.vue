@@ -7,6 +7,7 @@ import type {
   AdminModelPayload,
   AdminModelProbeResult,
   MembershipTier,
+  PricingMode,
   SystemModelRole,
   ThinkingParamStyle,
 } from "../types";
@@ -71,6 +72,8 @@ const form = reactive({
   input_usd_per_1m: "0",
   cached_input_usd_per_1m: "0",
   output_usd_per_1m: "0",
+  pricing_mode: "standard" as PricingMode,
+  offpeak_discount_ratio: "0.5",
   supports_vision: false,
   supports_thinking: false,
   thinking_param_style: "auto" as ThinkingParamStyle,
@@ -109,6 +112,8 @@ function resetForm(item?: AdminModelItem) {
     form.input_usd_per_1m = "0";
     form.cached_input_usd_per_1m = "0";
     form.output_usd_per_1m = "0";
+    form.pricing_mode = "standard";
+    form.offpeak_discount_ratio = "0.5";
     form.supports_vision = false;
     form.supports_thinking = false;
     form.thinking_param_style = "auto";
@@ -138,6 +143,8 @@ function resetForm(item?: AdminModelItem) {
   form.input_usd_per_1m = String(item.input_usd_per_1m);
   form.cached_input_usd_per_1m = String(item.cached_input_usd_per_1m ?? 0);
   form.output_usd_per_1m = String(item.output_usd_per_1m);
+  form.pricing_mode = item.pricing_mode ?? "standard";
+  form.offpeak_discount_ratio = String(item.offpeak_discount_ratio ?? 1.0);
   form.supports_vision = item.supports_vision;
   form.supports_thinking = item.supports_thinking;
   form.thinking_param_style = item.thinking_param_style;
@@ -183,6 +190,7 @@ function buildPayload(): AdminModelPayload {
   const inUsd = Number(form.input_usd_per_1m);
   const cachedInUsd = Number(form.cached_input_usd_per_1m);
   const outUsd = Number(form.output_usd_per_1m);
+  const offpeakRatio = Number(form.offpeak_discount_ratio);
   const ctxWin = Number(form.context_window);
   const maxOut = Number(form.max_output_tokens);
   const sortOrder = Number(form.sort_order);
@@ -200,6 +208,13 @@ function buildPayload(): AdminModelPayload {
     input_usd_per_1m: Number.isFinite(inUsd) && inUsd >= 0 ? inUsd : 0,
     cached_input_usd_per_1m: Number.isFinite(cachedInUsd) && cachedInUsd >= 0 ? cachedInUsd : 0,
     output_usd_per_1m: Number.isFinite(outUsd) && outUsd >= 0 ? outUsd : 0,
+    pricing_mode: form.pricing_mode,
+    offpeak_discount_ratio:
+      form.pricing_mode === "standard"
+        ? 1.0
+        : Number.isFinite(offpeakRatio) && offpeakRatio >= 0.01 && offpeakRatio <= 1.0
+          ? offpeakRatio
+          : 0.5,
     supports_vision: form.supports_vision,
     supports_thinking: form.supports_thinking,
     thinking_param_style: form.thinking_param_style,
@@ -441,6 +456,9 @@ onMounted(() => {
               </span>
               <div v-if="item.input_usd_per_1m > 0 || item.cached_input_usd_per_1m > 0 || item.output_usd_per_1m > 0" class="mt-1 text-[11px] text-fg-faint">
                 {{ item.currency === "CNY" ? "¥" : "$" }}{{ item.input_usd_per_1m }}<span v-if="item.cached_input_usd_per_1m > 0"> (缓存 {{ item.currency === "CNY" ? "¥" : "$" }}{{ item.cached_input_usd_per_1m }})</span> / {{ item.currency === "CNY" ? "¥" : "$" }}{{ item.output_usd_per_1m }} per 1M
+                <span v-if="item.pricing_mode && item.pricing_mode !== 'standard'" class="ml-1 text-accent">
+                  · {{ item.pricing_mode === "offpeak" ? "空闲" : "分时" }} {{ item.offpeak_discount_ratio }}x
+                </span>
               </div>
             </td>
 
@@ -752,6 +770,39 @@ onMounted(() => {
                 type="number"
                 min="0"
                 max="10000"
+                class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label :for="`${fidPrefix}-pricing-mode`" class="mb-1 block text-xs font-medium text-fg-muted">
+                分时计价模式（仅影响后台成本统计，不改变积分倍率）
+              </label>
+              <select
+                :id="`${fidPrefix}-pricing-mode`"
+                v-model="form.pricing_mode"
+                name="pricing_mode"
+                class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+              >
+                <option value="standard">标准全天（不按时段打折）</option>
+                <option value="auto_offpeak">DeepSeek 自动分时（北京时间 00:30–08:30 空闲优惠）</option>
+                <option value="offpeak">强制空闲优惠价（全天按空闲折扣计价）</option>
+              </select>
+            </div>
+            <div v-if="form.pricing_mode !== 'standard'">
+              <label :for="`${fidPrefix}-offpeak-ratio`" class="mb-1 block text-xs font-medium text-fg-muted">
+                空闲时段折扣系数（如 V3 填 0.5，R1 填 0.25）
+              </label>
+              <input
+                :id="`${fidPrefix}-offpeak-ratio`"
+                v-model="form.offpeak_discount_ratio"
+                name="offpeak_discount_ratio"
+                type="number"
+                step="0.01"
+                min="0.01"
+                max="1"
                 class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg tabular-nums"
               />
             </div>

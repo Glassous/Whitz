@@ -139,6 +139,69 @@ def test_pricing_finops_and_routing_savings():
     assert usd_cur == "USD"
     assert usd_cost == pytest.approx(2.0, abs=1e-6)
 
+    # DeepSeek peak vs off-peak window (UTC 16:30-00:30 == Beijing 00:30-08:30)
+    from datetime import datetime, timezone
+
+    peak_dt = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)      # 20:00 BJT
+    offpeak_dt = datetime(2026, 12, 2, 18, 0, tzinfo=timezone.utc)   # 02:00 BJT
+    assert pricing.is_deepseek_offpeak_utc(peak_dt) is False
+    assert pricing.is_deepseek_offpeak_utc(offpeak_dt) is True
+
+    ds_rates = [
+        {
+            "model_pattern": "deepseek-chat",
+            "currency": "CNY",
+            "input_usd_per_1m": 2.0,
+            "cached_input_usd_per_1m": 0.5,
+            "output_usd_per_1m": 8.0,
+            "pricing_mode": "auto_offpeak",
+            "offpeak_discount_ratio": 0.5,
+            "is_active": True,
+        },
+        {
+            "model_pattern": "deepseek-forced-offpeak",
+            "currency": "CNY",
+            "input_usd_per_1m": 2.0,
+            "cached_input_usd_per_1m": 0.5,
+            "output_usd_per_1m": 8.0,
+            "pricing_mode": "offpeak",
+            "offpeak_discount_ratio": 0.25,
+            "is_active": True,
+        },
+    ]
+    # Peak: 1M uncached * 2 + 0 + 0.5M * 8 = 6.0 CNY
+    peak_cost, _ = pricing.calculate_cost_with_currency(
+        model_name="deepseek-chat",
+        model_route="default",
+        prompt_tokens=1_000_000,
+        completion_tokens=500_000,
+        custom_rates=ds_rates,
+        occurred_at=peak_dt,
+    )
+    assert peak_cost == pytest.approx(6.0, abs=1e-6)
+
+    # Off-peak: 6.0 * 0.5 = 3.0 CNY
+    offpeak_cost, _ = pricing.calculate_cost_with_currency(
+        model_name="deepseek-chat",
+        model_route="default",
+        prompt_tokens=1_000_000,
+        completion_tokens=500_000,
+        custom_rates=ds_rates,
+        occurred_at=offpeak_dt,
+    )
+    assert offpeak_cost == pytest.approx(3.0, abs=1e-6)
+
+    # Forced off-peak ignores peak timestamp: 6.0 * 0.25 = 1.5 CNY
+    forced_cost, _ = pricing.calculate_cost_with_currency(
+        model_name="deepseek-forced-offpeak",
+        model_route="default",
+        prompt_tokens=1_000_000,
+        completion_tokens=500_000,
+        custom_rates=ds_rates,
+        occurred_at=peak_dt,
+    )
+    assert forced_cost == pytest.approx(1.5, abs=1e-6)
+
 
 def test_reactions_positive_only_enforcement_for_ai():
     for r in ("like", "love", "insightful", "celebrate", "dislike"):

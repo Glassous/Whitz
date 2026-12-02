@@ -63,6 +63,8 @@ class ModelPricingUpsertIn(BaseModel):
     input_usd_per_1m: float = Field(ge=0.0, le=10000.0)
     cached_input_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
     output_usd_per_1m: float = Field(ge=0.0, le=10000.0)
+    pricing_mode: Literal["standard", "auto_offpeak", "offpeak"] = "standard"
+    offpeak_discount_ratio: float = Field(default=1.0, ge=0.01, le=1.0)
     is_active: bool = True
 
 
@@ -750,6 +752,8 @@ async def upsert_model_pricing(
         input_usd_per_1m=body.input_usd_per_1m,
         cached_input_usd_per_1m=body.cached_input_usd_per_1m,
         output_usd_per_1m=body.output_usd_per_1m,
+        pricing_mode=body.pricing_mode,
+        offpeak_discount_ratio=body.offpeak_discount_ratio,
         is_active=body.is_active,
         actor_id=admin.id,
     )

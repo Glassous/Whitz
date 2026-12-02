@@ -83,6 +83,8 @@ class RuntimeModel:
     input_usd_per_1m: float
     cached_input_usd_per_1m: float
     output_usd_per_1m: float
+    pricing_mode: str
+    offpeak_discount_ratio: float
     supports_vision: bool
     supports_thinking: bool
     thinking_param_style: str
@@ -238,6 +240,10 @@ def _row_to_runtime(row: LlmModel) -> RuntimeModel:
         input_usd_per_1m=max(0.0, float(row.input_usd_per_1m or 0.0)),
         cached_input_usd_per_1m=max(0.0, float(getattr(row, "cached_input_usd_per_1m", 0.0) or 0.0)),
         output_usd_per_1m=max(0.0, float(row.output_usd_per_1m or 0.0)),
+        pricing_mode=(
+            pm if (pm := (getattr(row, "pricing_mode", None) or "").strip().lower()) in ("auto_offpeak", "offpeak") else "standard"
+        ),
+        offpeak_discount_ratio=max(0.01, min(1.0, float(getattr(row, "offpeak_discount_ratio", 1.0) or 1.0))),
         supports_vision=bool(row.supports_vision),
         supports_thinking=bool(row.supports_thinking),
         thinking_param_style=(row.thinking_param_style or "auto").strip().lower(),
@@ -285,6 +291,8 @@ def _env_fallback_models() -> list[RuntimeModel]:
             input_usd_per_1m=0.0,
             cached_input_usd_per_1m=0.0,
             output_usd_per_1m=0.0,
+            pricing_mode="standard",
+            offpeak_discount_ratio=1.0,
             supports_vision=bool(s.llm_supports_vision),
             supports_thinking=True,
             thinking_param_style="auto",
@@ -326,6 +334,8 @@ def _env_fallback_models() -> list[RuntimeModel]:
                 input_usd_per_1m=0.0,
                 cached_input_usd_per_1m=0.0,
                 output_usd_per_1m=0.0,
+                pricing_mode="standard",
+                offpeak_discount_ratio=1.0,
                 supports_vision=r_vis,
                 supports_thinking=r_think,
                 thinking_param_style="auto",
@@ -565,6 +575,10 @@ def serialize_admin_model(row: LlmModel) -> dict[str, Any]:
         "input_usd_per_1m": float(row.input_usd_per_1m or 0.0),
         "cached_input_usd_per_1m": float(getattr(row, "cached_input_usd_per_1m", 0.0) or 0.0),
         "output_usd_per_1m": float(row.output_usd_per_1m or 0.0),
+        "pricing_mode": (
+            pm if (pm := (getattr(row, "pricing_mode", None) or "").strip().lower()) in ("auto_offpeak", "offpeak") else "standard"
+        ),
+        "offpeak_discount_ratio": float(getattr(row, "offpeak_discount_ratio", 1.0) or 1.0),
         "supports_vision": bool(row.supports_vision),
         "supports_thinking": bool(row.supports_thinking),
         "thinking_param_style": row.thinking_param_style or "auto",
