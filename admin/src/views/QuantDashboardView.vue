@@ -39,7 +39,9 @@ const hoverIdx = ref<number | null>(null);
 const pricingForm = ref({
   model_pattern: "",
   display_name: "",
+  currency: "USD" as "USD" | "CNY",
   input_usd_per_1m: "0.40",
+  cached_input_usd_per_1m: "0",
   output_usd_per_1m: "1.50",
 });
 
@@ -126,7 +128,9 @@ async function savePricing() {
     await api.put("/admin/quant/pricing", {
       model_pattern: pricingForm.value.model_pattern.trim(),
       display_name: pricingForm.value.display_name.trim() || pricingForm.value.model_pattern.trim(),
+      currency: pricingForm.value.currency,
       input_usd_per_1m: Number(pricingForm.value.input_usd_per_1m),
+      cached_input_usd_per_1m: Number(pricingForm.value.cached_input_usd_per_1m || 0),
       output_usd_per_1m: Number(pricingForm.value.output_usd_per_1m),
       is_active: true,
     });
@@ -216,6 +220,19 @@ function fmtUsd(v: number | null | undefined, digits = 4): string {
   return `$${Number(v).toFixed(digits)}`;
 }
 
+function fmtCny(v: number | null | undefined, digits = 4): string {
+  if (v === null || v === undefined) return "¥0.00";
+  return `¥${Number(v).toFixed(digits)}`;
+}
+
+function fmtDualCost(usd: number | null | undefined, cny: number | null | undefined, digits = 3): string {
+  const u = Number(usd || 0);
+  const c = Number(cny || 0);
+  if (c > 0 && u > 0) return `${fmtUsd(u, digits)} / ${fmtCny(c, digits)}`;
+  if (c > 0) return fmtCny(c, digits);
+  return fmtUsd(u, digits);
+}
+
 function cohortCellClass(pct: number | null | undefined): string {
   if (pct === null || pct === undefined) return "text-fg-faint";
   if (pct >= 40) return "bg-success-weak text-success font-medium";
@@ -285,9 +302,16 @@ onMounted(() => {
         </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
-        <p class="text-[12px] text-fg-muted">窗口总成本</p>
-        <p class="mt-1 text-lg font-semibold text-fg">{{ fmtUsd(summary.finops?.total_cost_usd, 3) }}</p>
-        <p class="mt-0.5 text-[11px] text-fg-faint">单次 {{ fmtUsd(summary.finops?.avg_cost_per_run_usd, 4) }}</p>
+        <p class="text-[12px] text-fg-muted">窗口总成本（分账户）</p>
+        <p class="mt-1 text-base font-semibold text-fg tabular-nums">
+          {{ fmtUsd(summary.finops?.total_cost_usd, 3) }}
+          <span class="mx-1 text-fg-faint">·</span>
+          {{ fmtCny(summary.finops?.total_cost_cny, 3) }}
+        </p>
+        <p class="mt-0.5 text-[11px] text-fg-faint tabular-nums">
+          USD {{ summary.finops?.usd_runs ?? 0 }}次 ({{ fmtUsd(summary.finops?.avg_cost_per_run_usd, 4) }}) ·
+          CNY {{ summary.finops?.cny_runs ?? 0 }}次 ({{ fmtCny(summary.finops?.avg_cost_per_run_cny, 4) }})
+        </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
         <p class="text-[12px] text-fg-muted">智能路由节省</p>
@@ -393,7 +417,7 @@ onMounted(() => {
           {{ latencyChart.rows[hoverIdx].day }} · 运行 {{ latencyChart.rows[hoverIdx].runs }} 次 ·
           P50: {{ fmtMs(latencyChart.rows[hoverIdx].p50_ms) }} ·
           P95: {{ fmtMs(latencyChart.rows[hoverIdx].p95_ms) }} ·
-          成本: {{ fmtUsd(latencyChart.rows[hoverIdx].cost_usd, 4) }}
+          成本: {{ fmtDualCost(latencyChart.rows[hoverIdx].cost_usd, latencyChart.rows[hoverIdx].cost_cny, 4) }}
         </div>
       </div>
 
@@ -409,7 +433,7 @@ onMounted(() => {
               <div class="flex items-center justify-between text-[12px]">
                 <span class="font-medium text-fg">{{ rt.route }}</span>
                 <span class="text-fg-muted">
-                  {{ rt.runs }}次 ({{ rt.share_pct }}%) · {{ fmtUsd(rt.cost_usd, 3) }}
+                  {{ rt.runs }}次 ({{ rt.share_pct }}%) · {{ fmtDualCost(rt.cost_usd, rt.cost_cny, 3) }}
                 </span>
               </div>
               <div class="h-1.5 overflow-hidden rounded-full bg-hover">
@@ -425,7 +449,7 @@ onMounted(() => {
             <div v-for="te in modelsTools.tier_economics" :key="te.tier" class="flex items-center justify-between">
               <span class="uppercase font-medium text-fg">{{ te.tier }}</span>
               <span class="text-fg-muted">
-                {{ te.active_users }} 人 · 总 {{ fmtUsd(te.cost_usd, 3) }} · 人均 {{ fmtUsd(te.avg_cost_per_user_usd, 4) }}
+                {{ te.active_users }} 人 · 总 {{ fmtDualCost(te.cost_usd, te.cost_cny, 3) }} · 人均 {{ fmtDualCost(te.avg_cost_per_user_usd, te.avg_cost_per_user_cny, 4) }}
               </span>
             </div>
           </div>
@@ -642,13 +666,24 @@ onMounted(() => {
     </div>
 
     <!-- 模型单价配置 Modal -->
-    <BaseModal :open="pricingModalOpen" title="模型 FinOps 单价配置 (USD / 1M Tokens)" width="42rem" @close="pricingModalOpen = false">
+    <BaseModal :open="pricingModalOpen" title="模型 FinOps 单价配置 (每 1M Tokens)" width="46rem" @close="pricingModalOpen = false">
       <div class="space-y-4">
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-6">
           <BaseInput v-model="pricingForm.model_pattern" label="模型名/前缀" placeholder="如 deepseek-chat" />
           <BaseInput v-model="pricingForm.display_name" label="展示名称" placeholder="DeepSeek V3" />
-          <BaseInput v-model="pricingForm.input_usd_per_1m" label="输入 ($/1M)" type="number" />
-          <BaseInput v-model="pricingForm.output_usd_per_1m" label="输出 ($/1M)" type="number" />
+          <div>
+            <label class="mb-1 block text-[12px] font-medium text-fg-muted">币种</label>
+            <select
+              v-model="pricingForm.currency"
+              class="focus-ring h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-sm text-fg"
+            >
+              <option value="USD">USD ($)</option>
+              <option value="CNY">CNY (¥)</option>
+            </select>
+          </div>
+          <BaseInput v-model="pricingForm.input_usd_per_1m" :label="`输入 (${pricingForm.currency === 'CNY' ? '¥' : '$'}/1M)`" type="number" />
+          <BaseInput v-model="pricingForm.cached_input_usd_per_1m" :label="`缓存命中 (${pricingForm.currency === 'CNY' ? '¥' : '$'}/1M)`" type="number" />
+          <BaseInput v-model="pricingForm.output_usd_per_1m" :label="`输出 (${pricingForm.currency === 'CNY' ? '¥' : '$'}/1M)`" type="number" />
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <BaseButton size="sm" variant="secondary" :loading="recalculating" @click="recalculateCosts">
@@ -662,7 +697,13 @@ onMounted(() => {
           <div class="space-y-1 text-[12px]">
             <div v-for="c in pricing.custom" :key="c.id" class="flex justify-between rounded-lg bg-surface px-3 py-1.5">
               <span class="font-mono text-fg">{{ c.model_pattern }} ({{ c.display_name }})</span>
-              <span class="text-fg-muted">In ${{ c.input_usd_per_1m }} / Out ${{ c.output_usd_per_1m }}</span>
+              <span class="text-fg-muted">
+                [{{ c.currency || "USD" }}] In {{ c.currency === "CNY" ? "¥" : "$" }}{{ c.input_usd_per_1m }}
+                <template v-if="(c.cached_input_usd_per_1m ?? 0) > 0">
+                  (Cache {{ c.currency === "CNY" ? "¥" : "$" }}{{ c.cached_input_usd_per_1m }})
+                </template>
+                / Out {{ c.currency === "CNY" ? "¥" : "$" }}{{ c.output_usd_per_1m }}
+              </span>
             </div>
           </div>
         </div>

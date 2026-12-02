@@ -541,12 +541,18 @@ export interface QuantSummary {
     total_tokens: number;
     total_credits: number;
     prompt_tokens: number;
+    cached_tokens?: number;
+    cache_hit_rate_pct?: number;
     completion_tokens: number;
     prompt_ratio_pct: number;
   };
   finops?: {
     total_cost_usd: number;
     avg_cost_per_run_usd: number;
+    total_cost_cny?: number;
+    avg_cost_per_run_cny?: number;
+    usd_runs?: number;
+    cny_runs?: number;
     baseline_reasoning_cost_usd: number;
     routing_savings_usd: number;
     routing_savings_pct: number;
@@ -572,6 +578,7 @@ export interface QuantSummary {
     p50_ms: number | null;
     p95_ms: number | null;
     cost_usd?: number;
+    cost_cny?: number;
   }>;
   generated_at: string;
 }
@@ -587,6 +594,7 @@ export interface QuantModelsTools {
     avg_tokens: number;
     p95_ms: number | null;
     cost_usd?: number;
+    cost_cny?: number;
   }>;
   models: Array<{
     model: string;
@@ -594,6 +602,7 @@ export interface QuantModelsTools {
     total_tokens: number;
     avg_ms: number | null;
     cost_usd?: number;
+    cost_cny?: number;
   }>;
   tier_economics?: Array<{
     tier: string;
@@ -601,7 +610,9 @@ export interface QuantModelsTools {
     runs: number;
     tokens: number;
     cost_usd: number;
+    cost_cny?: number;
     avg_cost_per_user_usd: number;
+    avg_cost_per_user_cny?: number;
   }>;
   tools: Array<{
     name: string;
@@ -672,7 +683,9 @@ export interface ModelPricingResponse {
     id: string;
     model_pattern: string;
     display_name: string;
+    currency?: "USD" | "CNY";
     input_usd_per_1m: number;
+    cached_input_usd_per_1m?: number;
     output_usd_per_1m: number;
     is_active: boolean;
     updated_at: string | null;
@@ -989,7 +1002,9 @@ export interface AdminModelItem {
   api_key_hint: string;
   min_tier: MembershipTier;
   credit_multiplier: number;
+  currency: "USD" | "CNY";
   input_usd_per_1m: number;
+  cached_input_usd_per_1m: number;
   output_usd_per_1m: number;
   supports_vision: boolean;
   supports_thinking: boolean;
@@ -1030,7 +1045,9 @@ export interface AdminModelPayload {
   clear_api_key?: boolean;
   min_tier: MembershipTier;
   credit_multiplier: number;
+  currency: "USD" | "CNY";
   input_usd_per_1m: number;
+  cached_input_usd_per_1m: number;
   output_usd_per_1m: number;
   supports_vision: boolean;
   supports_thinking: boolean;

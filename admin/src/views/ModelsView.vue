@@ -67,7 +67,9 @@ const form = reactive({
   clear_api_key: false,
   min_tier: "free" as MembershipTier,
   credit_multiplier: "1.0",
+  currency: "USD" as "USD" | "CNY",
   input_usd_per_1m: "0",
+  cached_input_usd_per_1m: "0",
   output_usd_per_1m: "0",
   supports_vision: false,
   supports_thinking: false,
@@ -103,7 +105,9 @@ function resetForm(item?: AdminModelItem) {
     form.clear_api_key = false;
     form.min_tier = "free";
     form.credit_multiplier = "1.0";
+    form.currency = "USD";
     form.input_usd_per_1m = "0";
+    form.cached_input_usd_per_1m = "0";
     form.output_usd_per_1m = "0";
     form.supports_vision = false;
     form.supports_thinking = false;
@@ -130,7 +134,9 @@ function resetForm(item?: AdminModelItem) {
   form.clear_api_key = false;
   form.min_tier = item.min_tier;
   form.credit_multiplier = String(item.credit_multiplier);
+  form.currency = item.currency === "CNY" ? "CNY" : "USD";
   form.input_usd_per_1m = String(item.input_usd_per_1m);
+  form.cached_input_usd_per_1m = String(item.cached_input_usd_per_1m ?? 0);
   form.output_usd_per_1m = String(item.output_usd_per_1m);
   form.supports_vision = item.supports_vision;
   form.supports_thinking = item.supports_thinking;
@@ -175,6 +181,7 @@ async function loadModels() {
 function buildPayload(): AdminModelPayload {
   const mult = Number(form.credit_multiplier);
   const inUsd = Number(form.input_usd_per_1m);
+  const cachedInUsd = Number(form.cached_input_usd_per_1m);
   const outUsd = Number(form.output_usd_per_1m);
   const ctxWin = Number(form.context_window);
   const maxOut = Number(form.max_output_tokens);
@@ -189,7 +196,9 @@ function buildPayload(): AdminModelPayload {
     upstream_model: form.upstream_model.trim(),
     min_tier: form.min_tier,
     credit_multiplier: Number.isFinite(mult) && mult > 0 ? mult : 1.0,
+    currency: form.currency,
     input_usd_per_1m: Number.isFinite(inUsd) && inUsd >= 0 ? inUsd : 0,
+    cached_input_usd_per_1m: Number.isFinite(cachedInUsd) && cachedInUsd >= 0 ? cachedInUsd : 0,
     output_usd_per_1m: Number.isFinite(outUsd) && outUsd >= 0 ? outUsd : 0,
     supports_vision: form.supports_vision,
     supports_thinking: form.supports_thinking,
@@ -430,8 +439,8 @@ onMounted(() => {
               <span class="inline-flex items-center rounded-lg bg-canvas px-2 py-0.5 text-xs font-semibold text-fg">
                 {{ item.credit_multiplier }}x
               </span>
-              <div v-if="item.input_usd_per_1m > 0 || item.output_usd_per_1m > 0" class="mt-1 text-[11px] text-fg-faint">
-                ${{ item.input_usd_per_1m }} / ${{ item.output_usd_per_1m }} per 1M
+              <div v-if="item.input_usd_per_1m > 0 || item.cached_input_usd_per_1m > 0 || item.output_usd_per_1m > 0" class="mt-1 text-[11px] text-fg-faint">
+                {{ item.currency === "CNY" ? "¥" : "$" }}{{ item.input_usd_per_1m }}<span v-if="item.cached_input_usd_per_1m > 0"> (缓存 {{ item.currency === "CNY" ? "¥" : "$" }}{{ item.cached_input_usd_per_1m }})</span> / {{ item.currency === "CNY" ? "¥" : "$" }}{{ item.output_usd_per_1m }} per 1M
               </div>
             </td>
 
@@ -663,7 +672,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="grid gap-3 sm:grid-cols-4">
+          <div class="grid gap-3 sm:grid-cols-6">
             <div>
               <label :for="`${fidPrefix}-mult`" class="mb-1 block text-xs font-medium text-fg-muted">
                 积分倍率 <span aria-hidden="true" class="text-danger">*</span>
@@ -673,7 +682,7 @@ onMounted(() => {
                 v-model="form.credit_multiplier"
                 name="credit_multiplier"
                 type="number"
-                step="0.1"
+                step="0.01"
                 min="0.01"
                 max="100"
                 required
@@ -681,7 +690,21 @@ onMounted(() => {
               />
             </div>
             <div>
-              <label :for="`${fidPrefix}-in-usd`" class="mb-1 block text-xs font-medium text-fg-muted">输入 $/1M</label>
+              <label :for="`${fidPrefix}-currency`" class="mb-1 block text-xs font-medium text-fg-muted">计价币种</label>
+              <select
+                :id="`${fidPrefix}-currency`"
+                v-model="form.currency"
+                name="currency"
+                class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+              >
+                <option value="USD">美元 (USD $)</option>
+                <option value="CNY">人民币 (CNY ¥)</option>
+              </select>
+            </div>
+            <div>
+              <label :for="`${fidPrefix}-in-usd`" class="mb-1 block text-xs font-medium text-fg-muted">
+                输入 {{ form.currency === "CNY" ? "¥" : "$" }}/1M
+              </label>
               <input
                 :id="`${fidPrefix}-in-usd`"
                 v-model="form.input_usd_per_1m"
@@ -693,7 +716,23 @@ onMounted(() => {
               />
             </div>
             <div>
-              <label :for="`${fidPrefix}-out-usd`" class="mb-1 block text-xs font-medium text-fg-muted">输出 $/1M</label>
+              <label :for="`${fidPrefix}-cached-usd`" class="mb-1 block text-xs font-medium text-fg-muted" title="为 0 时按输入原价计费">
+                缓存命中 {{ form.currency === "CNY" ? "¥" : "$" }}/1M
+              </label>
+              <input
+                :id="`${fidPrefix}-cached-usd`"
+                v-model="form.cached_input_usd_per_1m"
+                name="cached_input_usd_per_1m"
+                type="number"
+                step="0.001"
+                min="0"
+                class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg tabular-nums"
+              />
+            </div>
+            <div>
+              <label :for="`${fidPrefix}-out-usd`" class="mb-1 block text-xs font-medium text-fg-muted">
+                输出 {{ form.currency === "CNY" ? "¥" : "$" }}/1M
+              </label>
               <input
                 :id="`${fidPrefix}-out-usd`"
                 v-model="form.output_usd_per_1m"

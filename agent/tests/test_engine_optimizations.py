@@ -38,12 +38,30 @@ def test_extract_text_handles_string_and_multimodal_blocks():
 def test_merge_usage_accumulates_multi_step_tokens():
     from langchain_core.messages import AIMessage
 
-    u1 = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
-    msg = AIMessage(content="ok", usage_metadata={"input_tokens": 150, "output_tokens": 40, "total_tokens": 190})
+    u1 = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "cached_tokens": 30}
+    msg = AIMessage(
+        content="ok",
+        usage_metadata={
+            "input_tokens": 150,
+            "output_tokens": 40,
+            "total_tokens": 190,
+            "input_token_details": {"cache_read": 100},
+        },
+    )
     merged = _merge_usage(u1, msg)
     assert merged["prompt_tokens"] == 250
     assert merged["completion_tokens"] == 60
     assert merged["total_tokens"] == 310
+    assert merged["cached_tokens"] == 130
+
+    # DeepSeek / OpenAI response_metadata fallback + clamping to step prompt tokens
+    msg2 = AIMessage(
+        content="ok2",
+        usage_metadata={"input_tokens": 80, "output_tokens": 10, "total_tokens": 90},
+        response_metadata={"token_usage": {"prompt_cache_hit_tokens": 120}},
+    )
+    merged2 = _merge_usage(merged, msg2)
+    assert merged2["cached_tokens"] == 210  # 130 + min(80, 120)
 
 
 @pytest.mark.asyncio

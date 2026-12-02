@@ -746,7 +746,7 @@ async def _stream_graph(
     latest_rag_metrics: dict[str, Any] = dict(meta.get("rag_metrics") or {})
     last_ai_text = ""
     latest_plan: dict[str, Any] | None = meta.get("plan")
-    latest_usage: dict[str, int] = dict(meta.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
+    latest_usage: dict[str, int] = dict(meta.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cached_tokens": 0})
     selected_route = str(meta.get("route") or payload_route(meta))
     selected_model = str(meta.get("model") or "")
     selected_model_id: str | None = str(meta.get("model_id") or "") or None
@@ -1368,7 +1368,7 @@ async def execute_run(
             meta["status"] = "completed"
             meta["output"] = refusal
             meta["guardrail_events"] = guardrail_events
-            meta["usage"] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            meta["usage"] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cached_tokens": 0}
             meta["pending_controls"] = []
             await publish_event(
                 redis,

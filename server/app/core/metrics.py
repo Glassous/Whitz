@@ -93,6 +93,7 @@ def record_run_metrics(
     status: str,
     duration_ms: int | None = None,
     prompt_tokens: int = 0,
+    cached_tokens: int = 0,
     completion_tokens: int = 0,
     tools_summary: list[dict] | None = None,
 ) -> None:
@@ -103,6 +104,8 @@ def record_run_metrics(
         AGENT_RUN_DURATION_SECONDS.labels(route=r, status=s).observe(duration_ms / 1000.0)
     if prompt_tokens > 0:
         AGENT_TOKENS_TOTAL.labels(route=r, kind="prompt").inc(prompt_tokens)
+    if cached_tokens > 0:
+        AGENT_TOKENS_TOTAL.labels(route=r, kind="cached_prompt").inc(cached_tokens)
     if completion_tokens > 0:
         AGENT_TOKENS_TOTAL.labels(route=r, kind="completion").inc(completion_tokens)
     if tools_summary:

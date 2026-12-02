@@ -79,7 +79,9 @@ class RuntimeModel:
     api_key: str
     min_tier: str
     credit_multiplier: float
+    currency: str
     input_usd_per_1m: float
+    cached_input_usd_per_1m: float
     output_usd_per_1m: float
     supports_vision: bool
     supports_thinking: bool
@@ -232,7 +234,9 @@ def _row_to_runtime(row: LlmModel) -> RuntimeModel:
         api_key=decrypt_secret(row.encrypted_api_key),
         min_tier=(row.min_tier or membership.FREE).strip().lower(),
         credit_multiplier=max(0.01, float(row.credit_multiplier or 1.0)),
+        currency=("CNY" if (getattr(row, "currency", None) or "").strip().upper() == "CNY" else "USD"),
         input_usd_per_1m=max(0.0, float(row.input_usd_per_1m or 0.0)),
+        cached_input_usd_per_1m=max(0.0, float(getattr(row, "cached_input_usd_per_1m", 0.0) or 0.0)),
         output_usd_per_1m=max(0.0, float(row.output_usd_per_1m or 0.0)),
         supports_vision=bool(row.supports_vision),
         supports_thinking=bool(row.supports_thinking),
@@ -277,7 +281,9 @@ def _env_fallback_models() -> list[RuntimeModel]:
             api_key=key,
             min_tier=membership.FREE,
             credit_multiplier=1.0,
+            currency="USD",
             input_usd_per_1m=0.0,
+            cached_input_usd_per_1m=0.0,
             output_usd_per_1m=0.0,
             supports_vision=bool(s.llm_supports_vision),
             supports_thinking=True,
@@ -316,7 +322,9 @@ def _env_fallback_models() -> list[RuntimeModel]:
                 api_key=rk,
                 min_tier=membership.FREE,
                 credit_multiplier=1.0,
+                currency="USD",
                 input_usd_per_1m=0.0,
+                cached_input_usd_per_1m=0.0,
                 output_usd_per_1m=0.0,
                 supports_vision=r_vis,
                 supports_thinking=r_think,
@@ -553,7 +561,9 @@ def serialize_admin_model(row: LlmModel) -> dict[str, Any]:
         "api_key_hint": row.api_key_hint,
         "min_tier": row.min_tier,
         "credit_multiplier": float(row.credit_multiplier or 1.0),
+        "currency": ("CNY" if (getattr(row, "currency", None) or "").strip().upper() == "CNY" else "USD"),
         "input_usd_per_1m": float(row.input_usd_per_1m or 0.0),
+        "cached_input_usd_per_1m": float(getattr(row, "cached_input_usd_per_1m", 0.0) or 0.0),
         "output_usd_per_1m": float(row.output_usd_per_1m or 0.0),
         "supports_vision": bool(row.supports_vision),
         "supports_thinking": bool(row.supports_thinking),

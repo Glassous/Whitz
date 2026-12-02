@@ -316,7 +316,7 @@ def create_app(
             "model_slug": "",
             "credit_multiplier": 1.0,
             "output": "",
-            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cached_tokens": 0},
             "plan": None,
             "reasoning": [],
             "tool_events": [],

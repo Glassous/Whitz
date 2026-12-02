@@ -31,7 +31,7 @@ from app.core.multimodal import (
     unwrap_mcp_text_result,
     upgrade_messages_images_to_base64,
 )
-from app.graph.state import AgentState
+from app.graph.state import AgentState, empty_usage, merge_usage
 from app.graph.specialists import get_specialist_profile
 from app.graph.subgraphs import (
     build_coder_subgraph,
@@ -419,29 +419,7 @@ def _extract_text(content: Any) -> str:
 
 
 def _merge_usage(acc: dict[str, int] | None, msg: AIMessage) -> dict[str, int]:
-    merged = dict(acc or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
-    step_prompt = 0
-    step_comp = 0
-    step_total = 0
-    meta = getattr(msg, "usage_metadata", None) or {}
-    if isinstance(meta, dict):
-        step_prompt = int(meta.get("input_tokens") or meta.get("prompt_tokens") or 0)
-        step_comp = int(meta.get("output_tokens") or meta.get("completion_tokens") or 0)
-        step_total = int(meta.get("total_tokens") or 0)
-    if step_total == 0 and step_prompt == 0 and step_comp == 0:
-        resp_meta = getattr(msg, "response_metadata", None) or {}
-        if isinstance(resp_meta, dict):
-            tok = resp_meta.get("token_usage") or resp_meta.get("usage") or {}
-            if isinstance(tok, dict):
-                step_prompt = int(tok.get("prompt_tokens") or 0)
-                step_comp = int(tok.get("completion_tokens") or 0)
-                step_total = int(tok.get("total_tokens") or 0)
-    if step_total == 0 and (step_prompt or step_comp):
-        step_total = step_prompt + step_comp
-    merged["prompt_tokens"] += step_prompt
-    merged["completion_tokens"] += step_comp
-    merged["total_tokens"] += step_total
-    return merged
+    return merge_usage(acc, msg)
 
 
 def _build_system_prompt(state: AgentState, cfg: dict[str, Any], current_time_str: str | None = None) -> str:
@@ -727,7 +705,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             "current_time_str": now_str,
             "tool_call_count": 0,
             "max_tool_iterations": max_tool_iters,
-            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "usage": empty_usage(),
             "rag_evidence": [],
             "rag_diagnostics": {},
             "citations": list(state.get("citations") or []),
@@ -1535,7 +1513,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         _emit_node_running("subagent")
         pending = _pending_tool_calls(list(state.get("messages") or []))
         sub_calls = [tc for tc in pending if tc.get("name") in SUBAGENT_TOOL_NAMES]
-        usage = dict(state.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
+        usage = dict(state.get("usage") or empty_usage())
 
         async def _run_sub(tc: dict[str, Any]) -> tuple[ToolMessage, dict[str, Any], dict[str, Any]]:
             call_id = str(tc.get("id") or "delegate_subtask")
@@ -1588,7 +1566,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             msg, out_obj, sub_usage = item
             out_msgs.append(msg)
             outputs.append(out_obj)
-            for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens"):
                 usage[k] = usage.get(k, 0) + int(sub_usage.get(k) or 0)
 
         return {

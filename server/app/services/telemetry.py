@@ -29,6 +29,21 @@ def extract_token_breakdown(usage_dict: Any) -> tuple[int, int, int]:
     return prompt, completion, total
 
 
+def extract_cached_tokens(usage_dict: Any, *, prompt_tokens: int = 0) -> int:
+    if not isinstance(usage_dict, dict):
+        return 0
+    raw = 0
+    if usage_dict.get("cached_tokens") is not None:
+        raw = _int_or_zero(usage_dict.get("cached_tokens"))
+    elif isinstance(usage_dict.get("input_token_details"), dict) and usage_dict["input_token_details"].get("cache_read") is not None:
+        raw = _int_or_zero(usage_dict["input_token_details"].get("cache_read"))
+    elif isinstance(usage_dict.get("prompt_tokens_details"), dict) and usage_dict["prompt_tokens_details"].get("cached_tokens") is not None:
+        raw = _int_or_zero(usage_dict["prompt_tokens_details"].get("cached_tokens"))
+    elif any(usage_dict.get(k) is not None for k in ("prompt_cache_hit_tokens", "cache_read_input_tokens")):
+        raw = _int_or_zero(usage_dict.get("prompt_cache_hit_tokens") or usage_dict.get("cache_read_input_tokens"))
+    return min(max(0, int(prompt_tokens)), raw) if prompt_tokens > 0 else raw
+
+
 def extract_tools_summary(tool_payload: dict[str, Any] | None) -> tuple[int, int, list[dict[str, Any]]]:
     if not isinstance(tool_payload, dict):
         return 0, 0, []
@@ -97,6 +112,7 @@ async def record_run_telemetry(
     eff_status = (status or assistant.status or "completed").strip() or "completed"
 
     prompt_tokens, completion_tokens, total_tokens = extract_token_breakdown(payload.get("usage"))
+    cached_tokens = extract_cached_tokens(payload.get("usage"), prompt_tokens=prompt_tokens)
     if total_tokens <= 0:
         total_tokens = usage.tokens_from_usage(payload.get("usage"))
 
@@ -114,17 +130,20 @@ async def record_run_telemetry(
         status=eff_status,
         duration_ms=duration_ms,
         prompt_tokens=prompt_tokens,
+        cached_tokens=cached_tokens,
         completion_tokens=completion_tokens,
         tools_summary=tools_summary,
     )
 
-    estimated_cost_usd = await pricing.resolve_and_calculate_cost(
+    estimated_cost, cost_currency = await pricing.resolve_and_calculate_cost_with_currency(
         db,
         model_name=model_name,
         model_route=route,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
     )
+    estimated_cost_usd = estimated_cost if cost_currency == "USD" else 0.0
 
     try:
         stmt = (
@@ -143,8 +162,11 @@ async def record_run_telemetry(
                 ttft_ms=ttft_ms,
                 duration_ms=duration_ms,
                 prompt_tokens=prompt_tokens,
+                cached_tokens=cached_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
+                cost_currency=cost_currency,
+                estimated_cost=estimated_cost,
                 estimated_cost_usd=estimated_cost_usd,
                 tool_calls_count=tool_calls_count,
                 tool_errors_count=tool_errors_count,

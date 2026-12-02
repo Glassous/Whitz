@@ -23,7 +23,7 @@ from app.core.multimodal import (
     upgrade_messages_images_to_base64,
 )
 from app.graph.specialists import get_specialist_profile, select_specialist_tools
-from app.graph.state import SubagentState
+from app.graph.state import SubagentState, empty_usage, merge_usage
 from app.tools import parse_tool_error
 
 logger = logging.getLogger("whitz.agent.subgraphs")
@@ -37,13 +37,7 @@ def _select_subagent_tools(role: str, config: RunnableConfig) -> list[BaseTool]:
 
 
 def _merge_usage(acc: dict[str, int] | None, msg: AIMessage) -> dict[str, int]:
-    merged = dict(acc or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
-    meta = getattr(msg, "usage_metadata", None) or {}
-    if isinstance(meta, dict):
-        merged["prompt_tokens"] += int(meta.get("input_tokens") or meta.get("prompt_tokens") or 0)
-        merged["completion_tokens"] += int(meta.get("output_tokens") or meta.get("completion_tokens") or 0)
-        merged["total_tokens"] += int(meta.get("total_tokens") or 0)
-    return merged
+    return merge_usage(acc, msg)
 
 
 def _emit_subagent_tool_event(payload: dict[str, Any]) -> None:
@@ -476,7 +470,7 @@ def _build_specialist_subgraph(role: str):
                     final_text = msg.content.strip()
                     break
 
-        usage = dict(state.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
+        usage = dict(state.get("usage") or empty_usage())
         if not final_text and messages:
             cfg = dict(config.get("configurable") or {})
             router: ModelRouter | None = cfg.get("model_router")

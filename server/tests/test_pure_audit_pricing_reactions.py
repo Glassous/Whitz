@@ -96,6 +96,49 @@ def test_pricing_finops_and_routing_savings():
     )
     assert custom_cost == pytest.approx(3.0, abs=1e-6)
 
+    # Three-part pricing with cached input & CNY currency
+    cny_rates = [
+        {
+            "model_pattern": "qwen-plus",
+            "currency": "CNY",
+            "input_usd_per_1m": 4.0,
+            "cached_input_usd_per_1m": 1.0,
+            "output_usd_per_1m": 12.0,
+            "is_active": True,
+        },
+        {
+            "model_pattern": "no-cache-discount",
+            "currency": "USD",
+            "input_usd_per_1m": 2.0,
+            "cached_input_usd_per_1m": 0.0,
+            "output_usd_per_1m": 6.0,
+            "is_active": True,
+        },
+    ]
+    cny_cost, cny_cur = pricing.calculate_cost_with_currency(
+        model_name="qwen-plus",
+        model_route="default",
+        prompt_tokens=1_000_000,
+        cached_tokens=600_000,
+        completion_tokens=500_000,
+        custom_rates=cny_rates,
+    )
+    # 400k uncached * 4.0 + 600k cached * 1.0 + 500k out * 12.0 = 1.6 + 0.6 + 6.0 = 8.2 CNY
+    assert cny_cur == "CNY"
+    assert cny_cost == pytest.approx(8.2, abs=1e-6)
+
+    # When cached_input_usd_per_1m == 0, fallback to input_usd_per_1m (no discount)
+    usd_cost, usd_cur = pricing.calculate_cost_with_currency(
+        model_name="no-cache-discount",
+        model_route="default",
+        prompt_tokens=1_000_000,
+        cached_tokens=500_000,
+        completion_tokens=0,
+        custom_rates=cny_rates,
+    )
+    assert usd_cur == "USD"
+    assert usd_cost == pytest.approx(2.0, abs=1e-6)
+
 
 def test_reactions_positive_only_enforcement_for_ai():
     for r in ("like", "love", "insightful", "celebrate", "dislike"):

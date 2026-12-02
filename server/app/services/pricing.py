@@ -40,12 +40,42 @@ ROUTE_FALLBACK_RATES: dict[str, tuple[float, float]] = {
 }
 
 
-def match_rate(
+def _normalize_currency(value: str | None) -> str:
+    return "CNY" if (value or "").strip().upper() == "CNY" else "USD"
+
+
+def _effective_cached_rate(in_rate: float, cached_in_rate: float | None) -> float:
+    val = float(cached_in_rate or 0.0)
+    return val if val > 0.0 else float(in_rate)
+
+
+def _compute_three_part_cost(
+    *,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int = 0,
+    in_rate: float,
+    out_rate: float,
+    cached_in_rate: float | None = None,
+) -> float:
+    safe_prompt = max(0, int(prompt_tokens))
+    safe_cached = min(safe_prompt, max(0, int(cached_tokens)))
+    uncached_prompt = safe_prompt - safe_cached
+    eff_cached = _effective_cached_rate(in_rate, cached_in_rate)
+    cost = (
+        uncached_prompt * float(in_rate)
+        + safe_cached * eff_cached
+        + max(0, int(completion_tokens)) * float(out_rate)
+    ) / 1_000_000.0
+    return round(cost, 6)
+
+
+def match_rates(
     model_name: str | None,
     model_route: str | None,
     custom_rates: list[dict[str, Any]] | None = None,
-) -> tuple[float, float]:
-    """Resolve ``(input_usd_per_1m, output_usd_per_1m)`` by DB pricing table, defaults, then route."""
+) -> tuple[float, float, float, str]:
+    """Resolve ``(input_per_1m, output_per_1m, cached_input_per_1m, currency)``."""
     cleaned_model = (model_name or "").strip().lower()
     cleaned_route = (model_route or "auto").strip().lower() or "auto"
 
@@ -57,8 +87,13 @@ def match_rate(
                 continue
             pat = str(item.get("model_pattern") or "").strip().lower()
             if pat and cleaned_model == pat:
-                return float(item["input_usd_per_1m"]), float(item["output_usd_per_1m"])
-        best_match: tuple[int, float, float] | None = None
+                return (
+                    float(item["input_usd_per_1m"]),
+                    float(item["output_usd_per_1m"]),
+                    float(item.get("cached_input_usd_per_1m") or 0.0),
+                    _normalize_currency(item.get("currency")),
+                )
+        best_match: tuple[int, float, float, float, str] | None = None
         for item in candidates:
             if not item.get("is_active", True):
                 continue
@@ -66,11 +101,49 @@ def match_rate(
             if pat and pat in cleaned_model:
                 score = len(pat)
                 if best_match is None or score > best_match[0]:
-                    best_match = (score, float(item["input_usd_per_1m"]), float(item["output_usd_per_1m"]))
+                    best_match = (
+                        score,
+                        float(item["input_usd_per_1m"]),
+                        float(item["output_usd_per_1m"]),
+                        float(item.get("cached_input_usd_per_1m") or 0.0),
+                        _normalize_currency(item.get("currency")),
+                    )
         if best_match is not None:
-            return best_match[1], best_match[2]
+            return best_match[1], best_match[2], best_match[3], best_match[4]
 
-    return ROUTE_FALLBACK_RATES.get(cleaned_route, ROUTE_FALLBACK_RATES["default"])
+    in_r, out_r = ROUTE_FALLBACK_RATES.get(cleaned_route, ROUTE_FALLBACK_RATES["default"])
+    return in_r, out_r, 0.0, "USD"
+
+
+def match_rate(
+    model_name: str | None,
+    model_route: str | None,
+    custom_rates: list[dict[str, Any]] | None = None,
+) -> tuple[float, float]:
+    """Resolve ``(input_usd_per_1m, output_usd_per_1m)`` by DB pricing table, defaults, then route."""
+    in_r, out_r, _, _ = match_rates(model_name, model_route, custom_rates)
+    return in_r, out_r
+
+
+def calculate_cost_with_currency(
+    *,
+    model_name: str | None,
+    model_route: str | None,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int = 0,
+    custom_rates: list[dict[str, Any]] | None = None,
+) -> tuple[float, str]:
+    in_rate, out_rate, cached_in_rate, currency = match_rates(model_name, model_route, custom_rates)
+    cost = _compute_three_part_cost(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
+        in_rate=in_rate,
+        out_rate=out_rate,
+        cached_in_rate=cached_in_rate,
+    )
+    return cost, currency
 
 
 def calculate_cost_usd(
@@ -79,11 +152,18 @@ def calculate_cost_usd(
     model_route: str | None,
     prompt_tokens: int,
     completion_tokens: int,
+    cached_tokens: int = 0,
     custom_rates: list[dict[str, Any]] | None = None,
 ) -> float:
-    in_rate, out_rate = match_rate(model_name, model_route, custom_rates)
-    cost = (max(0, int(prompt_tokens)) * in_rate + max(0, int(completion_tokens)) * out_rate) / 1_000_000.0
-    return round(cost, 6)
+    cost, _ = calculate_cost_with_currency(
+        model_name=model_name,
+        model_route=model_route,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
+        custom_rates=custom_rates,
+    )
+    return cost
 
 
 def calculate_reasoning_baseline_cost_usd(
@@ -114,7 +194,9 @@ async def list_custom_rates(db: AsyncSession, *, use_cache: bool = True) -> list
             "id": str(r.id),
             "model_pattern": r.model_pattern,
             "display_name": r.display_name,
+            "currency": _normalize_currency(getattr(r, "currency", None)),
             "input_usd_per_1m": float(r.input_usd_per_1m),
+            "cached_input_usd_per_1m": float(getattr(r, "cached_input_usd_per_1m", 0.0) or 0.0),
             "output_usd_per_1m": float(r.output_usd_per_1m),
             "is_active": bool(r.is_active),
             "updated_at": r.updated_at.isoformat() if r.updated_at else None,
@@ -125,14 +207,15 @@ async def list_custom_rates(db: AsyncSession, *, use_cache: bool = True) -> list
     return [dict(item) for item in rates]
 
 
-async def resolve_and_calculate_cost(
+async def resolve_and_calculate_cost_with_currency(
     db: AsyncSession,
     *,
     model_name: str | None,
     model_route: str | None,
     prompt_tokens: int,
     completion_tokens: int,
-) -> float:
+    cached_tokens: int = 0,
+) -> tuple[float, str]:
     from app.services import model_registry
 
     try:
@@ -146,22 +229,49 @@ async def resolve_and_calculate_cost(
             models = await model_registry.list_runtime_models(db, include_disabled=True)
             for m in models:
                 if (m.upstream_model.lower() == cleaned_model or m.slug.lower() == cleaned_model) and (
-                    m.input_usd_per_1m > 0.0 or m.output_usd_per_1m > 0.0
+                    m.input_usd_per_1m > 0.0
+                    or m.output_usd_per_1m > 0.0
+                    or getattr(m, "cached_input_usd_per_1m", 0.0) > 0.0
                 ):
-                    cost = (
-                        max(0, int(prompt_tokens)) * m.input_usd_per_1m
-                        + max(0, int(completion_tokens)) * m.output_usd_per_1m
-                    ) / 1_000_000.0
-                    return round(cost, 6)
+                    cost = _compute_three_part_cost(
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        cached_tokens=cached_tokens,
+                        in_rate=m.input_usd_per_1m,
+                        out_rate=m.output_usd_per_1m,
+                        cached_in_rate=getattr(m, "cached_input_usd_per_1m", 0.0),
+                    )
+                    return cost, _normalize_currency(getattr(m, "currency", None))
         except Exception:
             pass
-    return calculate_cost_usd(
+    return calculate_cost_with_currency(
         model_name=model_name,
         model_route=model_route,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
         custom_rates=rates,
     )
+
+
+async def resolve_and_calculate_cost(
+    db: AsyncSession,
+    *,
+    model_name: str | None,
+    model_route: str | None,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int = 0,
+) -> float:
+    cost, _ = await resolve_and_calculate_cost_with_currency(
+        db,
+        model_name=model_name,
+        model_route=model_route,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached_tokens,
+    )
+    return cost
 
 
 async def upsert_model_pricing(
@@ -169,12 +279,15 @@ async def upsert_model_pricing(
     *,
     model_pattern: str,
     display_name: str,
+    currency: str = "USD",
     input_usd_per_1m: float,
+    cached_input_usd_per_1m: float = 0.0,
     output_usd_per_1m: float,
     is_active: bool = True,
     actor_id: uuid.UUID | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     pattern = model_pattern.strip()
+    norm_currency = _normalize_currency(currency)
     existing = (
         await db.execute(select(ModelPricing).where(ModelPricing.model_pattern == pattern))
     ).scalar_one_or_none()
@@ -182,7 +295,9 @@ async def upsert_model_pricing(
         {
             "model_pattern": existing.model_pattern,
             "display_name": existing.display_name,
+            "currency": _normalize_currency(existing.currency),
             "input_usd_per_1m": float(existing.input_usd_per_1m),
+            "cached_input_usd_per_1m": float(existing.cached_input_usd_per_1m or 0.0),
             "output_usd_per_1m": float(existing.output_usd_per_1m),
             "is_active": bool(existing.is_active),
         }
@@ -193,7 +308,9 @@ async def upsert_model_pricing(
         existing = ModelPricing(
             model_pattern=pattern,
             display_name=display_name.strip() or pattern,
+            currency=norm_currency,
             input_usd_per_1m=max(0.0, float(input_usd_per_1m)),
+            cached_input_usd_per_1m=max(0.0, float(cached_input_usd_per_1m)),
             output_usd_per_1m=max(0.0, float(output_usd_per_1m)),
             is_active=bool(is_active),
             updated_by=actor_id,
@@ -201,7 +318,9 @@ async def upsert_model_pricing(
         db.add(existing)
     else:
         existing.display_name = display_name.strip() or existing.display_name or pattern
+        existing.currency = norm_currency
         existing.input_usd_per_1m = max(0.0, float(input_usd_per_1m))
+        existing.cached_input_usd_per_1m = max(0.0, float(cached_input_usd_per_1m))
         existing.output_usd_per_1m = max(0.0, float(output_usd_per_1m))
         existing.is_active = bool(is_active)
         existing.updated_by = actor_id
@@ -212,7 +331,9 @@ async def upsert_model_pricing(
         "id": str(existing.id),
         "model_pattern": existing.model_pattern,
         "display_name": existing.display_name,
+        "currency": _normalize_currency(existing.currency),
         "input_usd_per_1m": float(existing.input_usd_per_1m),
+        "cached_input_usd_per_1m": float(existing.cached_input_usd_per_1m or 0.0),
         "output_usd_per_1m": float(existing.output_usd_per_1m),
         "is_active": bool(existing.is_active),
         "updated_at": existing.updated_at.isoformat() if existing.updated_at else None,
@@ -221,8 +342,24 @@ async def upsert_model_pricing(
 
 
 async def recalculate_telemetry_costs(db: AsyncSession, *, days: int = 30, batch_size: int = 1000) -> int:
+    from app.services import model_registry
+
     since = datetime.now(timezone.utc) - timedelta(days=max(1, min(int(days), 365)))
     rates = await list_custom_rates(db, use_cache=False)
+    try:
+        runtime_models = await model_registry.list_runtime_models(db, include_disabled=True)
+    except Exception:
+        runtime_models = []
+    model_map: dict[str, Any] = {}
+    for m in runtime_models:
+        if (
+            m.input_usd_per_1m > 0.0
+            or m.output_usd_per_1m > 0.0
+            or getattr(m, "cached_input_usd_per_1m", 0.0) > 0.0
+        ):
+            model_map[m.upstream_model.lower()] = m
+            model_map[m.slug.lower()] = m
+
     updated = 0
     last_id: uuid.UUID | None = None
     chunk_limit = max(100, min(int(batch_size or 1000), 5000))
@@ -241,15 +378,36 @@ async def recalculate_telemetry_costs(db: AsyncSession, *, days: int = 30, batch
         batch_updated = 0
         for row in rows:
             last_id = row.id
-            new_cost = calculate_cost_usd(
-                model_name=row.model_name,
-                model_route=row.model_route,
-                prompt_tokens=row.prompt_tokens,
-                completion_tokens=row.completion_tokens,
-                custom_rates=rates,
-            )
-            if abs(float(row.estimated_cost_usd or 0.0) - new_cost) > 1e-7:
-                row.estimated_cost_usd = new_cost
+            cleaned_model = (row.model_name or "").strip().lower()
+            rm = model_map.get(cleaned_model) if cleaned_model else None
+            if rm is not None:
+                new_cost = _compute_three_part_cost(
+                    prompt_tokens=row.prompt_tokens,
+                    completion_tokens=row.completion_tokens,
+                    cached_tokens=int(getattr(row, "cached_tokens", 0) or 0),
+                    in_rate=rm.input_usd_per_1m,
+                    out_rate=rm.output_usd_per_1m,
+                    cached_in_rate=getattr(rm, "cached_input_usd_per_1m", 0.0),
+                )
+                new_currency = _normalize_currency(getattr(rm, "currency", None))
+            else:
+                new_cost, new_currency = calculate_cost_with_currency(
+                    model_name=row.model_name,
+                    model_route=row.model_route,
+                    prompt_tokens=row.prompt_tokens,
+                    completion_tokens=row.completion_tokens,
+                    cached_tokens=int(getattr(row, "cached_tokens", 0) or 0),
+                    custom_rates=rates,
+                )
+            new_usd = new_cost if new_currency == "USD" else 0.0
+            if (
+                abs(float(row.estimated_cost or 0.0) - new_cost) > 1e-7
+                or abs(float(row.estimated_cost_usd or 0.0) - new_usd) > 1e-7
+                or _normalize_currency(getattr(row, "cost_currency", None)) != new_currency
+            ):
+                row.estimated_cost = new_cost
+                row.cost_currency = new_currency
+                row.estimated_cost_usd = new_usd
                 batch_updated += 1
         if batch_updated > 0:
             await db.commit()

@@ -28,7 +28,9 @@ class AdminModelCreateIn(BaseModel):
     api_key: str = Field(default="", max_length=1024)
     min_tier: Literal["free", "plus", "pro"] = "free"
     credit_multiplier: float = Field(default=1.0, gt=0.0, le=100.0)
+    currency: Literal["USD", "CNY"] = "USD"
     input_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
+    cached_input_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
     output_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
     supports_vision: bool = False
     supports_thinking: bool = False
@@ -55,7 +57,9 @@ class AdminModelUpdateIn(BaseModel):
     clear_api_key: bool = False
     min_tier: Literal["free", "plus", "pro"] | None = None
     credit_multiplier: float | None = Field(default=None, gt=0.0, le=100.0)
+    currency: Literal["USD", "CNY"] | None = None
     input_usd_per_1m: float | None = Field(default=None, ge=0.0, le=10000.0)
+    cached_input_usd_per_1m: float | None = Field(default=None, ge=0.0, le=10000.0)
     output_usd_per_1m: float | None = Field(default=None, ge=0.0, le=10000.0)
     supports_vision: bool | None = None
     supports_thinking: bool | None = None
@@ -146,7 +150,9 @@ async def create_admin_model(
         api_key_hint=key_hint,
         min_tier=tier,
         credit_multiplier=round(max(0.01, float(body.credit_multiplier)), 4),
+        currency=body.currency,
         input_usd_per_1m=max(0.0, float(body.input_usd_per_1m)),
+        cached_input_usd_per_1m=max(0.0, float(body.cached_input_usd_per_1m)),
         output_usd_per_1m=max(0.0, float(body.output_usd_per_1m)),
         supports_vision=bool(body.supports_vision),
         supports_thinking=bool(body.supports_thinking),
@@ -236,8 +242,12 @@ async def update_admin_model(
             row.min_tier = model_registry.normalize_min_tier(body.min_tier)
         if body.credit_multiplier is not None:
             row.credit_multiplier = round(max(0.01, float(body.credit_multiplier)), 4)
+        if body.currency is not None:
+            row.currency = body.currency
         if body.input_usd_per_1m is not None:
             row.input_usd_per_1m = max(0.0, float(body.input_usd_per_1m))
+        if body.cached_input_usd_per_1m is not None:
+            row.cached_input_usd_per_1m = max(0.0, float(body.cached_input_usd_per_1m))
         if body.output_usd_per_1m is not None:
             row.output_usd_per_1m = max(0.0, float(body.output_usd_per_1m))
         if body.supports_vision is not None:

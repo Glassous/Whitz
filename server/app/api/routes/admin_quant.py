@@ -59,7 +59,9 @@ class EvalReportIn(BaseModel):
 class ModelPricingUpsertIn(BaseModel):
     model_pattern: str = Field(min_length=1, max_length=120)
     display_name: str = Field(default="", max_length=120)
+    currency: Literal["USD", "CNY"] = "USD"
     input_usd_per_1m: float = Field(ge=0.0, le=10000.0)
+    cached_input_usd_per_1m: float = Field(default=0.0, ge=0.0, le=10000.0)
     output_usd_per_1m: float = Field(ge=0.0, le=10000.0)
     is_active: bool = True
 
@@ -87,10 +89,14 @@ async def quant_summary(
                 func.coalesce(func.sum(case((RunTelemetry.status == "failed", 1), else_=0)), 0),
                 func.coalesce(func.sum(case((RunTelemetry.status != "completed", 1), else_=0)), 0),
                 func.coalesce(func.sum(RunTelemetry.prompt_tokens), 0),
+                func.coalesce(func.sum(RunTelemetry.cached_tokens), 0),
                 func.coalesce(func.sum(RunTelemetry.completion_tokens), 0),
                 func.coalesce(func.sum(RunTelemetry.total_tokens), 0),
                 func.avg(RunTelemetry.duration_ms),
-                func.coalesce(func.sum(RunTelemetry.estimated_cost_usd), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "USD", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "CNY", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "USD", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "CNY", 1), else_=0)), 0),
                 func.coalesce(func.sum(case((RunTelemetry.is_regenerated.is_(True), 1), else_=0)), 0),
                 func.coalesce(func.sum(RunTelemetry.hitl_denied_count), 0),
                 func.coalesce(func.sum(RunTelemetry.tool_calls_count), 0),
@@ -104,42 +110,55 @@ async def quant_summary(
     failed = int(agg[2] or 0)
     non_completed = int(agg[3] or 0)
     prompt_tokens = int(agg[4] or 0)
-    completion_tokens = int(agg[5] or 0)
-    total_tokens = int(agg[6] or 0)
-    avg_ms = _round_opt(agg[7], 1)
-    total_cost_usd = round(float(agg[8] or 0.0), 4)
-    regenerated_runs = int(agg[9] or 0)
-    hitl_denied = int(agg[10] or 0)
-    tool_calls_total = int(agg[11] or 0)
-    tool_errors_total = int(agg[12] or 0)
+    cached_tokens = int(agg[5] or 0)
+    completion_tokens = int(agg[6] or 0)
+    total_tokens = int(agg[7] or 0)
+    avg_ms = _round_opt(agg[8], 1)
+    total_cost_usd = round(float(agg[9] or 0.0), 4)
+    total_cost_cny = round(float(agg[10] or 0.0), 4)
+    usd_runs = int(agg[11] or 0)
+    cny_runs = int(agg[12] or 0)
+    regenerated_runs = int(agg[13] or 0)
+    hitl_denied = int(agg[14] or 0)
+    tool_calls_total = int(agg[15] or 0)
+    tool_errors_total = int(agg[16] or 0)
 
     custom_rates = await pricing.list_custom_rates(db)
     # If stored cost is zero on legacy rows with tokens, compute display cost cleanly
-    if total_cost_usd == 0.0 and total_tokens > 0:
+    if total_cost_usd == 0.0 and total_cost_cny == 0.0 and total_tokens > 0:
         tel_rows = (
             await db.execute(
                 select(
                     RunTelemetry.model_name,
                     RunTelemetry.model_route,
                     RunTelemetry.prompt_tokens,
+                    RunTelemetry.cached_tokens,
                     RunTelemetry.completion_tokens,
-                    RunTelemetry.estimated_cost_usd,
+                    RunTelemetry.estimated_cost,
+                    RunTelemetry.cost_currency,
                 ).where(RunTelemetry.created_at >= window_start)
             )
         ).all()
-        computed_sum = 0.0
-        for mname, mroute, pt, ct, stored_c in tel_rows:
+        computed_usd = 0.0
+        computed_cny = 0.0
+        for mname, mroute, pt, cached_t, ct, stored_c, stored_cur in tel_rows:
             c = float(stored_c or 0.0)
+            cur = (stored_cur or "USD").upper()
             if c <= 0.0 and (int(pt or 0) + int(ct or 0)) > 0:
-                c = pricing.calculate_cost_usd(
+                c, cur = pricing.calculate_cost_with_currency(
                     model_name=mname,
                     model_route=mroute,
                     prompt_tokens=int(pt or 0),
+                    cached_tokens=int(cached_t or 0),
                     completion_tokens=int(ct or 0),
                     custom_rates=custom_rates,
                 )
-            computed_sum += c
-        total_cost_usd = round(computed_sum, 4)
+            if cur == "CNY":
+                computed_cny += c
+            else:
+                computed_usd += c
+        total_cost_usd = round(computed_usd, 4)
+        total_cost_cny = round(computed_cny, 4)
 
     baseline_reasoning_cost_usd = round(
         pricing.calculate_reasoning_baseline_cost_usd(
@@ -181,7 +200,8 @@ async def quant_summary(
                 "coalesce(sum(total_tokens), 0) AS tokens, "
                 "percentile_cont(0.50) WITHIN GROUP (ORDER BY duration_ms) AS p50_ms, "
                 "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms, "
-                "coalesce(sum(estimated_cost_usd), 0) AS cost_usd "
+                "coalesce(sum(case when cost_currency = 'USD' then estimated_cost else 0 end), 0) AS cost_usd, "
+                "coalesce(sum(case when cost_currency = 'CNY' then estimated_cost else 0 end), 0) AS cost_cny "
                 "FROM run_telemetry WHERE created_at >= :since "
                 "GROUP BY 1 ORDER BY 1"
             ),
@@ -204,6 +224,7 @@ async def quant_summary(
                 "p50_ms": _round_opt(row[5], 1) if row else None,
                 "p95_ms": _round_opt(row[6], 1) if row else None,
                 "cost_usd": round(float(row[7] or 0.0), 4) if row else 0.0,
+                "cost_cny": round(float(row[8] or 0.0), 4) if row else 0.0,
             }
         )
 
@@ -255,12 +276,18 @@ async def quant_summary(
             "total_tokens": total_tokens,
             "total_credits": round(total_tokens / tpc, 2),
             "prompt_tokens": prompt_tokens,
+            "cached_tokens": cached_tokens,
+            "cache_hit_rate_pct": round((cached_tokens / prompt_tokens) * 100, 1) if prompt_tokens > 0 else 0.0,
             "completion_tokens": completion_tokens,
             "prompt_ratio_pct": round((prompt_tokens / token_sum) * 100, 1) if token_sum > 0 else 0.0,
         },
         "finops": {
             "total_cost_usd": total_cost_usd,
-            "avg_cost_per_run_usd": round(total_cost_usd / total_runs, 5) if total_runs > 0 else 0.0,
+            "avg_cost_per_run_usd": round(total_cost_usd / max(1, usd_runs), 5) if usd_runs > 0 else 0.0,
+            "total_cost_cny": total_cost_cny,
+            "avg_cost_per_run_cny": round(total_cost_cny / max(1, cny_runs), 5) if cny_runs > 0 else 0.0,
+            "usd_runs": usd_runs,
+            "cny_runs": cny_runs,
             "baseline_reasoning_cost_usd": baseline_reasoning_cost_usd,
             "routing_savings_usd": routing_savings_usd,
             "routing_savings_pct": routing_savings_pct,
@@ -299,7 +326,8 @@ async def quant_models_tools(
                 "sum(case when status = 'completed' then 1 else 0 end) AS completed, "
                 "coalesce(sum(total_tokens), 0) AS tokens, "
                 "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms, "
-                "coalesce(sum(estimated_cost_usd), 0) AS cost_usd "
+                "coalesce(sum(case when cost_currency = 'USD' then estimated_cost else 0 end), 0) AS cost_usd, "
+                "coalesce(sum(case when cost_currency = 'CNY' then estimated_cost else 0 end), 0) AS cost_cny "
                 "FROM run_telemetry WHERE created_at >= :since "
                 "GROUP BY model_route ORDER BY runs DESC"
             ),
@@ -317,6 +345,7 @@ async def quant_models_tools(
             "avg_tokens": round(int(r[3] or 0) / max(1, int(r[1] or 0)), 1),
             "p95_ms": _round_opt(r[4], 1),
             "cost_usd": round(float(r[5] or 0.0), 4),
+            "cost_cny": round(float(r[6] or 0.0), 4),
         }
         for r in route_rows
     ]
@@ -328,7 +357,8 @@ async def quant_models_tools(
                 func.count(RunTelemetry.id),
                 func.coalesce(func.sum(RunTelemetry.total_tokens), 0),
                 func.avg(RunTelemetry.duration_ms),
-                func.coalesce(func.sum(RunTelemetry.estimated_cost_usd), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "USD", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "CNY", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
             )
             .where(RunTelemetry.created_at >= since, RunTelemetry.model_name != "")
             .group_by(RunTelemetry.model_name)
@@ -343,6 +373,7 @@ async def quant_models_tools(
             "total_tokens": int(r[2] or 0),
             "avg_ms": _round_opt(r[3], 1),
             "cost_usd": round(float(r[4] or 0.0), 4),
+            "cost_cny": round(float(r[5] or 0.0), 4),
         }
         for r in model_rows
     ]
@@ -354,7 +385,8 @@ async def quant_models_tools(
                 func.count(func.distinct(RunTelemetry.user_id)),
                 func.count(RunTelemetry.id),
                 func.coalesce(func.sum(RunTelemetry.total_tokens), 0),
-                func.coalesce(func.sum(RunTelemetry.estimated_cost_usd), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "USD", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
+                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "CNY", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
             )
             .join(User, RunTelemetry.user_id == User.id)
             .where(RunTelemetry.created_at >= since)
@@ -368,7 +400,9 @@ async def quant_models_tools(
             "runs": int(r[2] or 0),
             "tokens": int(r[3] or 0),
             "cost_usd": round(float(r[4] or 0.0), 4),
+            "cost_cny": round(float(r[5] or 0.0), 4),
             "avg_cost_per_user_usd": round(float(r[4] or 0.0) / max(1, int(r[1] or 0)), 4),
+            "avg_cost_per_user_cny": round(float(r[5] or 0.0) / max(1, int(r[1] or 0)), 4),
         }
         for r in tier_rows
     ]
@@ -712,7 +746,9 @@ async def upsert_model_pricing(
         db,
         model_pattern=body.model_pattern,
         display_name=body.display_name,
+        currency=body.currency,
         input_usd_per_1m=body.input_usd_per_1m,
+        cached_input_usd_per_1m=body.cached_input_usd_per_1m,
         output_usd_per_1m=body.output_usd_per_1m,
         is_active=body.is_active,
         actor_id=admin.id,
@@ -764,7 +800,7 @@ async def export_quant_csv(
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["day", "runs", "completed", "failed", "tokens", "p50_ms", "p95_ms", "cost_usd"])
+    writer.writerow(["day", "runs", "completed", "failed", "tokens", "p50_ms", "p95_ms", "cost_usd", "cost_cny"])
     for row in summary_data["daily_latency"]:
         writer.writerow(
             [
@@ -776,6 +812,7 @@ async def export_quant_csv(
                 row["p50_ms"] if row["p50_ms"] is not None else "",
                 row["p95_ms"] if row["p95_ms"] is not None else "",
                 row["cost_usd"],
+                row.get("cost_cny", 0.0),
             ]
         )
     ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
