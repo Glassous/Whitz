@@ -85,12 +85,35 @@ async def test_admin_model_crud_and_role_exclusivity(client, admin, register):
     # Moving "default" role to Pro model clears "default" from Free model
     r_patch = await client.patch(
         f"/api/admin/models/{pro_id}",
-        json={"system_roles": ["default", "reasoning"], "credit_multiplier": 3.0},
+        json={"system_roles": ["default", "reasoning"], "credit_multiplier": 3.0, "icon": "DeepSeek"},
         headers=admin_hdrs,
     )
     assert r_patch.status_code == 200
     assert r_patch.json()["credit_multiplier"] == 3.0
+    assert r_patch.json()["icon"] == "deepseek"
     assert set(r_patch.json()["system_roles"]) == {"default", "reasoning"}
+
+    # Clone provider config including encrypted API key without exposing plaintext
+    r_clone = await client.post(
+        "/api/admin/models",
+        json={
+            "slug": f"pro-clone-{uuid.uuid4().hex[:6]}",
+            "display_name": "Whitz Pro Clone",
+            "provider_name": "DeepSeek",
+            "icon": "deepseek",
+            "base_url": "https://pro.example/v1",
+            "upstream_model": "pro-chat",
+            "copy_api_key_from_model_id": pro_id,
+            "min_tier": "pro",
+            "credit_multiplier": 1.0,
+        },
+        headers=admin_hdrs,
+    )
+    assert r_clone.status_code == 201, r_clone.text
+    clone_data = r_clone.json()
+    assert clone_data["has_api_key"] is True
+    assert clone_data["api_key_hint"] == r_patch.json()["api_key_hint"]
+    assert "sk-pro-secret" not in json.dumps(clone_data)
 
     r_list = await client.get("/api/admin/models", headers=admin_hdrs)
     assert r_list.status_code == 200

@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { useModelsStore } from "../../stores/models";
 import type { PublicModelItem } from "../../types";
 import AppIcon from "../ui/AppIcon.vue";
+import ModelIcon from "../common/ModelIcon.vue";
 
 const models = useModelsStore();
 const popoverRef = ref<HTMLElement | null>(null);
@@ -60,7 +61,7 @@ function formatMultiplier(m: number): string {
     class="model-picker-popover w-[min(17.5rem,calc(100dvw-2rem))]"
     @toggle="onTogglePopover"
   >
-    <div class="no-scrollbar max-h-72 space-y-0.5 overflow-y-auto p-1.5">
+    <div class="no-scrollbar max-h-[min(36rem,calc(100dvh-10rem))] space-y-0.5 overflow-y-auto p-1.5">
       <div
         v-if="upgradePrompt"
         role="status"
@@ -121,6 +122,11 @@ function formatMultiplier(m: number): string {
             class="h-3.5 w-3.5 shrink-0 transition-opacity"
             :class="models.selectedModelId === item.id ? 'opacity-100 text-accent' : 'opacity-0'"
             :stroke-width="2.4"
+          />
+          <ModelIcon
+            :name="item.icon"
+            :fallback-text="item.provider_name || item.display_name"
+            size-class="h-4 w-4"
           />
           <span class="truncate text-[13px] font-medium">{{ item.display_name }}</span>
           <span

@@ -1013,6 +1013,7 @@ export interface AdminModelItem {
   display_name: string;
   description: string;
   provider_name: string;
+  icon: string;
   base_url: string;
   upstream_model: string;
   has_api_key: boolean;
@@ -1058,9 +1059,11 @@ export interface AdminModelPayload {
   display_name: string;
   description: string;
   provider_name: string;
+  icon: string;
   base_url: string;
   upstream_model: string;
   api_key?: string;
+  copy_api_key_from_model_id?: string | null;
   clear_api_key?: boolean;
   min_tier: MembershipTier;
   credit_multiplier: number;

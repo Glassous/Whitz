@@ -83,6 +83,7 @@ export interface PublicModelItem {
   display_name: string;
   description: string;
   provider_name: string;
+  icon?: string;
   min_tier: MembershipTier;
   credit_multiplier: number;
   supports_vision: boolean;

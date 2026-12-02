@@ -88,6 +88,7 @@ class RuntimeModel:
     display_name: str
     description: str
     provider_name: str
+    icon: str
     base_url: str
     upstream_model: str
     api_key: str
@@ -197,6 +198,14 @@ def normalize_roles(roles: list[str] | tuple[str, ...] | None) -> list[str]:
     return out
 
 
+def normalize_icon(icon: str | None) -> str:
+    raw = (icon or "").strip().lower()
+    if not raw:
+        return ""
+    cleaned = re.sub(r"[^a-z0-9_-]", "", raw)[:64]
+    return cleaned
+
+
 def normalize_thinking_style(style: str | None) -> str:
     val = (style or "auto").strip().lower()
     if val not in VALID_THINKING_STYLES:
@@ -245,6 +254,7 @@ def _row_to_runtime(row: LlmModel) -> RuntimeModel:
         display_name=row.display_name,
         description=row.description or "",
         provider_name=row.provider_name or "",
+        icon=normalize_icon(getattr(row, "icon", "")),
         base_url=(row.base_url or "").strip().rstrip("/"),
         upstream_model=(row.upstream_model or "").strip(),
         api_key=decrypt_secret(row.encrypted_api_key),
@@ -296,6 +306,7 @@ def _env_fallback_models() -> list[RuntimeModel]:
             display_name=model,
             description="环境变量默认模型",
             provider_name="Env",
+            icon="",
             base_url=base,
             upstream_model=model,
             api_key=key,
@@ -339,6 +350,7 @@ def _env_fallback_models() -> list[RuntimeModel]:
                 display_name=rm,
                 description=f"环境变量 {role_name} 路由模型",
                 provider_name="Env",
+                icon="",
                 base_url=rb,
                 upstream_model=rm,
                 api_key=rk,
@@ -559,6 +571,7 @@ def serialize_public_model(m: RuntimeModel, user_tier: str) -> dict[str, Any]:
         "display_name": m.display_name,
         "description": m.description,
         "provider_name": m.provider_name,
+        "icon": m.icon,
         "min_tier": m.min_tier,
         "credit_multiplier": m.credit_multiplier,
         "supports_vision": m.supports_vision,
@@ -579,6 +592,7 @@ def serialize_admin_model(row: LlmModel) -> dict[str, Any]:
         "display_name": row.display_name,
         "description": row.description or "",
         "provider_name": row.provider_name or "",
+        "icon": normalize_icon(getattr(row, "icon", "")),
         "base_url": row.base_url,
         "upstream_model": row.upstream_model,
         "has_api_key": bool(row.encrypted_api_key),

@@ -1175,6 +1175,7 @@ class LlmModel(Base):
     display_name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(String(300), default="", server_default="")
     provider_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    icon: Mapped[str] = mapped_column(String(64), default="", server_default="")
     base_url: Mapped[str] = mapped_column(String(512))
     upstream_model: Mapped[str] = mapped_column(String(160))
     encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)

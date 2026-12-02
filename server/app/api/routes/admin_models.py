@@ -39,9 +39,11 @@ class AdminModelCreateIn(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=300)
     provider_name: str = Field(default="", max_length=80)
+    icon: str = Field(default="", max_length=64)
     base_url: str = Field(min_length=1, max_length=512)
     upstream_model: str = Field(min_length=1, max_length=160)
     api_key: str = Field(default="", max_length=1024)
+    copy_api_key_from_model_id: uuid.UUID | None = None
     min_tier: Literal["free", "plus", "pro"] = "free"
     credit_multiplier: float = Field(default=1.0, gt=0.0, le=100.0)
     currency: Literal["USD", "CNY"] = "USD"
@@ -69,9 +71,11 @@ class AdminModelUpdateIn(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=300)
     provider_name: str | None = Field(default=None, max_length=80)
+    icon: str | None = Field(default=None, max_length=64)
     base_url: str | None = Field(default=None, min_length=1, max_length=512)
     upstream_model: str | None = Field(default=None, min_length=1, max_length=160)
     api_key: str | None = Field(default=None, max_length=1024)
+    copy_api_key_from_model_id: uuid.UUID | None = None
     clear_api_key: bool = False
     min_tier: Literal["free", "plus", "pro"] | None = None
     credit_multiplier: float | None = Field(default=None, gt=0.0, le=100.0)
@@ -158,12 +162,18 @@ async def create_admin_model(
 
     await model_registry.clear_roles_from_others(db, roles)
     enc_key, key_hint = model_registry.encrypt_secret(body.api_key)
+    if not enc_key and body.copy_api_key_from_model_id is not None:
+        src_row = await db.get(LlmModel, body.copy_api_key_from_model_id)
+        if src_row is not None and src_row.encrypted_api_key:
+            enc_key = src_row.encrypted_api_key
+            key_hint = src_row.api_key_hint
 
     row = LlmModel(
         slug=clean_slug,
         display_name=body.display_name.strip()[:120],
         description=body.description.strip()[:300],
         provider_name=body.provider_name.strip()[:80],
+        icon=model_registry.normalize_icon(body.icon),
         base_url=safe_base,
         upstream_model=body.upstream_model.strip()[:160],
         encrypted_api_key=enc_key,
@@ -249,6 +259,8 @@ async def update_admin_model(
             row.description = body.description.strip()[:300]
         if body.provider_name is not None:
             row.provider_name = body.provider_name.strip()[:80]
+        if body.icon is not None:
+            row.icon = model_registry.normalize_icon(body.icon)
         if body.base_url is not None:
             row.base_url = model_registry.validate_base_url(body.base_url)
         if body.upstream_model is not None:
@@ -260,6 +272,11 @@ async def update_admin_model(
             enc_key, key_hint = model_registry.encrypt_secret(body.api_key)
             row.encrypted_api_key = enc_key
             row.api_key_hint = key_hint
+        elif body.copy_api_key_from_model_id is not None and body.copy_api_key_from_model_id != row.id:
+            src_row = await db.get(LlmModel, body.copy_api_key_from_model_id)
+            if src_row is not None and src_row.encrypted_api_key:
+                row.encrypted_api_key = src_row.encrypted_api_key
+                row.api_key_hint = src_row.api_key_hint
         if body.min_tier is not None:
             row.min_tier = model_registry.normalize_min_tier(body.min_tier)
         if body.credit_multiplier is not None:

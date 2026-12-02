@@ -15,6 +15,7 @@ import BaseBadge from "../components/ui/BaseBadge.vue";
 import BaseButton from "../components/ui/BaseButton.vue";
 import BaseModal from "../components/ui/BaseModal.vue";
 import Icon from "../components/ui/Icon.vue";
+import ModelIcon, { MODEL_ICON_OPTIONS } from "../components/common/ModelIcon.vue";
 
 const ROLE_META: Array<{ key: SystemModelRole; label: string; hint: string }> = [
   { key: "default", label: "默认主模型", hint: "常规对话与兜底执行" },
@@ -69,10 +70,12 @@ const form = reactive({
   display_name: "",
   slug: "",
   provider_name: "",
+  icon: "",
   description: "",
   base_url: "",
   upstream_model: "",
   api_key: "",
+  copy_api_key_from_model_id: "" as string,
   clear_api_key: false,
   min_tier: "free" as MembershipTier,
   credit_multiplier: "1.0",
@@ -98,6 +101,35 @@ const form = reactive({
 
 const items = computed(() => listData.value?.items ?? []);
 const rolesSummary = computed(() => listData.value?.roles);
+const providerPresets = computed(() =>
+  items.value.filter((item) => !editingItem.value || item.id !== editingItem.value.id),
+);
+const copiedKeySource = computed(() =>
+  form.copy_api_key_from_model_id
+    ? items.value.find((m) => m.id === form.copy_api_key_from_model_id) ?? null
+    : null,
+);
+const selectedPresetId = ref("");
+
+function applyProviderPreset(sourceId: string) {
+  selectedPresetId.value = sourceId;
+  const src = items.value.find((m) => m.id === sourceId);
+  if (!src) return;
+  form.provider_name = src.provider_name || "";
+  form.base_url = src.base_url || "";
+  form.icon = src.icon || "";
+  form.currency = src.currency === "CNY" ? "CNY" : "USD";
+  form.thinking_param_style = src.thinking_param_style || "auto";
+  form.pricing_mode = src.pricing_mode ?? "standard";
+  form.offpeak_discount_ratio = String(src.offpeak_discount_ratio ?? 1.0);
+  if (src.has_api_key) {
+    form.copy_api_key_from_model_id = src.id;
+    form.api_key = "";
+    form.clear_api_key = false;
+  } else {
+    form.copy_api_key_from_model_id = "";
+  }
+}
 
 function resetForm(item?: AdminModelItem) {
   formError.value = null;
@@ -106,13 +138,16 @@ function resetForm(item?: AdminModelItem) {
   showApiKey.value = false;
   if (!item) {
     editingItem.value = null;
+    selectedPresetId.value = "";
     form.display_name = "";
     form.slug = "";
     form.provider_name = "";
+    form.icon = "";
     form.description = "";
     form.base_url = "";
     form.upstream_model = "";
     form.api_key = "";
+    form.copy_api_key_from_model_id = "";
     form.clear_api_key = false;
     form.min_tier = "free";
     form.credit_multiplier = "1.0";
@@ -137,13 +172,16 @@ function resetForm(item?: AdminModelItem) {
     return;
   }
   editingItem.value = item;
+  selectedPresetId.value = "";
   form.display_name = item.display_name;
   form.slug = item.slug;
   form.provider_name = item.provider_name;
+  form.icon = item.icon || "";
   form.description = item.description;
   form.base_url = item.base_url;
   form.upstream_model = item.upstream_model;
   form.api_key = "";
+  form.copy_api_key_from_model_id = "";
   form.clear_api_key = false;
   form.min_tier = item.min_tier;
   form.credit_multiplier = String(item.credit_multiplier);
@@ -208,6 +246,7 @@ function buildPayload(): AdminModelPayload {
     display_name: form.display_name.trim(),
     description: form.description.trim(),
     provider_name: form.provider_name.trim(),
+    icon: form.icon.trim(),
     base_url: form.base_url.trim(),
     upstream_model: form.upstream_model.trim(),
     min_tier: form.min_tier,
@@ -238,6 +277,8 @@ function buildPayload(): AdminModelPayload {
   };
   if (form.api_key.trim()) {
     payload.api_key = form.api_key.trim();
+  } else if (form.copy_api_key_from_model_id && !form.clear_api_key) {
+    payload.copy_api_key_from_model_id = form.copy_api_key_from_model_id;
   }
   if (editingItem.value && form.clear_api_key) {
     payload.clear_api_key = true;
@@ -288,7 +329,7 @@ async function testDraftConnection() {
       base_url: form.base_url.trim(),
       upstream_model: form.upstream_model.trim(),
       api_key: form.api_key.trim(),
-      model_id: editingItem.value?.id ?? null,
+      model_id: form.copy_api_key_from_model_id || editingItem.value?.id || null,
     });
   } catch (e: unknown) {
     probeError.value = readableError(e);
@@ -437,6 +478,7 @@ onMounted(() => {
           <tr v-for="item in items" :key="item.id" class="hover:bg-hover/40">
             <th scope="row" class="px-4 py-3.5 align-top font-normal">
               <div class="flex flex-wrap items-center gap-2">
+                <ModelIcon :name="item.icon" :fallback-text="item.provider_name || item.display_name" size-class="h-4 w-4" />
                 <span class="font-medium text-fg">{{ item.display_name }}</span>
                 <code class="rounded bg-canvas px-1.5 py-0.5 text-[11px] text-fg-muted">{{ item.slug }}</code>
                 <span v-if="item.provider_name" class="text-xs text-fg-faint">{{ item.provider_name }}</span>
@@ -527,6 +569,26 @@ onMounted(() => {
           {{ formError }}
         </div>
 
+        <div
+          v-if="providerPresets.length > 0"
+          class="rounded-xl border border-line bg-sidebar/60 p-3"
+        >
+          <label :for="`${fidPrefix}-preset`" class="mb-1 block text-xs font-medium text-fg-muted">
+            重复供应商一键填充（自动带出 Base URL、密钥、图标与协议）
+          </label>
+          <select
+            :id="`${fidPrefix}-preset`"
+            :value="selectedPresetId"
+            class="focus-ring h-9 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+            @change="applyProviderPreset(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">选择已有供应商 / 模型以复用配置...</option>
+            <option v-for="preset in providerPresets" :key="preset.id" :value="preset.id">
+              {{ preset.provider_name || "未分组" }} · {{ preset.display_name }} ({{ preset.base_url }}){{ preset.has_api_key ? ` · 含密钥 ${preset.api_key_hint}` : "" }}
+            </option>
+          </select>
+        </div>
+
         <fieldset class="space-y-3 rounded-xl border border-line p-4">
           <legend class="px-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">基本信息与上游接口</legend>
           <div class="grid gap-3 sm:grid-cols-2">
@@ -613,7 +675,13 @@ onMounted(() => {
           <div>
             <div class="mb-1 flex items-center justify-between gap-2">
               <label :for="`${fidPrefix}-apikey`" class="text-xs font-medium text-fg-muted">
-                API Key {{ editingItem?.has_api_key ? `（已保存 ${editingItem.api_key_hint}，留空保持不变）` : "" }}
+                API Key
+                <template v-if="copiedKeySource && !form.api_key.trim()">
+                  （已关联复用「{{ copiedKeySource.display_name }}」的密钥 {{ copiedKeySource.api_key_hint }}，留空即可）
+                </template>
+                <template v-else-if="editingItem?.has_api_key">
+                  （已保存 {{ editingItem.api_key_hint }}，留空保持不变）
+                </template>
               </label>
               <button
                 type="button"
@@ -648,6 +716,32 @@ onMounted(() => {
           </div>
 
           <div>
+            <span class="mb-1.5 block text-xs font-medium text-fg-muted">模型图标</span>
+            <div class="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+              <button
+                type="button"
+                class="focus-ring flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs transition-colors"
+                :class="!form.icon ? 'border-primary bg-accent-weak/40 font-medium text-fg' : 'border-line bg-canvas text-fg-muted hover:text-fg'"
+                @click="form.icon = ''"
+              >
+                <ModelIcon name="" :fallback-text="form.provider_name || form.display_name" size-class="h-4 w-4" />
+                <span class="truncate">自动</span>
+              </button>
+              <button
+                v-for="opt in MODEL_ICON_OPTIONS"
+                :key="opt.key"
+                type="button"
+                class="focus-ring flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-xs transition-colors"
+                :class="form.icon === opt.key ? 'border-primary bg-accent-weak/40 font-medium text-fg' : 'border-line bg-canvas text-fg-muted hover:text-fg'"
+                @click="form.icon = opt.key"
+              >
+                <ModelIcon :name="opt.key" size-class="h-4 w-4" />
+                <span class="truncate">{{ opt.label }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
             <label :for="`${fidPrefix}-desc`" class="mb-1 block text-xs font-medium text-fg-muted">面向用户的模型简介</label>
             <input
               :id="`${fidPrefix}-desc`"
@@ -672,6 +766,26 @@ onMounted(() => {
             </div>
           </div>
         </fieldset>
+
+        <div
+          v-if="providerPresets.length > 0"
+          class="rounded-xl border border-line bg-sidebar/60 p-3"
+        >
+          <label :for="`${fidPrefix}-preset`" class="mb-1 block text-xs font-medium text-fg-muted">
+            重复供应商一键填充（自动带出 Base URL、密钥、图标与协议）
+          </label>
+          <select
+            :id="`${fidPrefix}-preset`"
+            :value="selectedPresetId"
+            class="focus-ring h-9 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+            @change="applyProviderPreset(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">选择已有供应商 / 模型以复用配置...</option>
+            <option v-for="preset in providerPresets" :key="preset.id" :value="preset.id">
+              {{ preset.provider_name || "未分组" }} · {{ preset.display_name }} ({{ preset.base_url }}){{ preset.has_api_key ? ` · 含密钥 ${preset.api_key_hint}` : "" }}
+            </option>
+          </select>
+        </div>
 
         <fieldset class="space-y-3 rounded-xl border border-line p-4">
           <legend class="px-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">会员门槛与积分倍率</legend>
@@ -816,6 +930,26 @@ onMounted(() => {
             </div>
           </div>
         </fieldset>
+
+        <div
+          v-if="providerPresets.length > 0"
+          class="rounded-xl border border-line bg-sidebar/60 p-3"
+        >
+          <label :for="`${fidPrefix}-preset`" class="mb-1 block text-xs font-medium text-fg-muted">
+            重复供应商一键填充（自动带出 Base URL、密钥、图标与协议）
+          </label>
+          <select
+            :id="`${fidPrefix}-preset`"
+            :value="selectedPresetId"
+            class="focus-ring h-9 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+            @change="applyProviderPreset(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">选择已有供应商 / 模型以复用配置...</option>
+            <option v-for="preset in providerPresets" :key="preset.id" :value="preset.id">
+              {{ preset.provider_name || "未分组" }} · {{ preset.display_name }} ({{ preset.base_url }}){{ preset.has_api_key ? ` · 含密钥 ${preset.api_key_hint}` : "" }}
+            </option>
+          </select>
+        </div>
 
         <fieldset class="space-y-3 rounded-xl border border-line p-4">
           <legend class="px-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">系统角色与能力参数</legend>
