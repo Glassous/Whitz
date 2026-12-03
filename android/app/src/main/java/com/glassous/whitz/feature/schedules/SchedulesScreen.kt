@@ -81,6 +81,8 @@ import com.glassous.whitz.core.util.DateTimeUtils
 import com.glassous.whitz.feature.chat.ChatViewModel
 import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
+import com.glassous.whitz.ui.theme.SecondarySharedOrigin
+import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
@@ -128,16 +130,21 @@ fun SchedulesScreen(
         onBack = onBack,
         overlay = {
             if (!oneHanded.enabled) {
-                FloatingActionButton(
-                    onClick = { onOpenEditor(null) },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                SharedCardOriginContainer(
+                    origin = SecondarySharedOrigin.SCHEDULES_ADD,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp)
                         .padding(bottom = navBottom),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "新建定时任务")
+                ) { _ ->
+                    FloatingActionButton(
+                        onClick = { onOpenEditor(null) },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "新建定时任务")
+                    }
                 }
             }
             WhitzOneHandedActionDock {

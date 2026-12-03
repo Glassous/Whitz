@@ -188,7 +188,10 @@ import com.glassous.whitz.core.model.resolvedAssistantName
 import com.glassous.whitz.core.util.DateTimeUtils
 import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
+import com.glassous.whitz.ui.theme.SecondarySharedOrigin
+import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzBrandMark
+import com.glassous.whitz.ui.theme.pressClickable
 import com.glassous.whitz.ui.theme.WhitzGlassCircleButton
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzLogoMark
@@ -349,10 +352,14 @@ private class FileTokenVisualTransformation(
 fun ChatScreen(
     vm: ChatViewModel,
     onOpenSettings: () -> Unit,
+    onOpenSettingsWithOrigin: (SecondarySharedOrigin?) -> Unit = { onOpenSettings() },
     onOpenSettingsRoute: (String) -> Unit = {},
     onOpenLibrary: () -> Unit,
+    onOpenLibraryWithOrigin: (SecondarySharedOrigin?) -> Unit = { onOpenLibrary() },
     onOpenSchedules: () -> Unit,
+    onOpenSchedulesWithOrigin: (SecondarySharedOrigin?) -> Unit = { onOpenSchedules() },
     onOpenPosts: () -> Unit,
+    onOpenPostsWithOrigin: (SecondarySharedOrigin?) -> Unit = { onOpenPosts() },
     onOpenTaskDetails: (Int) -> Unit,
 ) {
     val ui by vm.ui.collectAsState()
@@ -738,11 +745,21 @@ fun ChatScreen(
                             onCloseDrawer = {},
                             onSelectMain = { vm.openMainConversation() },
                             onCreateSide = { vm.createSideConversation() },
-                            onOpenLibrary = onOpenLibrary,
-                            onOpenSchedules = onOpenSchedules,
+                            onOpenLibrary = {
+                                onOpenLibraryWithOrigin(
+                                    if (desktopSidebarCollapsed) null else SecondarySharedOrigin.SIDEBAR_LIBRARY
+                                )
+                            },
+                            onOpenSchedules = {
+                                onOpenSchedulesWithOrigin(
+                                    if (desktopSidebarCollapsed) null else SecondarySharedOrigin.SIDEBAR_SCHEDULES
+                                )
+                            },
                             onOpenPosts = {
                                 vm.posts.markRead()
-                                onOpenPosts()
+                                onOpenPostsWithOrigin(
+                                    if (desktopSidebarCollapsed) null else SecondarySharedOrigin.SIDEBAR_POSTS
+                                )
                             },
                             hasUnreadPosts = postsUi.hasUnread,
                             onOpenSearch = { showSearch = true },
@@ -751,7 +768,12 @@ fun ChatScreen(
                             onTogglePin = { id, pin -> vm.togglePin(id, pin) },
                             onRename = { renameTarget = it },
                             onDelete = { deleteTarget = it },
-                            onOpenSettings = onOpenSettings,
+                            onOpenSettings = {
+                                onOpenSettingsWithOrigin(
+                                    if (desktopSidebarCollapsed) null else SecondarySharedOrigin.SIDEBAR_SETTINGS
+                                )
+                            },
+                            useSharedOrigin = !desktopSidebarCollapsed,
                         )
                     }
                 }
@@ -2224,17 +2246,14 @@ fun ChatScreen(
                                 scope.launch { drawerState.close() }
                             },
                             onOpenLibrary = {
-                                scope.launch { drawerState.close() }
-                                onOpenLibrary()
+                                onOpenLibraryWithOrigin(SecondarySharedOrigin.SIDEBAR_LIBRARY)
                             },
                             onOpenSchedules = {
-                                scope.launch { drawerState.close() }
-                                onOpenSchedules()
+                                onOpenSchedulesWithOrigin(SecondarySharedOrigin.SIDEBAR_SCHEDULES)
                             },
                             onOpenPosts = {
                                 vm.posts.markRead()
-                                scope.launch { drawerState.close() }
-                                onOpenPosts()
+                                onOpenPostsWithOrigin(SecondarySharedOrigin.SIDEBAR_POSTS)
                             },
                             hasUnreadPosts = postsUi.hasUnread,
                             onOpenSearch = { showSearch = true },
@@ -2246,7 +2265,10 @@ fun ChatScreen(
                             onTogglePin = { id, pin -> vm.togglePin(id, pin) },
                             onRename = { renameTarget = it },
                             onDelete = { deleteTarget = it },
-                            onOpenSettings = onOpenSettings,
+                            onOpenSettings = {
+                                onOpenSettingsWithOrigin(SecondarySharedOrigin.SIDEBAR_SETTINGS)
+                            },
+                            useSharedOrigin = true,
                         )
                     }
                 },
@@ -2552,6 +2574,7 @@ private fun SidebarContent(
     onRename: (Conversation) -> Unit,
     onDelete: (Conversation) -> Unit,
     onOpenSettings: () -> Unit,
+    useSharedOrigin: Boolean = false,
 ) {
     val colors = LocalWhitzColors.current
     val oneHanded = LocalOneHandedConfig.current
@@ -2614,31 +2637,42 @@ private fun SidebarContent(
 
         val actionRowsSection: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenPosts)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = "动态", tint = colors.fgMuted, modifier = Modifier.size(19.dp))
-                        if (hasUnreadPosts) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.danger),
-                            )
+                val postsRow: @Composable (Modifier) -> Unit = { titleMod ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .pressClickable(onClick = onOpenPosts)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = "动态", tint = colors.fgMuted, modifier = Modifier.size(19.dp))
+                            if (hasUnreadPosts) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.danger),
+                                )
+                            }
+                        }
+                        if (!collapsed) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("动态", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.fgMuted, modifier = titleMod)
                         }
                     }
-                    if (!collapsed) {
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("动态", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.fgMuted)
-                    }
+                }
+                if (useSharedOrigin) {
+                    SharedCardOriginContainer(
+                        origin = SecondarySharedOrigin.SIDEBAR_POSTS,
+                        shape = RoundedCornerShape(12.dp),
+                        content = postsRow,
+                    )
+                } else {
+                    postsRow(Modifier)
                 }
 
                 Row(
@@ -2646,7 +2680,7 @@ private fun SidebarContent(
                         .fillMaxWidth()
                         .height(42.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenSearch)
+                        .pressClickable(onClick = onOpenSearch)
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2657,36 +2691,58 @@ private fun SidebarContent(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenLibrary)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = "资料库", tint = colors.fgMuted, modifier = Modifier.size(19.dp))
-                    if (!collapsed) {
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("资料库", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.fgMuted)
+                val libraryRow: @Composable (Modifier) -> Unit = { titleMod ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .pressClickable(onClick = onOpenLibrary)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = "资料库", tint = colors.fgMuted, modifier = Modifier.size(19.dp))
+                        if (!collapsed) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("资料库", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.fgMuted, modifier = titleMod)
+                        }
                     }
                 }
+                if (useSharedOrigin) {
+                    SharedCardOriginContainer(
+                        origin = SecondarySharedOrigin.SIDEBAR_LIBRARY,
+                        shape = RoundedCornerShape(12.dp),
+                        content = libraryRow,
+                    )
+                } else {
+                    libraryRow(Modifier)
+                }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenSchedules)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Schedule, contentDescription = "定时任务", tint = colors.fgMuted, modifier = Modifier.size(19.dp))
-                    if (!collapsed) {
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text("定时任务", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.fgMuted)
+                val schedulesRow: @Composable (Modifier) -> Unit = { titleMod ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .pressClickable(onClick = onOpenSchedules)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = "定时任务", tint = colors.fgMuted, modifier = Modifier.size(19.dp))
+                        if (!collapsed) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("定时任务", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.fgMuted, modifier = titleMod)
+                        }
                     }
+                }
+                if (useSharedOrigin) {
+                    SharedCardOriginContainer(
+                        origin = SecondarySharedOrigin.SIDEBAR_SCHEDULES,
+                        shape = RoundedCornerShape(12.dp),
+                        content = schedulesRow,
+                    )
+                } else {
+                    schedulesRow(Modifier)
                 }
             }
         }
@@ -2928,59 +2984,76 @@ private fun SidebarContent(
         }
 
         // Very Bottom: User profile (kept at the very bottom)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = navBottom + 10.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (!userAvatarUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = userAvatarUrl,
-                    contentDescription = "头像",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(34.dp).clip(CircleShape),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = (user?.displayName?.firstOrNull() ?: 'U').uppercase(),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
+        val settingsProfileRow: @Composable () -> Unit = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .pressClickable(onClick = onOpenSettings)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!userAvatarUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = userAvatarUrl,
+                        contentDescription = "头像",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(34.dp).clip(CircleShape),
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = (user?.displayName?.firstOrNull() ?: 'U').uppercase(),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+                if (!collapsed) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = user?.displayName ?: "未登录",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val creditsLabel = ui.credits?.let { "${it.tierLabel} · ${it.quotaPercentLabel()}" }
+                            ?: (user?.email ?: "")
+                        Text(
+                            text = creditsLabel,
+                            fontSize = 11.sp,
+                            color = colors.fgFaint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            if (!collapsed) {
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = user?.displayName ?: "未登录",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val creditsLabel = ui.credits?.let { "${it.tierLabel} · ${it.quotaPercentLabel()}" }
-                        ?: (user?.email ?: "")
-                    Text(
-                        text = creditsLabel,
-                        fontSize = 11.sp,
-                        color = colors.fgFaint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = navBottom + 10.dp),
+        ) {
+            if (useSharedOrigin) {
+                SharedCardOriginContainer(
+                    origin = SecondarySharedOrigin.SIDEBAR_SETTINGS,
+                    shape = RoundedCornerShape(14.dp),
+                ) { _ ->
+                    settingsProfileRow()
                 }
+            } else {
+                settingsProfileRow()
             }
         }
     }

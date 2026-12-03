@@ -110,6 +110,8 @@ import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.OpenInNew
 import com.glassous.whitz.ui.theme.RateReview
+import com.glassous.whitz.ui.theme.SecondarySharedOrigin
+import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionButton
@@ -157,8 +159,19 @@ fun PostsScreen(
         title = "动态",
         onBack = onBack,
         actions = {
-            IconButton(onClick = onOpenGuide) {
-                Icon(Icons.Default.Info, contentDescription = "功能说明", tint = colors.fgMuted)
+            if (!oneHanded.enabled) {
+                SharedCardOriginContainer(
+                    origin = SecondarySharedOrigin.POSTS_GUIDE,
+                    shape = CircleShape,
+                ) { _ ->
+                    IconButton(onClick = onOpenGuide) {
+                        Icon(Icons.Default.Info, contentDescription = "功能说明", tint = colors.fgMuted)
+                    }
+                }
+            } else {
+                IconButton(onClick = onOpenGuide) {
+                    Icon(Icons.Default.Info, contentDescription = "功能说明", tint = colors.fgMuted)
+                }
             }
             if (isEnabled) {
                 IconButton(
@@ -171,17 +184,22 @@ fun PostsScreen(
         },
         overlay = {
             if (isEnabled && !oneHanded.enabled) {
-                FloatingActionButton(
-                    onClick = onOpenCompose,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                SharedCardOriginContainer(
+                    origin = SecondarySharedOrigin.POSTS_COMPOSE,
                     shape = CircleShape,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .padding(16.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "发布私人动态")
+                ) { _ ->
+                    FloatingActionButton(
+                        onClick = onOpenCompose,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = CircleShape,
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "发布私人动态")
+                    }
                 }
             }
             WhitzOneHandedActionDock {
@@ -1052,11 +1070,16 @@ fun PostsGuideScreen(
                         ) {
                             Text(if (isEnabled) "关闭功能" else "开启私人动态", fontSize = 13.sp)
                         }
-                        OutlinedButton(
-                            onClick = onOpenMemorySettings,
+                        SharedCardOriginContainer(
+                            origin = SecondarySharedOrigin.POSTS_GUIDE_MEMORY,
                             shape = RoundedCornerShape(999.dp),
-                        ) {
-                            Text("管理记忆", fontSize = 13.sp)
+                        ) { titleMod ->
+                            OutlinedButton(
+                                onClick = onOpenMemorySettings,
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Text("管理记忆", fontSize = 13.sp, modifier = titleMod)
+                            }
                         }
                     }
                 }

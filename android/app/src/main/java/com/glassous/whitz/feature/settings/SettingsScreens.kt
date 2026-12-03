@@ -111,13 +111,17 @@ import com.glassous.whitz.core.model.resolvedAssistantName
 import com.glassous.whitz.core.model.weeklyPercent
 import com.glassous.whitz.core.util.DateTimeUtils
 import com.glassous.whitz.feature.chat.LibraryPane
+import com.glassous.whitz.ui.theme.LocalSecondaryPageNavigator
 import com.glassous.whitz.ui.theme.LocalWhitzColors
+import com.glassous.whitz.ui.theme.SecondarySharedOrigin
+import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzLogoMark
 import com.glassous.whitz.ui.theme.WhitzOneHandedBackDock
 import com.glassous.whitz.ui.theme.WhitzTextField
+import com.glassous.whitz.ui.theme.pressClickable
 
 object SettingsRoutes {
     const val GRAPH = "settings"
@@ -197,6 +201,7 @@ fun SettingsHomeScreen(
     onLoggedOut: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    val secondaryNav = LocalSecondaryPageNavigator.current
     val user by vm.user.collectAsState()
     val theme by vm.themePreference.collectAsState()
     val oneHanded by vm.oneHandedConfig.collectAsState()
@@ -224,49 +229,55 @@ fun SettingsHomeScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        vm.clearFeedback()
-                        onNavigateRoute(SettingsRoutes.PROFILE)
-                    },
+            SharedCardOriginContainer(
+                origin = SecondarySharedOrigin.SETTINGS_PROFILE,
                 shape = RoundedCornerShape(18.dp),
-                color = colors.surface,
-                border = BorderStroke(0.5.dp, colors.line),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            ) { _ ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .pressClickable {
+                            vm.clearFeedback()
+                            secondaryNav?.push(SettingsRoutes.PROFILE, SecondarySharedOrigin.SETTINGS_PROFILE)
+                                ?: onNavigateRoute(SettingsRoutes.PROFILE)
+                        },
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.line),
                 ) {
-                    val avatarUrl = vm.resolveAssetUrl(user?.avatarUrl)
-                    if (!avatarUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = avatarUrl,
-                            contentDescription = "头像",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(48.dp).clip(CircleShape),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                (user?.displayName?.firstOrNull() ?: 'U').uppercase(),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val avatarUrl = vm.resolveAssetUrl(user?.avatarUrl)
+                        if (!avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = avatarUrl,
+                                contentDescription = "头像",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(48.dp).clip(CircleShape),
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    (user?.displayName?.firstOrNull() ?: 'U').uppercase(),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(user?.displayName ?: "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = colors.fg)
+                            Text(user?.email ?: "", fontSize = 13.sp, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(user?.displayName ?: "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = colors.fg)
-                        Text(user?.email ?: "", fontSize = 13.sp, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
                 }
             }
 
@@ -291,62 +302,68 @@ fun SettingsHomeScreen(
                 }
             }
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
-                        vm.clearFeedback()
-                        onNavigateRoute(SettingsRoutes.ASSISTANT)
-                    },
+            SharedCardOriginContainer(
+                origin = SecondarySharedOrigin.SETTINGS_ASSISTANT,
                 shape = RoundedCornerShape(18.dp),
-                color = colors.surface,
-                border = BorderStroke(0.5.dp, colors.line),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            ) { _ ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .pressClickable {
+                            vm.clearFeedback()
+                            secondaryNav?.push(SettingsRoutes.ASSISTANT, SecondarySharedOrigin.SETTINGS_ASSISTANT)
+                                ?: onNavigateRoute(SettingsRoutes.ASSISTANT)
+                        },
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.line),
                 ) {
-                    val assistantAvatarUrl = vm.resolveAssetUrl(user?.assistantAvatarUrl)
-                    val assistantName = user?.resolvedAssistantName() ?: "Whitz"
-                    Surface(
-                        modifier = Modifier.size(48.dp),
-                        shape = CircleShape,
-                        color = colors.canvas,
-                        border = BorderStroke(0.5.dp, colors.line),
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (!assistantAvatarUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = assistantAvatarUrl,
-                                    contentDescription = assistantName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                WhitzLogoMark(modifier = Modifier.size(24.dp))
+                        val assistantAvatarUrl = vm.resolveAssetUrl(user?.assistantAvatarUrl)
+                        val assistantName = user?.resolvedAssistantName() ?: "Whitz"
+                        Surface(
+                            modifier = Modifier.size(48.dp),
+                            shape = CircleShape,
+                            color = colors.canvas,
+                            border = BorderStroke(0.5.dp, colors.line),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (!assistantAvatarUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = assistantAvatarUrl,
+                                        contentDescription = assistantName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    WhitzLogoMark(modifier = Modifier.size(24.dp))
+                                }
                             }
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = assistantName,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                color = colors.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "编辑助手头像与昵称",
+                                fontSize = 13.sp,
+                                color = colors.fgMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = assistantName,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
-                            color = colors.fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "编辑助手头像与昵称",
-                            fontSize = 13.sp,
-                            color = colors.fgMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
                 }
             }
 
@@ -357,43 +374,66 @@ fun SettingsHomeScreen(
                 border = BorderStroke(0.5.dp, colors.line),
             ) {
                 Column {
-                    val go: (String) -> Unit = { route ->
+                    val go: (String, SecondarySharedOrigin) -> Unit = { route, origin ->
                         vm.clearFeedback()
-                        onNavigateRoute(route)
+                        secondaryNav?.push(route, origin) ?: onNavigateRoute(route)
                     }
-                    SettingsMenuRow(Icons.Default.Person, "个人资料", null) { go(SettingsRoutes.PROFILE) }
+                    SettingsMenuRow(Icons.Default.Person, "个人资料", null, SecondarySharedOrigin.SETTINGS_PROFILE_ROW) {
+                        go(SettingsRoutes.PROFILE, SecondarySharedOrigin.SETTINGS_PROFILE_ROW)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.Lock, "修改密码", null) { go(SettingsRoutes.PASSWORD) }
+                    SettingsMenuRow(Icons.Default.Lock, "修改密码", null, SecondarySharedOrigin.SETTINGS_PASSWORD) {
+                        go(SettingsRoutes.PASSWORD, SecondarySharedOrigin.SETTINGS_PASSWORD)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.Folder, "资料库", null) { go(SettingsRoutes.LIBRARY) }
+                    SettingsMenuRow(Icons.Default.Folder, "资料库", null, SecondarySharedOrigin.SETTINGS_LIBRARY) {
+                        go(SettingsRoutes.LIBRARY, SecondarySharedOrigin.SETTINGS_LIBRARY)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.Psychology, "记忆管理", null) { go(SettingsRoutes.MEMORY) }
+                    SettingsMenuRow(Icons.Default.Psychology, "记忆管理", null, SecondarySharedOrigin.SETTINGS_MEMORY) {
+                        go(SettingsRoutes.MEMORY, SecondarySharedOrigin.SETTINGS_MEMORY)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.AutoAwesome, "技能管理", null) { go(SettingsRoutes.SKILLS) }
+                    SettingsMenuRow(Icons.Default.AutoAwesome, "技能管理", null, SecondarySharedOrigin.SETTINGS_SKILLS) {
+                        go(SettingsRoutes.SKILLS, SecondarySharedOrigin.SETTINGS_SKILLS)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.Terminal, "外部 MCP 服务", null) { go(SettingsRoutes.MCP) }
+                    SettingsMenuRow(Icons.Default.Terminal, "外部 MCP 服务", null, SecondarySharedOrigin.SETTINGS_MCP) {
+                        go(SettingsRoutes.MCP, SecondarySharedOrigin.SETTINGS_MCP)
+                    }
                     HorizontalDivider(color = colors.line)
                     val selectedModelBadge = ui.models.firstOrNull { it.id == ui.selectedModelId }?.displayName ?: "Auto"
-                    SettingsMenuRow(Icons.Default.Psychology, "主对话模型", selectedModelBadge) { go(SettingsRoutes.MODELS) }
+                    SettingsMenuRow(Icons.Default.Psychology, "主对话模型", selectedModelBadge, SecondarySharedOrigin.SETTINGS_MODELS) {
+                        go(SettingsRoutes.MODELS, SecondarySharedOrigin.SETTINGS_MODELS)
+                    }
                     HorizontalDivider(color = colors.line)
                     SettingsMenuRow(
                         Icons.Default.CreditCard,
                         "会员与积分",
                         ui.credits?.let { "${it.tierLabel} · ${it.quotaPercentLabel()}" },
-                    ) { go(SettingsRoutes.MEMBERSHIP) }
+                        SecondarySharedOrigin.SETTINGS_MEMBERSHIP,
+                    ) { go(SettingsRoutes.MEMBERSHIP, SecondarySharedOrigin.SETTINGS_MEMBERSHIP) }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.SmartToy, "专属助手", null) { go(SettingsRoutes.PERSONA) }
+                    SettingsMenuRow(Icons.Default.SmartToy, "专属助手", null, SecondarySharedOrigin.SETTINGS_PERSONA) {
+                        go(SettingsRoutes.PERSONA, SecondarySharedOrigin.SETTINGS_PERSONA)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.Devices, "登录设备", null) { go(SettingsRoutes.DEVICES) }
+                    SettingsMenuRow(Icons.Default.Devices, "登录设备", null, SecondarySharedOrigin.SETTINGS_DEVICES) {
+                        go(SettingsRoutes.DEVICES, SecondarySharedOrigin.SETTINGS_DEVICES)
+                    }
                     HorizontalDivider(color = colors.line)
                     val oneHandedBadge = if (oneHanded.enabled) {
                         if (oneHanded.side == OneHandedSide.LEFT) "已开启 · 左下角" else "已开启 · 右下角"
                     } else {
                         "已关闭"
                     }
-                    SettingsMenuRow(Icons.Default.Smartphone, "单手模式", oneHandedBadge) { go(SettingsRoutes.ONE_HANDED) }
+                    SettingsMenuRow(Icons.Default.Smartphone, "单手模式", oneHandedBadge, SecondarySharedOrigin.SETTINGS_ONE_HANDED) {
+                        go(SettingsRoutes.ONE_HANDED, SecondarySharedOrigin.SETTINGS_ONE_HANDED)
+                    }
                     HorizontalDivider(color = colors.line)
-                    SettingsMenuRow(Icons.Default.RateReview, "反馈与评价", null) { go(SettingsRoutes.FEEDBACK) }
+                    SettingsMenuRow(Icons.Default.RateReview, "反馈与评价", null, SecondarySharedOrigin.SETTINGS_FEEDBACK) {
+                        go(SettingsRoutes.FEEDBACK, SecondarySharedOrigin.SETTINGS_FEEDBACK)
+                    }
                 }
             }
 
@@ -439,24 +479,38 @@ private fun SettingsMenuRow(
     icon: ImageVector,
     title: String,
     badge: String?,
+    origin: SecondarySharedOrigin? = null,
     onClick: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.surface)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = colors.fgMuted, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(title, fontSize = 15.sp, color = colors.fg, modifier = Modifier.weight(1f))
-        if (!badge.isNullOrBlank()) {
-            Text(badge, fontSize = 12.sp, color = colors.fgFaint, modifier = Modifier.padding(end = 4.dp))
+    val rowContent: @Composable (Modifier) -> Unit = { titleMod ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .pressClickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = colors.fgMuted, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 15.sp, color = colors.fg, modifier = titleMod)
+            }
+            if (!badge.isNullOrBlank()) {
+                Text(badge, fontSize = 12.sp, color = colors.fgFaint, modifier = Modifier.padding(end = 4.dp))
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
+    }
+    if (origin != null) {
+        SharedCardOriginContainer(
+            origin = origin,
+            shape = RoundedCornerShape(origin.cornerRadius),
+            content = rowContent,
+        )
+    } else {
+        rowContent(Modifier)
     }
 }
 
@@ -777,6 +831,7 @@ fun ProfileSettingsScreen(
     onBack: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    val secondaryNav = LocalSecondaryPageNavigator.current
     val user by vm.user.collectAsState()
     val ui by vm.ui.collectAsState()
 
@@ -1007,18 +1062,17 @@ fun ProfileSettingsScreen(
             }
 
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                        vm.clearFeedback()
-                        onOpenPassword()
-                    },
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 color = colors.surface,
                 border = BorderStroke(0.5.dp, colors.line),
             ) {
-                SettingsMenuRow(Icons.Default.Lock, "修改密码", null) {
+                SettingsMenuRow(
+                    icon = Icons.Default.Lock,
+                    title = "修改密码",
+                    badge = null,
+                    origin = SecondarySharedOrigin.PROFILE_PASSWORD,
+                ) {
                     vm.clearFeedback()
                     onOpenPassword()
                 }
@@ -1542,10 +1596,15 @@ fun MemorySettingsScreen(
                     }
                     Text(titleText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.fg)
                     Row {
-                        TextButton(onClick = {
-                            vm.clearFeedback()
-                            onOpenAddMemory()
-                        }) { Text("新增") }
+                        SharedCardOriginContainer(
+                            origin = SecondarySharedOrigin.MEMORY_ADD,
+                            shape = RoundedCornerShape(20.dp),
+                        ) { _ ->
+                            TextButton(onClick = {
+                                vm.clearFeedback()
+                                onOpenAddMemory()
+                            }) { Text("新增") }
+                        }
                         if (filteredEntries.isNotEmpty()) {
                             TextButton(onClick = {
                                 confirmClearTarget = activeCol?.id
@@ -1867,28 +1926,40 @@ fun SkillsSettingsScreen(
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        vm.clearFeedback()
-                        onOpenCreateSkill()
-                    },
-                    shapes = ButtonDefaults.shapesFor(40.dp),
+                SharedCardOriginContainer(
+                    origin = SecondarySharedOrigin.SKILLS_CREATE,
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("新建技能")
+                ) { titleMod ->
+                    Button(
+                        onClick = {
+                            vm.clearFeedback()
+                            onOpenCreateSkill()
+                        },
+                        shapes = ButtonDefaults.shapesFor(40.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("新建技能", modifier = titleMod)
+                    }
                 }
-                OutlinedButton(
-                    onClick = {
-                        vm.clearFeedback()
-                        vm.clearGithubPreview()
-                        onOpenGithubInstall()
-                    },
-                    shapes = ButtonDefaults.shapesFor(40.dp),
+                SharedCardOriginContainer(
+                    origin = SecondarySharedOrigin.SKILLS_GITHUB,
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text("从 GitHub 安装")
+                ) { titleMod ->
+                    OutlinedButton(
+                        onClick = {
+                            vm.clearFeedback()
+                            vm.clearGithubPreview()
+                            onOpenGithubInstall()
+                        },
+                        shapes = ButtonDefaults.shapesFor(40.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("从 GitHub 安装", modifier = titleMod)
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -2348,6 +2419,7 @@ fun AssistantSettingsScreen(
     onBack: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    val secondaryNav = LocalSecondaryPageNavigator.current
     val user by vm.user.collectAsState()
     val ui by vm.ui.collectAsState()
     val currentName = user?.resolvedAssistantName() ?: "Whitz"
@@ -2475,6 +2547,7 @@ fun PersonaSettingsScreen(
     onBack: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    val secondaryNav = LocalSecondaryPageNavigator.current
     val user by vm.user.collectAsState()
     val ui by vm.ui.collectAsState()
     var persona by remember(user?.id) { mutableStateOf(user?.persona ?: "") }
@@ -2546,15 +2619,20 @@ fun PersonaSettingsScreen(
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            vm.clearFeedback()
-                            onOpenEditAssistant()
-                        },
-                        shapes = ButtonDefaults.shapesFor(38.dp),
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
-                    ) {
-                        Text("编辑助手头像与昵称", fontSize = 13.sp)
+                    SharedCardOriginContainer(
+                        origin = SecondarySharedOrigin.PERSONA_ASSISTANT,
+                        shape = RoundedCornerShape(19.dp),
+                    ) { _ ->
+                        OutlinedButton(
+                            onClick = {
+                                vm.clearFeedback()
+                                onOpenEditAssistant()
+                            },
+                            shapes = ButtonDefaults.shapesFor(38.dp),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
+                        ) {
+                            Text("编辑助手头像与昵称", fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -2780,6 +2858,7 @@ fun FeedbackSettingsScreen(
     onBack: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    val secondaryNav = LocalSecondaryPageNavigator.current
     val user by vm.user.collectAsState()
     val ui by vm.ui.collectAsState()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

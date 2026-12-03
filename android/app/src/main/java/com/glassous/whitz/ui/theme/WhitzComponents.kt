@@ -1,10 +1,14 @@
 package com.glassous.whitz.ui.theme
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -25,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -48,6 +53,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -72,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -85,6 +93,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /**
  * M3E connected radio group replacing the retired SegmentedButtonRow.
@@ -466,6 +475,7 @@ fun rememberWhitzCollapsibleTopBarState(
  * - Scrolled Back button surface background (`colors.surface`) + hairline border (`colors.line`)
  * - Internal translucent gradient fade starting right at the bottom of the title text (no dangling gap below)
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun WhitzCollapsibleTopBarLayout(
     title: String,
@@ -564,6 +574,39 @@ fun WhitzCollapsibleTopBarLayout(
             val titleXpx = with(density) { titleX.toPx() }
             val titleTopPx = with(density) { (titleCenterY - 17.dp).toPx() }
 
+            val sharedScope = LocalSharedTransitionScope.current
+            val animatedVisibilityScope = LocalSecondaryAnimatedVisibilityScope.current
+            val pageOrigin = LocalSecondaryPageOrigin.current
+            val titleKey = pageOrigin?.titleKey
+            val suppressedOriginState = LocalSuppressedReturnOriginState.current
+            val suppressShared by remember(pageOrigin, suppressedOriginState) {
+                derivedStateOf { pageOrigin != null && suppressedOriginState.value == pageOrigin }
+            }
+            val titleZIndex = (LocalSecondaryHostDepth.current - 1).coerceAtLeast(0) * SecondaryOverlayZStep + 1f
+            val sharedTitleModifier = if (
+                sharedScope != null &&
+                animatedVisibilityScope != null &&
+                titleKey != null &&
+                !suppressShared
+            ) {
+                with(sharedScope) {
+                    Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = titleKey),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        enter = fadeIn(animationSpec = AppMotion.sharedFadeInSpec),
+                        exit = fadeOut(animationSpec = AppMotion.sharedFadeOutSpec),
+                        boundsTransform = AppMotion.sharedBoundsTransform,
+                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                        ),
+                        zIndexInOverlay = titleZIndex,
+                    )
+                }
+            } else {
+                Modifier
+            }
+
             Text(
                 text = title,
                 fontSize = 28.sp,
@@ -574,10 +617,10 @@ fun WhitzCollapsibleTopBarLayout(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    .offset { IntOffset(titleXpx.roundToInt(), titleTopPx.roundToInt()) }
                     .padding(end = if (actions != null) 96.dp else 20.dp)
+                    .then(sharedTitleModifier)
                     .graphicsLayer {
-                        translationX = titleXpx
-                        translationY = titleTopPx
                         scaleX = titleScale
                         scaleY = titleScale
                         transformOrigin = TransformOrigin(0f, 0.5f)
