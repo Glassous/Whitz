@@ -216,7 +216,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (copyTimer) window.clearTimeout(copyTimer);
-  if (citeHighlightTimer) window.clearTimeout(citeHighlightTimer);
   userResizeObserver?.disconnect();
   userResizeObserver = null;
   document.removeEventListener("pointerdown", onDocumentPointerDown);
@@ -302,68 +301,16 @@ const stepsCount = computed(() => {
   return keys.size;
 });
 
-const citationsDetailsRef = ref<HTMLDetailsElement | null>(null);
-const highlightedCiteId = ref<string | null>(null);
-let citeHighlightTimer: number | null = null;
-
 const messageCitations = computed<CitationItem[]>(() => {
   const live = isLive.value ? chat.citations : [];
   const stored = props.message.tool_payload?.citations ?? [];
   return (live.length ? live : stored).filter((item) => !isMemoryCitation(item));
 });
 
-const citationSummaryText = computed(() => {
-  const list = messageCitations.value;
-  if (!list.length) return "";
-  let chatCount = 0;
-  const seenFiles = new Set<string>();
-  for (const item of list) {
-    if (item.source_type === "file") {
-      seenFiles.add(item.source_id || item.title);
-    } else {
-      chatCount++;
-    }
-  }
-  const fileCount = seenFiles.size;
-  const parts: string[] = [];
-  if (fileCount) parts.push(`${fileCount} 份文档`);
-  if (chatCount) parts.push(`${chatCount} 段历史对话`);
-  return parts.length ? `参考了 ${parts.join(" · ")}` : `参考了 ${list.length} 条知识来源`;
-});
-
-function citationTypeLabel(sourceType: string): string {
-  if (sourceType === "file") return "文档";
-  if (sourceType === "chat_digest") return "对话摘要";
-  return "历史对话";
-}
-
-function citationConfidenceClass(confidence?: string): string {
-  if (confidence === "high") return "bg-success";
-  if (confidence === "low") return "bg-fg-faint";
-  return "bg-accent";
-}
-
-function highlightCitationCard(citationId: string) {
-  if (citationsDetailsRef.value) {
-    citationsDetailsRef.value.open = true;
-  }
-  highlightedCiteId.value = citationId;
-  if (citeHighlightTimer) window.clearTimeout(citeHighlightTimer);
-  citeHighlightTimer = window.setTimeout(() => {
-    highlightedCiteId.value = null;
-    citeHighlightTimer = null;
-  }, 2400);
-}
-
 function onOpenCitationById(citationId: string) {
   const upper = citationId.toUpperCase();
   const item = messageCitations.value.find((c) => c.citation_id.toUpperCase() === upper);
   if (!item) return;
-  highlightCitationCard(item.citation_id);
-  emit("open-citation", item);
-}
-
-function onCitationCardClick(item: CitationItem) {
   emit("open-citation", item);
 }
 
@@ -797,60 +744,6 @@ const resolvedArtifacts = computed(() =>
       @open-deliverable="emit('open-deliverable', $event)"
       @open-citation="onOpenCitationById"
     />
-
-    <!-- Collapsible RAG Citations / Sources Disclosure -->
-    <details
-      v-if="messageCitations.length"
-      ref="citationsDetailsRef"
-      class="whitz-citations-disclosure mt-3 rounded-2xl border border-line/80 bg-sidebar/65 px-3 py-2 text-[12.5px] dark:bg-surface/65"
-    >
-      <summary class="focus-ring flex items-center gap-2 rounded-lg py-0.5 text-fg-muted select-none hover:text-fg">
-        <AppIcon name="chevron-right" motion="none" class="whitz-cite-chevron h-3.5 w-3.5 shrink-0 text-fg-faint" :stroke-width="2.2" />
-        <AppIcon name="book" motion="pop" class="h-3.5 w-3.5 shrink-0 text-accent" :stroke-width="1.95" />
-        <span class="font-medium text-fg">{{ citationSummaryText }}</span>
-        <span class="rounded-full bg-canvas px-1.5 py-0.5 text-[10.5px] tabular-nums text-fg-faint">
-          {{ messageCitations.length }}
-        </span>
-      </summary>
-
-      <div class="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button
-          v-for="item in messageCitations"
-          :key="item.citation_id"
-          type="button"
-          class="focus-ring group/cite flex flex-col gap-1 rounded-xl border bg-canvas/85 p-2.5 text-left transition-colors hover:border-line-strong hover:bg-canvas"
-          :class="
-            highlightedCiteId === item.citation_id
-              ? 'border-accent bg-accent-weak/45'
-              : 'border-line/70'
-          "
-          @click="onCitationCardClick(item)"
-        >
-          <div class="flex items-center gap-1.5">
-            <span class="inline-flex h-4.5 min-w-5 items-center justify-center rounded-full bg-accent-weak px-1.5 text-[10.5px] font-semibold text-accent">
-              {{ item.citation_id }}
-            </span>
-            <span class="rounded bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-fg-muted">
-              {{ citationTypeLabel(item.source_type) }}
-            </span>
-            <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg" :title="item.title">
-              {{ item.title }}
-            </span>
-            <span
-              class="h-1.5 w-1.5 shrink-0 rounded-full"
-              :class="citationConfidenceClass(item.confidence)"
-              :title="`置信度：${item.confidence || 'medium'}`"
-            />
-          </div>
-          <p v-if="item.subtitle" class="truncate text-[11px] text-fg-faint" :title="item.subtitle">
-            {{ item.subtitle }}
-          </p>
-          <p class="line-clamp-2 text-[11.5px] leading-relaxed text-fg-muted">
-            {{ item.snippet }}
-          </p>
-        </button>
-      </div>
-    </details>
 
     <!-- AI Generated Workspace Artifact Cards -->
     <div v-if="resolvedArtifacts.length" class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">

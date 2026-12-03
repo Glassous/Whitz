@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { chatTicketHeaders } from "../api/chatTickets";
 import { streamSSE, streamSSEGet, type SSEEvent } from "../api/sse";
 import { createDeltaCoalescer } from "../lib/streamDeltaCoalescer";
+import { isMemoryCitation } from "../lib/memoryVisibility";
 import type {
   CitationItem,
   ClarifyDetail,
@@ -235,6 +236,13 @@ export const useChatStore = defineStore("chat", () => {
   const viewStreaming = computed(() => streaming.value && selectedIsActive.value);
   const viewCurrentStep = computed(() => (selectedIsActive.value ? currentStep.value : null));
   const viewRunningTool = computed(() => (selectedIsActive.value ? runningTool.value : null));
+  const viewCitations = computed<CitationItem[]>(() => {
+    const turn = selectedTurn.value;
+    if (!turn) return [];
+    const stored = Array.isArray(turn.tool_payload?.citations) ? turn.tool_payload.citations : [];
+    const raw = selectedIsActive.value && citations.value.length ? citations.value : stored;
+    return raw.filter((item) => !isMemoryCitation(item));
+  });
 
   function selectTurn(id: string) {
     selectedTurnId.value = id;
@@ -1554,7 +1562,7 @@ export const useChatStore = defineStore("chat", () => {
     convId, messages, stableKeys, stableKeyOf, latestTurnTriggerSeq, contextStateVersion,
     streaming, waitingFirstByte, ragPrefetching, stopping, reconnecting, approvingChoice, submittingClarify,
     activeAssistantId, activeRunId, plan, reasoning, citations, ragScope, currentStep, runningTool,
-    selectedTurnId, selectedTurn, assistantTurns, viewPlan, viewReasoning, viewStreaming, viewCurrentStep,
+    selectedTurnId, selectedTurn, assistantTurns, viewPlan, viewReasoning, viewCitations, viewStreaming, viewCurrentStep,
     viewRunningTool, selectTurn,
     pendingControl, pendingMemory, pendingSkills, pendingSchedules, error,
     loadFromConversation, reset, send, regenerate, editAndResend, reconnect, recoverIfNeeded,

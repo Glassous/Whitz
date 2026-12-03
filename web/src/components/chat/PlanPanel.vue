@@ -8,7 +8,9 @@ import {
   formatFileSize,
   validateDragItems,
 } from "../../lib/fileTypes";
+import { isMemoryCitation } from "../../lib/memoryVisibility";
 import type {
+  CitationItem,
   ConversationFile,
   DeliverableTarget,
   LibraryFileItem,
@@ -38,6 +40,7 @@ const props = defineProps<{
   assistantAvatarUrl?: string | null;
   plan: Plan | null;
   reasoning: ReasoningBlock[];
+  citations?: CitationItem[];
   streaming: boolean;
   currentStep: { index: number; total: number; title: string } | null;
   runningTool: string | null;
@@ -67,6 +70,7 @@ const emit = defineEmits<{
   "download-file": [file: ConversationFile];
   "preview-file": [file: ConversationFile];
   "open-deliverable": [target: DeliverableTarget];
+  "open-citation": [citation: CitationItem];
   "open-lightbox": [file: ConversationFile, siblings: ConversationFile[]];
   "insert-file": [file: ConversationFile];
   "locate-file-message": [file: ConversationFile];
@@ -333,9 +337,44 @@ const looseBlocks = computed(() =>
     : props.reasoning,
 );
 
+const citationsList = computed<CitationItem[]>(() =>
+  (props.citations ?? []).filter((item) => !isMemoryCitation(item)),
+);
+
+const citationSummaryText = computed(() => {
+  const list = citationsList.value;
+  if (!list.length) return "";
+  let chatCount = 0;
+  const seenFiles = new Set<string>();
+  for (const item of list) {
+    if (item.source_type === "file") {
+      seenFiles.add(item.source_id || item.title);
+    } else {
+      chatCount++;
+    }
+  }
+  const fileCount = seenFiles.size;
+  const parts: string[] = [];
+  if (fileCount) parts.push(`${fileCount} 份文档`);
+  if (chatCount) parts.push(`${chatCount} 段历史对话`);
+  return parts.length ? `参考了 ${parts.join(" · ")}` : `参考了 ${list.length} 条知识来源`;
+});
+
+function citationTypeLabel(sourceType: string): string {
+  if (sourceType === "file") return "文档";
+  if (sourceType === "chat_digest") return "对话摘要";
+  return "历史对话";
+}
+
+function citationConfidenceClass(confidence?: string): string {
+  if (confidence === "high") return "bg-success";
+  if (confidence === "low") return "bg-fg-faint";
+  return "bg-accent";
+}
+
 const done = computed(() => items.value.filter((i) => i.status === "completed").length);
 const pct = computed(() => (items.value.length ? Math.round((done.value / items.value.length) * 100) : 0));
-const hasContent = computed(() => items.value.length > 0 || props.reasoning.length > 0);
+const hasContent = computed(() => items.value.length > 0 || props.reasoning.length > 0 || citationsList.value.length > 0);
 
 const statusOf = (status: string) =>
   status === "completed" ? "已完成" : status === "in_progress" ? "进行中" : "待执行";
@@ -785,6 +824,55 @@ function submitCreateFile() {
                 <ReasoningEntry :block="block" />
               </div>
             </div>
+          </section>
+
+          <section v-if="citationsList.length" class="mb-4">
+            <details
+              open
+              class="whitz-citations-disclosure rounded-xl border border-line/80 bg-canvas/75 px-3 py-2 text-[12.5px]"
+            >
+              <summary class="focus-ring flex items-center gap-2 rounded-lg py-0.5 text-fg-muted select-none hover:text-fg">
+                <AppIcon name="chevron-right" motion="none" class="whitz-cite-chevron h-3.5 w-3.5 shrink-0 text-fg-faint" :stroke-width="2.2" />
+                <AppIcon name="book" motion="pop" class="h-3.5 w-3.5 shrink-0 text-accent" :stroke-width="1.95" />
+                <span class="min-w-0 flex-1 truncate font-medium text-fg">{{ citationSummaryText }}</span>
+                <span class="rounded-full bg-surface px-1.5 py-0.5 text-[10.5px] tabular-nums text-fg-faint">
+                  {{ citationsList.length }}
+                </span>
+              </summary>
+
+              <div class="mt-2.5 grid grid-cols-1 gap-2">
+                <button
+                  v-for="item in citationsList"
+                  :key="item.citation_id"
+                  type="button"
+                  class="focus-ring flex flex-col gap-1 rounded-xl border border-line/70 bg-sidebar/70 p-2.5 text-left transition-colors hover:border-line-strong hover:bg-canvas"
+                  @click="emit('open-citation', item)"
+                >
+                  <div class="flex items-center gap-1.5">
+                    <span class="inline-flex h-4.5 min-w-5 items-center justify-center rounded-full bg-accent-weak px-1.5 text-[10.5px] font-semibold text-accent">
+                      {{ item.citation_id }}
+                    </span>
+                    <span class="rounded bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-fg-muted">
+                      {{ citationTypeLabel(item.source_type) }}
+                    </span>
+                    <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg" :title="item.title">
+                      {{ item.title }}
+                    </span>
+                    <span
+                      class="h-1.5 w-1.5 shrink-0 rounded-full"
+                      :class="citationConfidenceClass(item.confidence)"
+                      :title="`置信度：${item.confidence || 'medium'}`"
+                    />
+                  </div>
+                  <p v-if="item.subtitle" class="truncate text-[11px] text-fg-faint" :title="item.subtitle">
+                    {{ item.subtitle }}
+                  </p>
+                  <p class="line-clamp-2 text-[11.5px] leading-relaxed text-fg-muted">
+                    {{ item.snippet }}
+                  </p>
+                </button>
+              </div>
+            </details>
           </section>
 
           <div v-if="runningTool && streaming" class="mt-1 flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-[12.5px] text-fg-muted">
