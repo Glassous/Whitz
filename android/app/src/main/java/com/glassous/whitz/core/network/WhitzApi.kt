@@ -14,6 +14,8 @@ import com.glassous.whitz.core.model.DownloadUrlResponse
 import com.glassous.whitz.core.model.EmailCodeResponse
 import com.glassous.whitz.core.model.GithubSkillPreviewResponse
 import com.glassous.whitz.core.model.LibraryContentSearchResponse
+import com.glassous.whitz.core.model.McpProbeResult
+import com.glassous.whitz.core.model.McpServerItem
 import com.glassous.whitz.core.model.MemoryOverview
 import com.glassous.whitz.core.model.MemoryPendingItem
 import com.glassous.whitz.core.model.MemorySearchResponse
@@ -343,12 +345,50 @@ data class ScheduledTaskUpdateRequest(
     @SerialName("target_mode") val targetMode: String? = null,
     @SerialName("conversation_id") val conversationId: String? = null,
     @SerialName("model_route") val modelRoute: String? = null,
+    @SerialName("model_id") val modelId: String? = null,
+    @SerialName("clear_model_id") val clearModelId: Boolean? = null,
     @SerialName("skill_names") val skillNames: List<String>? = null,
     val enabled: Boolean? = null,
 )
 
 @Serializable
 data class SchedulePendingResolveRequest(val action: String)
+
+@Serializable
+data class McpProbeRequest(
+    val transport: String,
+    val url: String,
+    @SerialName("auth_type") val authType: String,
+    val token: String? = null,
+    val headers: Map<String, String>? = null,
+)
+
+@Serializable
+data class McpServerCreateRequest(
+    val name: String,
+    val slug: String? = null,
+    val description: String = "",
+    val transport: String = "streamable_http",
+    val url: String,
+    @SerialName("auth_type") val authType: String = "none",
+    val token: String? = null,
+    val headers: Map<String, String>? = null,
+    val enabled: Boolean = true,
+)
+
+@Serializable
+data class McpServerUpdateRequest(
+    val name: String? = null,
+    val description: String? = null,
+    val transport: String? = null,
+    val url: String? = null,
+    @SerialName("auth_type") val authType: String? = null,
+    val token: String? = null,
+    val headers: Map<String, String>? = null,
+    val enabled: Boolean? = null,
+    @SerialName("disabled_tools") val disabledTools: List<String>? = null,
+    @SerialName("hitl_tools") val hitlTools: List<String>? = null,
+)
 
 interface WhitzApi {
     // --- Auth ---
@@ -778,4 +818,26 @@ interface WhitzApi {
 
     @POST("posts/{id}/discuss")
     suspend fun discussPostInChat(@Path("id") id: String): PostDiscussResponse
+
+    // --- MCP Servers ---
+    @GET("mcp-servers")
+    suspend fun getMcpServers(): List<McpServerItem>
+
+    @POST("mcp-servers/probe")
+    suspend fun probeMcpServer(@Body body: McpProbeRequest): McpProbeResult
+
+    @POST("mcp-servers")
+    suspend fun createMcpServer(@Body body: McpServerCreateRequest): McpServerItem
+
+    @PATCH("mcp-servers/{id}")
+    suspend fun updateMcpServer(
+        @Path("id") id: String,
+        @Body body: McpServerUpdateRequest,
+    ): McpServerItem
+
+    @POST("mcp-servers/{id}/sync")
+    suspend fun syncMcpServer(@Path("id") id: String): McpServerItem
+
+    @DELETE("mcp-servers/{id}")
+    suspend fun deleteMcpServer(@Path("id") id: String): Response<Unit>
 }

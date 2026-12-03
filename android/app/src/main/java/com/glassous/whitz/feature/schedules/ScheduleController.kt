@@ -24,6 +24,8 @@ data class SchedulesUiState(
     val pending: List<ScheduledTaskPendingItem> = emptyList(),
     val quota: ScheduleQuota = ScheduleQuota(),
     val runsByTask: Map<String, List<ScheduledTaskRun>> = emptyMap(),
+    val models: List<com.glassous.whitz.core.model.PublicModelItem> = emptyList(),
+    val enabledSkills: List<com.glassous.whitz.core.model.SkillItem> = emptyList(),
     val loading: Boolean = false,
     val loadingRunsTaskId: String? = null,
     val busyTaskId: String? = null,
@@ -42,6 +44,23 @@ class ScheduleController(
 
     fun clearMessages() {
         _ui.update { it.copy(error = null, feedback = null) }
+    }
+
+    fun loadModelsAndSkills() {
+        scope.launch {
+            try {
+                val res = container.network.api.getModels()
+                _ui.update { it.copy(models = res.items) }
+            } catch (_: Throwable) {
+            }
+        }
+        scope.launch {
+            try {
+                val skills = container.network.api.getSkills().filter { it.enabled }
+                _ui.update { it.copy(enabledSkills = skills) }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun loadAll(silent: Boolean = false) {
@@ -114,6 +133,8 @@ class ScheduleController(
         targetMode: String,
         conversationId: String?,
         modelRoute: String,
+        modelId: String? = null,
+        clearModelId: Boolean = false,
         skillNames: List<String>,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
@@ -132,6 +153,7 @@ class ScheduleController(
                             targetMode = targetMode,
                             conversationId = conversationId,
                             modelRoute = modelRoute,
+                            modelId = modelId,
                             skillNames = skillNames,
                             enabled = true,
                         )
@@ -148,6 +170,8 @@ class ScheduleController(
                             targetMode = targetMode,
                             conversationId = conversationId,
                             modelRoute = modelRoute,
+                            modelId = modelId,
+                            clearModelId = if (clearModelId) true else null,
                             skillNames = skillNames,
                         )
                     )

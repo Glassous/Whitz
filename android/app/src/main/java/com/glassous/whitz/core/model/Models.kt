@@ -95,6 +95,7 @@ data class PublicModelItem(
     @SerialName("display_name") val displayName: String,
     val description: String = "",
     @SerialName("provider_name") val providerName: String = "",
+    val icon: String? = null,
     @SerialName("min_tier") val minTier: String = "free",
     @SerialName("credit_multiplier") val creditMultiplier: Double = 1.0,
     @SerialName("supports_vision") val supportsVision: Boolean = false,
@@ -1004,4 +1005,42 @@ data class PostCommentCreateResponse(
 data class PostDiscussResponse(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("prefill_prompt") val prefillPrompt: String = "",
+)
+
+@Serializable
+data class McpToolSchema(
+    val name: String,
+    val description: String = "",
+    @SerialName("inputSchema") val inputSchema: JsonObject = JsonObject(emptyMap()),
+    @SerialName("read_only_hint") val readOnlyHint: Boolean = false,
+    @SerialName("destructive_hint") val destructiveHint: Boolean = false,
+)
+
+@Serializable
+data class McpServerItem(
+    val id: String,
+    val slug: String = "",
+    val name: String,
+    val description: String = "",
+    val transport: String = "streamable_http",
+    val url: String = "",
+    @SerialName("auth_type") val authType: String = "none",
+    @SerialName("has_credentials") val hasCredentials: Boolean = false,
+    @SerialName("credential_hint") val credentialHint: String? = null,
+    val enabled: Boolean = true,
+    val tools: List<McpToolSchema> = emptyList(),
+    @SerialName("disabled_tools") val disabledTools: List<String> = emptyList(),
+    @SerialName("hitl_tools") val hitlTools: List<String> = emptyList(),
+    @SerialName("last_status") val lastStatus: String = "configured",
+    @SerialName("last_error") val lastError: String? = null,
+    @SerialName("last_synced_at") val lastSyncedAt: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+data class McpProbeResult(
+    val ok: Boolean = false,
+    val tools: List<McpToolSchema> = emptyList(),
+    val error: String? = null,
 )

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,7 +65,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.glassous.whitz.core.model.CitationItem
 import com.glassous.whitz.core.model.ConversationFile
+import com.glassous.whitz.core.model.UploadTask
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
@@ -81,9 +84,16 @@ fun MainChatTaskPanelOverlay(
     resolvedTurn: ResolvedTurnDetails,
     files: List<ConversationFile>,
     deletingFileId: String?,
+    downloadingFileId: String? = null,
+    uploads: List<UploadTask> = emptyList(),
+    onCancelUpload: ((String) -> Unit)? = null,
+    onRetryUpload: ((String) -> Unit)? = null,
+    onDismissUpload: ((String) -> Unit)? = null,
     mainFileScope: String,
     onMainFileScopeChange: (String) -> Unit,
     onOpenFile: (ConversationFile) -> Unit,
+    onDownloadFile: ((ConversationFile) -> Unit)? = null,
+    onOpenCitation: (CitationItem) -> Unit = {},
     onOpenLightbox: (ConversationFile, List<ConversationFile>) -> Unit,
     onInsertFile: (ConversationFile) -> Unit,
     onLocateMessage: (ConversationFile) -> Unit,
@@ -92,6 +102,8 @@ fun MainChatTaskPanelOverlay(
     onOpenLibraryPicker: () -> Unit,
     onUploadFiles: () -> Unit,
     onDeleteFile: (String) -> Unit,
+    onEditAssistantAvatar: (() -> Unit)? = null,
+    onEditAssistantName: (() -> Unit)? = null,
     fileError: String?,
     navBottom: Dp,
     onDismiss: () -> Unit,
@@ -154,7 +166,14 @@ fun MainChatTaskPanelOverlay(
                         .size(96.dp)
                         .clip(CircleShape)
                         .background(colors.surface)
-                        .border(1.dp, colors.line, CircleShape),
+                        .border(1.dp, colors.line, CircleShape)
+                        .then(
+                            if (onEditAssistantAvatar != null) {
+                                Modifier.clickable(onClick = onEditAssistantAvatar)
+                            } else {
+                                Modifier
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!avatarUrl.isNullOrBlank()) {
@@ -176,7 +195,18 @@ fun MainChatTaskPanelOverlay(
                     color = colors.fg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = nameSharedModifier.widthIn(max = 260.dp),
+                    modifier = nameSharedModifier
+                        .widthIn(max = 260.dp)
+                        .then(
+                            if (onEditAssistantName != null) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onEditAssistantName)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
         }
@@ -232,6 +262,8 @@ fun MainChatTaskPanelOverlay(
                         TaskStepsPane(
                             plan = resolvedTurn.plan,
                             reasoning = resolvedTurn.reasoning,
+                            citations = resolvedTurn.citations,
+                            onOpenCitation = onOpenCitation,
                             streaming = resolvedTurn.isLive,
                             runningTool = resolvedTurn.runningTool,
                             turnKey = resolvedTurn.turnId ?: "",
@@ -244,11 +276,17 @@ fun MainChatTaskPanelOverlay(
                         TaskFilesPane(
                             files = files,
                             deletingFileId = deletingFileId,
+                            downloadingFileId = downloadingFileId,
+                            uploads = uploads,
+                            onCancelUpload = onCancelUpload,
+                            onRetryUpload = onRetryUpload,
+                            onDismissUpload = onDismissUpload,
                             isMainChat = true,
                             mainFileScope = mainFileScope,
                             onMainScopeChange = onMainFileScopeChange,
                             groupedByConversation = mainFileScope == "all",
                             onOpenFile = onOpenFile,
+                            onDownloadFile = onDownloadFile,
                             onOpenLightbox = onOpenLightbox,
                             onInsertFile = onInsertFile,
                             onLocateMessage = onLocateMessage,
@@ -304,6 +342,7 @@ fun TaskDetailScreen(
         ui.streaming,
         ui.plan,
         ui.reasoning,
+        ui.citations,
     ) {
         resolveTurnDetails(
             messages = ui.messages,
@@ -312,8 +351,10 @@ fun TaskDetailScreen(
             streaming = ui.streaming,
             livePlan = ui.plan,
             liveReasoning = ui.reasoning,
+            liveCitations = ui.citations,
         )
     }
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
 
     BackHandler(enabled = ui.deliverablePreview != null) { vm.closeDeliverable() }
     BackHandler(enabled = ui.imageLightbox != null) { vm.closeImageLightbox() }
@@ -368,6 +409,8 @@ fun TaskDetailScreen(
                         TaskStepsPane(
                             plan = resolvedTurn.plan,
                             reasoning = resolvedTurn.reasoning,
+                            citations = resolvedTurn.citations,
+                            onOpenCitation = { cite -> vm.openCitation(cite) },
                             streaming = resolvedTurn.isLive,
                             runningTool = resolvedTurn.runningTool,
                             turnKey = resolvedTurn.turnId ?: "",
@@ -378,11 +421,17 @@ fun TaskDetailScreen(
                         TaskFilesPane(
                             files = ui.files,
                             deletingFileId = ui.deletingFileId,
+                            downloadingFileId = ui.downloadingFileId,
+                            uploads = ui.uploads,
+                            onCancelUpload = { vm.cancelOrDismissUpload(it) },
+                            onRetryUpload = { vm.retryUpload(it) },
+                            onDismissUpload = { vm.cancelOrDismissUpload(it) },
                             isMainChat = ui.isMainChat,
                             mainFileScope = ui.mainFileScope,
                             onMainScopeChange = { vm.setMainFileScope(it) },
                             groupedByConversation = ui.isMainChat && ui.mainFileScope == "all",
                             onOpenFile = { vm.openFileSmart(it) },
+                            onDownloadFile = { f -> vm.downloadFile(f) { url -> uriHandler.openUri(url) } },
                             onOpenLightbox = { img, pool -> vm.openImageLightbox(img, pool) },
                             onInsertFile = {
                                 vm.requestInsertFileToInput(it)

@@ -239,7 +239,7 @@ class RagAndContextTests {
             ),
         )
         assertEquals(
-            "正在检索知识库与记忆…",
+            "正在检索知识库…",
             computeLiveStepLabel(
                 currentStep = null,
                 runningTool = null,

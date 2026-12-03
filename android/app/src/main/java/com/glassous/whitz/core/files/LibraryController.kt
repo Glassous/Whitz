@@ -442,7 +442,9 @@ class LibraryController(
                 } else {
                     val isTextLike = file.category == "code" ||
                         file.ext.lowercase() in setOf(
-                            ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".xml"
+                            ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl",
+                            ".yaml", ".yml", ".xml", ".html", ".htm", ".css", ".sql",
+                            ".sh", ".log", ".ini", ".toml", ".xlsx", ".docx",
                         )
                     if (isTextLike) {
                         val body = container.network.api.getLibraryPreviewContent(file.id).string()

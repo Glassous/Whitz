@@ -105,6 +105,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -146,7 +147,10 @@ import com.glassous.whitz.core.model.SkillItem
 import com.glassous.whitz.core.model.SkillPendingItem
 import com.glassous.whitz.core.model.UnifiedChatSearchHit
 import com.glassous.whitz.core.model.UnifiedFileSearchHit
+import com.glassous.whitz.core.model.UnifiedMemorySearchHit
 import com.glassous.whitz.core.model.UnifiedSearchResponse
+import com.glassous.whitz.core.model.UploadTask
+import com.glassous.whitz.core.model.UploadTaskStatus
 import com.glassous.whitz.core.model.displaySideTitle
 import com.glassous.whitz.core.model.displayTitle
 import com.glassous.whitz.core.model.isScheduledSide
@@ -154,6 +158,7 @@ import com.glassous.whitz.core.util.DateTimeUtils
 import com.glassous.whitz.ui.theme.Description
 import com.glassous.whitz.ui.theme.History
 import com.glassous.whitz.ui.theme.LocalWhitzColors
+import com.glassous.whitz.ui.theme.ModelProviderIcon
 import com.glassous.whitz.ui.theme.Psychology
 import com.glassous.whitz.ui.theme.Schedule
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
@@ -233,12 +238,14 @@ fun MessageBubble(
     turnCitations: List<CitationItem>? = null,
     convFiles: List<ConversationFile>,
     assistantName: String = "Whitz",
+    downloadingFileId: String? = null,
     onRegenerate: (String) -> Unit,
     onExitTextSelection: () -> Unit = {},
     onDismissDislikeReasons: () -> Unit = {},
     onLongPress: (Offset) -> Unit = {},
     onOpenTurnDetails: (String) -> Unit,
     onOpenFile: (ConversationFile) -> Unit,
+    onDownloadFile: ((ConversationFile) -> Unit)? = null,
     onOpenDeliverable: (DeliverableTarget) -> Unit = {},
     onOpenCitation: (CitationItem) -> Unit = {},
     onOpenLightbox: (ConversationFile, List<ConversationFile>?) -> Unit = { f, _ -> onOpenFile(f) },
@@ -608,14 +615,10 @@ fun MessageBubble(
                 }
                 merged.filter { it.sourceType != "memory" }
             }
-            var citationsExpanded by remember(message.id) { mutableStateOf(false) }
-            var highlightedCitationId by remember(message.id) { mutableStateOf<String?>(null) }
             val handleInlineCitationClick: (String) -> Unit = { citeId ->
                 val matched = effectiveCitations.firstOrNull {
                     it.citationId.equals(citeId, ignoreCase = true)
                 }
-                citationsExpanded = true
-                highlightedCitationId = matched?.citationId ?: citeId
                 if (matched != null) {
                     onOpenCitation(matched)
                 }
@@ -799,22 +802,6 @@ fun MessageBubble(
                     Text("等待你的确认...", fontSize = 13.5.sp, color = colors.warning)
                 }
 
-                val visibleCitations = remember(effectiveCitations) {
-                    effectiveCitations.filterNot {
-                        it.sourceType == "chat_digest" || it.sourceType == "chat_turn"
-                    }
-                }
-                if (visibleCitations.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    CitationsDisclosureCard(
-                        citations = visibleCitations,
-                        expanded = citationsExpanded,
-                        highlightedCitationId = highlightedCitationId,
-                        onToggleExpanded = { citationsExpanded = !citationsExpanded },
-                        onOpenCitation = onOpenCitation,
-                    )
-                }
-
                 if (artifacts.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     val artifactFiles = remember(artifacts, convFiles) {
@@ -854,7 +841,7 @@ fun MessageBubble(
                                         .background(colors.surface)
                                         .border(1.dp, colors.line, RoundedCornerShape(12.dp))
                                         .clickable { onOpenFile(convFile) }
-                                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                                        .padding(start = 11.dp, end = if (onDownloadFile != null) 4.dp else 11.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(Icons.Default.AttachFile, contentDescription = null, tint = colors.fgMuted, modifier = Modifier.size(15.dp))
@@ -862,6 +849,26 @@ fun MessageBubble(
                                     Column {
                                         Text(convFile.filename, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.fg)
                                         Text(FileValidator.formatSize(convFile.sizeBytes), fontSize = 11.sp, color = colors.fgFaint)
+                                    }
+                                    if (onDownloadFile != null) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        if (downloadingFileId == convFile.id) {
+                                            Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                                WhitzLoadingIndicator(size = 13.dp)
+                                            }
+                                        } else {
+                                            IconButton(
+                                                onClick = { onDownloadFile(convFile) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Download,
+                                                    contentDescription = "下载",
+                                                    tint = colors.fgMuted,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1502,6 +1509,8 @@ fun TaskStepsPane(
     plan: Plan?,
     reasoning: List<ReasoningBlock>,
     modifier: Modifier = Modifier,
+    citations: List<CitationItem> = emptyList(),
+    onOpenCitation: (CitationItem) -> Unit = {},
     streaming: Boolean = false,
     runningTool: String? = null,
     turnKey: String = "",
@@ -1509,6 +1518,8 @@ fun TaskStepsPane(
 ) {
     val colors = LocalWhitzColors.current
     val sections = remember(plan, reasoning) { partitionPlanSteps(plan, reasoning) }
+    val visibleCitations = remember(citations) { citations.filter { it.sourceType != "memory" } }
+    var citationsExpanded by remember(turnKey) { mutableStateOf(true) }
     val toggledSteps = remember(turnKey) { mutableStateMapOf<String, Boolean>() }
     val stepsListState = rememberLazyListState()
     var followLiveSteps by remember(turnKey) { mutableStateOf(true) }
@@ -1626,6 +1637,18 @@ fun TaskStepsPane(
             }
         }
 
+        if (visibleCitations.isNotEmpty()) {
+            item(key = "sec-citations") {
+                CitationsDisclosureCard(
+                    citations = visibleCitations,
+                    expanded = citationsExpanded,
+                    highlightedCitationId = null,
+                    onToggleExpanded = { citationsExpanded = !citationsExpanded },
+                    onOpenCitation = onOpenCitation,
+                )
+            }
+        }
+
         if (streaming && !runningTool.isNullOrBlank()) {
             item(key = "sec-running-tool") {
                 Row(
@@ -1648,7 +1671,7 @@ fun TaskStepsPane(
             }
         }
 
-        if (sections.items.isEmpty() && reasoning.isEmpty() && !streaming) {
+        if (sections.items.isEmpty() && reasoning.isEmpty() && visibleCitations.isEmpty() && !streaming) {
             item(key = "sec-empty") {
                 Box(
                     modifier = Modifier
@@ -1708,11 +1731,17 @@ private fun PureMessageImageThumb(
 fun TaskFilesPane(
     files: List<ConversationFile>,
     deletingFileId: String? = null,
+    downloadingFileId: String? = null,
+    uploads: List<UploadTask> = emptyList(),
+    onCancelUpload: ((String) -> Unit)? = null,
+    onRetryUpload: ((String) -> Unit)? = null,
+    onDismissUpload: ((String) -> Unit)? = null,
     isMainChat: Boolean = false,
     mainFileScope: String = "all",
     onMainScopeChange: ((String) -> Unit)? = null,
     groupedByConversation: Boolean = isMainChat && mainFileScope == "all",
     onOpenFile: (ConversationFile) -> Unit,
+    onDownloadFile: ((ConversationFile) -> Unit)? = null,
     onOpenLightbox: ((ConversationFile, List<ConversationFile>) -> Unit)? = null,
     onInsertFile: ((ConversationFile) -> Unit)? = null,
     onLocateMessage: ((ConversationFile) -> Unit)? = null,
@@ -1783,18 +1812,86 @@ fun TaskFilesPane(
             }
         }
 
+        if (uploads.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                uploads.forEach { u ->
+                    val isErr = u.status == UploadTaskStatus.ERROR
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isErr) colors.dangerWeak else colors.surface)
+                            .border(0.5.dp, if (isErr) colors.danger.copy(alpha = 0.4f) else colors.line, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = u.filename,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isErr) colors.danger else colors.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = when (u.status) {
+                                    UploadTaskStatus.SIGNING -> "签名中..."
+                                    UploadTaskStatus.UPLOADING -> "上传中 ${u.progress}%"
+                                    UploadTaskStatus.COMPLETING -> "校验中..."
+                                    UploadTaskStatus.ERROR -> u.error ?: "上传失败"
+                                },
+                                fontSize = 11.sp,
+                                color = if (isErr) colors.danger else colors.fgFaint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isErr && onRetryUpload != null) {
+                            TextButton(onClick = { onRetryUpload(u.localId) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text("重试", fontSize = 11.5.sp)
+                            }
+                        }
+                        if (!isErr && onCancelUpload != null) {
+                            TextButton(onClick = { onCancelUpload(u.localId) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text("取消", fontSize = 11.5.sp)
+                            }
+                        }
+                        if (isErr && onDismissUpload != null) {
+                            IconButton(onClick = { onDismissUpload(u.localId) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (files.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (isMainChat) {
-                        "暂无工作区文件。\n可点击上方「新建」创建文本/表格/网页，或上传、从资料库引用。"
-                    } else {
-                        "当前旁聊暂无文件。\n可新建、上传或引用资料库文件。"
-                    },
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = colors.fgFaint,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isMainChat) {
+                            "暂无工作区文件。\n可点击上方「新建」创建文本/表格/网页，或上传、从资料库引用。"
+                        } else {
+                            "当前旁聊暂无文件。\n可新建、上传或引用资料库文件。"
+                        },
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        color = colors.fgFaint,
+                    )
+                    Text(
+                        text = FileValidator.SUPPORTED_TYPES_SUMMARY,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        color = colors.fgFaint.copy(alpha = 0.85f),
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -1844,6 +1941,7 @@ fun TaskFilesPane(
                                     allImages = allImages,
                                     deletingFileId = deletingFileId,
                                     onOpenImage = { f -> onOpenLightbox?.invoke(f, allImages) ?: onOpenFile(f) },
+                                    onDownloadFile = onDownloadFile,
                                     onInsertFile = onInsertFile,
                                     onLocateMessage = onLocateMessage,
                                     onRenameFile = onRenameFile,
@@ -1855,7 +1953,9 @@ fun TaskFilesPane(
                             WorkspaceFileRowCard(
                                 file = f,
                                 deleting = deletingFileId == f.id,
+                                downloading = downloadingFileId == f.id,
                                 onOpen = { onOpenFile(f) },
+                                onDownload = onDownloadFile?.let { cb -> { cb(f) } },
                                 onInsert = onInsertFile?.let { cb -> { cb(f) } },
                                 onLocate = if (f.messageId != null && onLocateMessage != null) ({ onLocateMessage(f) }) else null,
                                 onRename = onRenameFile?.let { cb -> { cb(f) } },
@@ -1873,6 +1973,7 @@ fun TaskFilesPane(
                                 allImages = allImages,
                                 deletingFileId = deletingFileId,
                                 onOpenImage = { f -> onOpenLightbox?.invoke(f, allImages) ?: onOpenFile(f) },
+                                onDownloadFile = onDownloadFile,
                                 onInsertFile = onInsertFile,
                                 onLocateMessage = onLocateMessage,
                                 onRenameFile = onRenameFile,
@@ -1884,7 +1985,9 @@ fun TaskFilesPane(
                         WorkspaceFileRowCard(
                             file = f,
                             deleting = deletingFileId == f.id,
+                            downloading = downloadingFileId == f.id,
                             onOpen = { onOpenFile(f) },
+                            onDownload = onDownloadFile?.let { cb -> { cb(f) } },
                             onInsert = onInsertFile?.let { cb -> { cb(f) } },
                             onLocate = if (f.messageId != null && onLocateMessage != null) ({ onLocateMessage(f) }) else null,
                             onRename = onRenameFile?.let { cb -> { cb(f) } },
@@ -1913,6 +2016,7 @@ private fun WorkspacePureImageGrid(
     allImages: List<ConversationFile>,
     deletingFileId: String?,
     onOpenImage: (ConversationFile) -> Unit,
+    onDownloadFile: ((ConversationFile) -> Unit)? = null,
     onInsertFile: ((ConversationFile) -> Unit)?,
     onLocateMessage: ((ConversationFile) -> Unit)?,
     onRenameFile: ((ConversationFile) -> Unit)?,
@@ -2006,6 +2110,15 @@ private fun WorkspacePureImageGrid(
                                             },
                                         )
                                     }
+                                    if (onDownloadFile != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("下载") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onDownloadFile(img)
+                                            },
+                                        )
+                                    }
                                     if (onRenameFile != null) {
                                         DropdownMenuItem(
                                             text = { Text("重命名") },
@@ -2039,7 +2152,9 @@ private fun WorkspacePureImageGrid(
 private fun WorkspaceFileRowCard(
     file: ConversationFile,
     deleting: Boolean,
+    downloading: Boolean = false,
     onOpen: () -> Unit,
+    onDownload: (() -> Unit)? = null,
     onInsert: (() -> Unit)?,
     onLocate: (() -> Unit)?,
     onRename: (() -> Unit)?,
@@ -2107,6 +2222,18 @@ private fun WorkspaceFileRowCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+
+            if (onDownload != null) {
+                if (downloading) {
+                    Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                        WhitzLoadingIndicator(size = 13.dp)
+                    }
+                } else {
+                    IconButton(onClick = onDownload, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Download, contentDescription = "下载", tint = colors.fgMuted, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -2719,7 +2846,41 @@ private val OMNIBOX_TABS = listOf(
     "all" to "全部",
     "chat" to "对话",
     "file" to "资料库正文",
+    "memory" to "长期记忆",
 )
+
+private fun buildHighlightedSnippet(
+    text: String,
+    query: String,
+    highlightBg: Color,
+    highlightFg: Color,
+): androidx.compose.ui.text.AnnotatedString {
+    val q = query.trim()
+    if (q.isEmpty()) return androidx.compose.ui.text.AnnotatedString(text)
+    val lowerText = text.lowercase()
+    val lowerQ = q.lowercase()
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var idx = 0
+        while (idx < text.length) {
+            val found = lowerText.indexOf(lowerQ, idx)
+            if (found < 0) {
+                append(text.substring(idx))
+                break
+            }
+            if (found > idx) append(text.substring(idx, found))
+            pushStyle(
+                androidx.compose.ui.text.SpanStyle(
+                    background = highlightBg,
+                    color = highlightFg,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            append(text.substring(found, found + q.length))
+            pop()
+            idx = found + q.length
+        }
+    }
+}
 
 @Composable
 fun SearchDialog(
@@ -2733,6 +2894,7 @@ fun SearchDialog(
     onSelectSourceTab: (source: String, currentQuery: String) -> Unit = { _, _ -> },
     onSelectConversation: (convId: String, messageId: String?) -> Unit,
     onSelectFileHit: (UnifiedFileSearchHit) -> Unit = {},
+    onSelectMemoryHit: (UnifiedMemorySearchHit) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
@@ -2750,7 +2912,7 @@ fun SearchDialog(
                         query = it
                         onQueryChange(it)
                     },
-                    placeholder = "搜索聊天、资料库正文…",
+                    placeholder = "搜索聊天、资料库正文、长期记忆…",
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.fgMuted) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -2763,6 +2925,15 @@ fun SearchDialog(
                 ) {
                     OMNIBOX_TABS.forEach { (key, label) ->
                         val active = selectedSourceTab == key
+                        val count = if (query.isNotBlank() && unifiedResults != null) {
+                            when (key) {
+                                "all" -> unifiedResults.chats.size + unifiedResults.files.size + unifiedResults.memories.size
+                                "chat" -> unifiedResults.chats.size
+                                "file" -> unifiedResults.files.size
+                                "memory" -> unifiedResults.memories.size
+                                else -> 0
+                            }
+                        } else null
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
@@ -2771,7 +2942,7 @@ fun SearchDialog(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         ) {
                             Text(
-                                text = label,
+                                text = if (count != null && count > 0) "$label ($count)" else label,
                                 fontSize = 11.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else colors.fgMuted,
@@ -2852,8 +3023,11 @@ fun SearchDialog(
                 } else if (unifiedResults != null) {
                     val chatHits = if (selectedSourceTab == "all" || selectedSourceTab == "chat") unifiedResults.chats else emptyList()
                     val fileHits = if (selectedSourceTab == "all" || selectedSourceTab == "file") unifiedResults.files else emptyList()
+                    val memoryHits = if (selectedSourceTab == "all" || selectedSourceTab == "memory") unifiedResults.memories else emptyList()
+                    val hlBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    val hlFg = MaterialTheme.colorScheme.primary
 
-                    if (chatHits.isEmpty() && fileHits.isEmpty()) {
+                    if (chatHits.isEmpty() && fileHits.isEmpty() && memoryHits.isEmpty()) {
                         Text("没有找到匹配的结果", fontSize = 13.sp, color = colors.fgFaint, modifier = Modifier.padding(8.dp))
                     } else {
                         LazyColumn(
@@ -2901,7 +3075,65 @@ fun SearchDialog(
                                             }
                                         }
                                         if (fh.snippet.isNotBlank()) {
-                                            Text(fh.snippet, fontSize = 12.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = buildHighlightedSnippet(fh.snippet, query, hlBg, hlFg),
+                                                fontSize = 12.sp,
+                                                color = colors.fgMuted,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (memoryHits.isNotEmpty()) {
+                                item(key = "hdr-memory") {
+                                    Text(
+                                        text = "长期记忆 (${memoryHits.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.fgFaint,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                    )
+                                }
+                                items(memoryHits, key = { "mem-${it.entryId}" }) { mh ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                onSelectMemoryHit(mh)
+                                                onDismiss()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                            Text(
+                                                text = buildHighlightedSnippet(mh.title.ifBlank { "长期记忆" }, query, hlBg, hlFg),
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 13.5.sp,
+                                                color = colors.fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (!mh.collectionName.isNullOrBlank()) {
+                                                Text(mh.collectionName, fontSize = 10.5.sp, color = colors.fgFaint, maxLines = 1)
+                                            }
+                                        }
+                                        if (mh.content.isNotBlank()) {
+                                            Text(
+                                                text = buildHighlightedSnippet(mh.content, query, hlBg, hlFg),
+                                                fontSize = 12.sp,
+                                                color = colors.fgMuted,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                     }
                                 }
@@ -2952,7 +3184,13 @@ fun SearchDialog(
                                             Text(matchTag, fontSize = 10.5.sp, color = colors.fgFaint)
                                         }
                                         if (ch.snippet.isNotBlank()) {
-                                            Text(ch.snippet, fontSize = 12.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = buildHighlightedSnippet(ch.snippet, query, hlBg, hlFg),
+                                                fontSize = 12.sp,
+                                                color = colors.fgMuted,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                     }
                                 }
@@ -3042,34 +3280,136 @@ fun SkillPickerDialog(
     skills: List<SkillItem>,
     selectedNames: List<String>,
     onToggle: (String) -> Unit,
+    onClear: () -> Unit = {},
+    onOpenManage: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredSkills = remember(skills, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) skills
+        else skills.filter {
+            it.name.lowercase().contains(q) ||
+                (it.title?.lowercase()?.contains(q) == true) ||
+                it.description.lowercase().contains(q)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.canvas,
-        title = { Text("选择本轮附加技能", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("选择本轮附加技能", fontWeight = FontWeight.SemiBold, color = colors.fg)
+                Text(
+                    text = "${selectedNames.size} / 10",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (selectedNames.size >= 10) colors.warning else colors.fgMuted,
+                )
+            }
+        },
         text = {
-            if (skills.isEmpty()) {
-                Text("暂无可用技能，请在设置 -> 技能管理中启用或创建技能。", fontSize = 13.sp, color = colors.fgMuted)
-            } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
-                    items(skills, key = { it.name }) { sk ->
-                        val checked = sk.name in selectedNames
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onToggle(sk.name) }
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = { onToggle(sk.name) })
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(sk.title ?: sk.name, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
-                                if (sk.description.isNotBlank()) {
-                                    Text(sk.description, fontSize = 12.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (skills.isEmpty()) {
+                    Text("暂无可用技能，请在设置 -> 技能管理中启用或创建技能。", fontSize = 13.sp, color = colors.fgMuted)
+                } else {
+                    WhitzTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "搜索已启用的技能…",
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.fgMuted) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (filteredSkills.isEmpty()) {
+                        Text("没有匹配的技能", fontSize = 13.sp, color = colors.fgFaint, modifier = Modifier.padding(vertical = 12.dp))
+                    } else {
+                        LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                            items(filteredSkills, key = { it.name }) { sk ->
+                                val checked = sk.name in selectedNames
+                                val limitReached = !checked && selectedNames.size >= 10
+                                val sourceLabel = when (sk.source?.lowercase()) {
+                                    "builtin" -> "内置"
+                                    "github" -> "GitHub"
+                                    "ai", "agent" -> "AI"
+                                    else -> "自定义"
                                 }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !limitReached) { onToggle(sk.name) }
+                                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        enabled = !limitReached,
+                                        onCheckedChange = { if (!limitReached) onToggle(sk.name) },
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = sk.title ?: sk.name,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 14.sp,
+                                                color = if (limitReached) colors.fgFaint else colors.fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colors.surface,
+                                            ) {
+                                                Text(
+                                                    text = sourceLabel,
+                                                    fontSize = 10.sp,
+                                                    color = colors.fgMuted,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                        if (sk.description.isNotBlank()) {
+                                            Text(sk.description, fontSize = 12.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (onOpenManage != null || selectedNames.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onOpenManage != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenManage()
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) {
+                                Text("管理 / GitHub 安装", fontSize = 12.sp)
+                            }
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+                        if (selectedNames.isNotEmpty()) {
+                            TextButton(onClick = onClear, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text("清空", fontSize = 12.sp, color = colors.danger)
                             }
                         }
                     }
@@ -3229,6 +3569,11 @@ fun ModelPickerDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        ModelProviderIcon(
+                                            iconName = m.icon,
+                                            fallbackText = m.providerName.ifBlank { m.displayName },
+                                            size = 18.dp,
+                                        )
                                         Text(
                                             text = m.displayName,
                                             fontWeight = FontWeight.Medium,
@@ -3374,6 +3719,15 @@ fun FilePreviewDialog(
 ) {
     val colors = LocalWhitzColors.current
     val uriHandler = LocalUriHandler.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val ext = target.file.ext.lowercase()
+    val isMarkdown = ext == ".md" || ext == ".markdown"
+    val isHtml = ext == ".html" || ext == ".htm"
+    val isCsv = ext == ".csv" || ext == ".tsv"
+    val isPdf = ext == ".pdf"
+    var viewTab by remember(target.file.id, ext) {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -3400,6 +3754,16 @@ fun FilePreviewDialog(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (target.content != null && (isMarkdown || isHtml || isCsv)) {
+                    val labels = if (isCsv) listOf(0 to "表格", 1 to "源码") else listOf(0 to "渲染预览", 1 to "源码")
+                    WhitzConnectedRadioGroup(
+                        options = labels,
+                        selected = viewTab,
+                        onSelect = { viewTab = it },
+                        modifier = Modifier.width(156.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 if (!target.previewUrl.isNullOrBlank()) {
                     IconButton(onClick = {
                         try {
@@ -3438,23 +3802,64 @@ fun FilePreviewDialog(
                         )
                     }
                 }
+                isPdf && !target.previewUrl.isNullOrBlank() -> {
+                    PdfInlinePreview(
+                        url = target.previewUrl,
+                        onOpenExternal = {
+                            try {
+                                uriHandler.openUri(target.previewUrl)
+                            } catch (_: Exception) {
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 target.content != null -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState()),
-                    ) {
-                        if (target.truncated) {
-                            Text("内容过长，已截断显示", fontSize = 12.sp, color = colors.warning)
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
-                        Text(
-                            text = target.content,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            color = colors.fg,
+                    if (isHtml && viewTab == 0) {
+                        ThemedHtmlWebView(
+                            htmlContent = target.content,
+                            isDark = colors.isDark,
+                            modifier = Modifier.fillMaxSize(),
                         )
+                    } else if (isMarkdown && viewTab == 0) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            if (target.truncated) {
+                                Text("内容过长，已截断显示", fontSize = 12.sp, color = colors.warning)
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                            MarkdownText(markdown = target.content)
+                        }
+                    } else if (isCsv && viewTab == 0) {
+                        CsvTableViewerEditor(
+                            content = target.content,
+                            filename = target.file.filename,
+                            ext = target.file.ext,
+                            editable = false,
+                            onSave = {},
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
+                            if (target.truncated) {
+                                Text("内容过长，已截断显示", fontSize = 12.sp, color = colors.warning)
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                            Text(
+                                text = target.content,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = colors.fg,
+                            )
+                        }
                     }
                 }
                 !target.previewUrl.isNullOrBlank() -> {
@@ -3479,6 +3884,104 @@ fun FilePreviewDialog(
                             Text("在浏览器中下载 / 打开")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfInlinePreview(
+    url: String,
+    onOpenExternal: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalWhitzColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var loading by remember(url) { mutableStateOf(true) }
+    var error by remember(url) { mutableStateOf<String?>(null) }
+    var pages by remember(url) { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
+
+    LaunchedEffect(url) {
+        loading = true
+        error = null
+        pages = emptyList()
+        try {
+            val rendered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val tmp = java.io.File(context.cacheDir, "preview_${url.hashCode()}.pdf")
+                java.net.URL(url).openStream().use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                val pfd = android.os.ParcelFileDescriptor.open(tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = android.graphics.pdf.PdfRenderer(pfd)
+                val list = mutableListOf<android.graphics.Bitmap>()
+                try {
+                    val count = renderer.pageCount.coerceAtMost(20)
+                    for (i in 0 until count) {
+                        val page = renderer.openPage(i)
+                        val scale = 2
+                        val bmp = android.graphics.Bitmap.createBitmap(
+                            (page.width * scale).coerceAtLeast(1),
+                            (page.height * scale).coerceAtLeast(1),
+                            android.graphics.Bitmap.Config.ARGB_8888,
+                        )
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        page.close()
+                        list.add(bmp)
+                    }
+                } finally {
+                    renderer.close()
+                    pfd.close()
+                    tmp.delete()
+                }
+                list
+            }
+            pages = rendered
+        } catch (t: Throwable) {
+            error = t.message ?: "PDF 加载失败"
+        } finally {
+            loading = false
+        }
+    }
+
+    when {
+        loading -> {
+            Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                WhitzLoadingIndicator()
+            }
+        }
+        !error.isNullOrBlank() || pages.isEmpty() -> {
+            Column(
+                modifier = modifier,
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(error ?: "PDF 无法内嵌渲染", color = colors.fgMuted, fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = onOpenExternal) {
+                    Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("在浏览器中下载 / 打开")
+                }
+            }
+        }
+        else -> {
+            LazyColumn(
+                modifier = modifier,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(pages.size) { idx ->
+                    val bmp = pages[idx]
+                    androidx.compose.foundation.Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "第 ${idx + 1} 页",
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(0.5.dp, colors.line, RoundedCornerShape(8.dp)),
+                    )
                 }
             }
         }

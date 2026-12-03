@@ -22,6 +22,14 @@ class AppContainer(context: Context) {
     val network = NetworkModule(storage, authManager)
     val cosUploader = CosUploader(network.cosOkHttpClient, appContext.contentResolver)
 
+    private val _selectedModelId = MutableStateFlow(storage.getSelectedModelId())
+    val selectedModelId: StateFlow<String?> = _selectedModelId.asStateFlow()
+
+    fun setSelectedModelId(modelId: String?) {
+        storage.saveSelectedModelId(modelId)
+        _selectedModelId.value = modelId
+    }
+
     private val _themePreference = MutableStateFlow(storage.getThemePreference())
     val themePreference: StateFlow<ThemePreference> = _themePreference.asStateFlow()
 

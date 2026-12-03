@@ -379,6 +379,11 @@ class ChatViewModel(
         viewModelScope.launch { fetchCredits() }
         viewModelScope.launch { fetchEnabledSkills() }
         viewModelScope.launch { fetchModels() }
+        viewModelScope.launch {
+            container.selectedModelId.collect { id ->
+                _ui.update { it.copy(selectedModelId = id) }
+            }
+        }
     }
 
     private suspend fun refreshMainConversationNow() {
@@ -476,10 +481,10 @@ class ChatViewModel(
             _ui.update { it.copy(modelsLoading = true) }
             try {
                 val res = container.network.api.getModels()
-                val stored = container.storage.getSelectedModelId()
+                val stored = container.selectedModelId.value
                 val validSelected = res.items.firstOrNull { it.id == stored && it.accessible }?.id
                 if (stored != null && validSelected == null) {
-                    container.storage.saveSelectedModelId(null)
+                    container.setSelectedModelId(null)
                 }
                 _ui.update {
                     it.copy(
@@ -498,14 +503,18 @@ class ChatViewModel(
     fun selectModel(modelId: String?) {
         val state = _ui.value
         if (modelId == null) {
-            container.storage.saveSelectedModelId(null)
+            container.setSelectedModelId(null)
             _ui.update { it.copy(selectedModelId = null) }
             return
         }
         val item = state.availableModels.firstOrNull { it.id == modelId } ?: return
         if (!item.accessible) return
-        container.storage.saveSelectedModelId(item.id)
+        container.setSelectedModelId(item.id)
         _ui.update { it.copy(selectedModelId = item.id) }
+    }
+
+    fun clearSelectedSkills() {
+        _ui.update { it.copy(selectedSkillNames = emptyList()) }
     }
 
     fun startNewConversation() {
@@ -2721,6 +2730,114 @@ class ChatViewModel(
             }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    fun downloadFile(file: ConversationFile, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            _ui.update { it.copy(downloadingFileId = file.id, fileError = null) }
+            try {
+                val url = getDownloadUrl(file)
+                if (!url.isNullOrBlank()) {
+                    onReady(url)
+                } else {
+                    _ui.update { it.copy(fileError = "获取下载链接失败") }
+                }
+            } finally {
+                _ui.update { it.copy(downloadingFileId = null) }
+            }
+        }
+    }
+
+    fun generateRenameTitle(
+        convId: String,
+        onText: (String) -> Unit,
+        onDone: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            var acc = ""
+            try {
+                container.network.sseClient.streamPost(
+                    path = "/conversations/$convId/title/generate",
+                    bodyJson = "{}",
+                ).collect { ev ->
+                    when (ev.event) {
+                        "title.delta" -> {
+                            val delta = ev.data.str("delta") ?: ev.data.str("text") ?: ""
+                            if (delta.isNotEmpty()) {
+                                acc += delta
+                                onText(acc)
+                            }
+                        }
+                        "title.done" -> {
+                            val finalTitle = ev.data.str("title")?.takeIf { it.isNotBlank() } ?: acc
+                            acc = finalTitle
+                            onDone(finalTitle)
+                        }
+                        "error" -> {
+                            val msg = ev.data.str("message") ?: "AI 生成标题失败"
+                            onError(msg)
+                        }
+                    }
+                }
+                if (acc.isNotBlank()) onDone(acc)
+            } catch (t: Throwable) {
+                onError(extractErrorMessage(t, "AI 生成标题失败"))
+            }
+        }
+    }
+
+    fun openCitation(cite: CitationItem) {
+        val meta = cite.metadata
+        val metaConvId = (meta?.get("conversation_id") as? JsonPrimitive)?.contentOrNull
+        val metaMsgId = (meta?.get("message_id") as? JsonPrimitive)?.contentOrNull
+            ?: (meta?.get("start_msg_id") as? JsonPrimitive)?.contentOrNull
+        when (cite.sourceType) {
+            "file" -> openFileById(
+                fileId = cite.sourceId,
+                filename = cite.title,
+                conversationId = metaConvId,
+            )
+            "chat_digest", "chat_turn" -> {
+                val targetConv = metaConvId ?: cite.sourceId
+                if (targetConv.isNotBlank()) {
+                    openConversationAndFocus(targetConv, metaMsgId)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun updateAssistantQuickProfile(
+        name: String? = null,
+        avatarDataUrl: String? = null,
+        onDone: () -> Unit = {},
+        onError: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            try {
+                if (avatarDataUrl != null) {
+                    val updated = container.network.api.uploadAssistantAvatar(
+                        com.glassous.whitz.core.network.AvatarUploadRequest(avatarDataUrl),
+                    )
+                    container.authManager.updateUser(updated)
+                }
+                if (name != null) {
+                    val trimmed = name.trim()
+                    if (trimmed.isEmpty()) {
+                        onError("助手昵称不能为空")
+                        return@launch
+                    }
+                    val updated = container.network.api.updateAssistantProfile(
+                        com.glassous.whitz.core.network.UpdateAssistantRequest(trimmed),
+                    )
+                    container.authManager.updateUser(updated)
+                }
+                onDone()
+            } catch (t: Throwable) {
+                onError(extractErrorMessage(t, "更新助手信息失败"))
+            }
         }
     }
 

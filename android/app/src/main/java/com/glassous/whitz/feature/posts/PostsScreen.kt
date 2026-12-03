@@ -255,6 +255,7 @@ fun PostsScreen(
                         resolveAssetUrl = { vm.resolveAssetUrl(it) },
                         onSelectFilter = { vm.posts.setFilter(it) },
                         onLoadMore = { vm.posts.loadFeed(reset = false) },
+                        onCompose = onOpenCompose,
                         onOpenMemorySettings = onOpenMemorySettings,
                         onLike = { vm.posts.toggleLike(it) },
                         onBookmark = { vm.posts.toggleBookmark(it) },
@@ -423,6 +424,7 @@ private fun PostsFeedSection(
     resolveAssetUrl: (String?) -> String?,
     onSelectFilter: (PostFeedFilter) -> Unit,
     onLoadMore: () -> Unit,
+    onCompose: () -> Unit = {},
     onOpenMemorySettings: () -> Unit,
     onLike: (String) -> Unit,
     onBookmark: (String) -> Unit,
@@ -550,6 +552,13 @@ private fun PostsFeedSection(
                             color = colors.fgMuted,
                             textAlign = TextAlign.Center,
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = onCompose,
+                            shapes = ButtonDefaults.shapesFor(40.dp),
+                        ) {
+                            Text("写第一条私人动态")
+                        }
                     }
                 }
             } else {

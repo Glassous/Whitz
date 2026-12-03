@@ -1,0 +1,690 @@
+package com.glassous.whitz.feature.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.glassous.whitz.core.model.McpServerItem
+import com.glassous.whitz.ui.theme.AutoAwesome
+import com.glassous.whitz.ui.theme.LocalWhitzColors
+import com.glassous.whitz.ui.theme.ModelProviderIcon
+import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
+import com.glassous.whitz.ui.theme.WhitzOneHandedBackDock
+import com.glassous.whitz.ui.theme.WhitzTextField
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun ModelSelectionSettingsScreen(
+    vm: SettingsViewModel,
+    onOpenMembership: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val ui by vm.ui.collectAsState()
+    val colors = LocalWhitzColors.current
+
+    LaunchedEffect(Unit) {
+        vm.clearFeedback()
+        vm.loadModels()
+    }
+
+    WhitzCollapsibleTopBarLayout(
+        title = "主对话模型选择",
+        onBack = onBack,
+        applyImePadding = true,
+        actions = {
+            IconButton(onClick = { vm.loadModels() }) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新模型列表", tint = colors.fgMuted)
+            }
+        },
+        overlay = { WhitzOneHandedBackDock(onBack = onBack) },
+    ) { topPadding ->
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(top = topPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!ui.error.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.dangerWeak, modifier = Modifier.fillMaxWidth()) {
+                    Text(ui.error!!, color = colors.danger, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+            if (!ui.message.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.active, modifier = Modifier.fillMaxWidth()) {
+                    Text(ui.message!!, color = colors.fg, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("当前会员等级：${ui.modelsTier.uppercase()}", fontSize = 13.sp, color = colors.fgMuted)
+                TextButton(onClick = onOpenMembership) { Text("查看会员方案", fontSize = 12.5.sp) }
+            }
+
+            // Auto 智能路由选项
+            val isAuto = ui.selectedModelId == null
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isAuto) colors.active else colors.surface,
+                border = BorderStroke(1.dp, if (isAuto) MaterialTheme.colorScheme.primary else colors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { vm.selectMainModel(null) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = isAuto, onClick = { vm.selectMainModel(null) })
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto 智能路由", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+                        Text("在当前会员可用模型内按任务自动选择最优模型", fontSize = 12.5.sp, color = colors.fgMuted)
+                    }
+                    if (isAuto) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (ui.modelsLoading && ui.models.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    WhitzLoadingIndicator()
+                }
+            } else {
+                ui.models.forEach { m ->
+                    val selected = ui.selectedModelId == m.id
+                    val multText = "${((m.creditMultiplier * 100).toInt() / 100.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }}x"
+                    val tierTag = when (m.minTier.lowercase()) {
+                        "pro" -> "Pro 专属"
+                        "plus" -> "Plus 专属"
+                        else -> null
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) colors.active else colors.surface,
+                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else colors.line),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { vm.selectMainModel(m.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = m.accessible,
+                                onClick = { vm.selectMainModel(m.id) },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ModelProviderIcon(
+                                iconName = m.icon,
+                                fallbackText = m.providerName.ifBlank { m.displayName },
+                                size = 24.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = m.displayName,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.5.sp,
+                                        color = if (m.accessible) colors.fg else colors.fgMuted,
+                                    )
+                                    Surface(shape = RoundedCornerShape(6.dp), color = colors.canvas) {
+                                        Text(
+                                            text = multText,
+                                            fontSize = 11.sp,
+                                            color = colors.fgMuted,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                    if (tierTag != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (m.accessible) colors.canvas else colors.dangerWeak,
+                                        ) {
+                                            Text(
+                                                text = if (m.accessible) m.minTier.uppercase() else "🔒 $tierTag",
+                                                fontSize = 10.5.sp,
+                                                color = if (m.accessible) colors.fgMuted else colors.danger,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (m.description.isNotBlank() || m.providerName.isNotBlank()) {
+                                    Text(
+                                        text = m.description.ifBlank { m.providerName },
+                                        fontSize = 12.sp,
+                                        color = colors.fgFaint,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(64.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun McpServersSettingsScreen(
+    vm: SettingsViewModel,
+    onBack: () -> Unit,
+) {
+    val ui by vm.ui.collectAsState()
+    val colors = LocalWhitzColors.current
+    var editorOpen by remember { mutableStateOf(false) }
+    var editingServer by remember { mutableStateOf<McpServerItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<McpServerItem?>(null) }
+
+    LaunchedEffect(Unit) {
+        vm.clearFeedback()
+        vm.loadMcpServers()
+    }
+
+    WhitzCollapsibleTopBarLayout(
+        title = "外部 MCP 服务",
+        onBack = onBack,
+        applyImePadding = true,
+        actions = {
+            IconButton(onClick = { vm.loadMcpServers() }) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = colors.fgMuted)
+            }
+            IconButton(onClick = {
+                editingServer = null
+                vm.clearMcpProbe()
+                editorOpen = true
+            }) {
+                Icon(Icons.Default.Add, contentDescription = "接入 MCP", tint = colors.fg)
+            }
+        },
+        overlay = { WhitzOneHandedBackDock(onBack = onBack) },
+    ) { topPadding ->
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(top = topPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!ui.error.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.dangerWeak, modifier = Modifier.fillMaxWidth()) {
+                    Text(ui.error!!, color = colors.danger, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+            if (!ui.message.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.active, modifier = Modifier.fillMaxWidth()) {
+                    Text(ui.message!!, color = colors.fg, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+
+            Text(
+                text = "接入支持 Streamable HTTP 或 SSE 的外部 MCP 服务器，支持单独开关工具与人工确认（HITL）。",
+                fontSize = 13.sp,
+                color = colors.fgMuted,
+            )
+
+            if (ui.mcpLoading && ui.mcpServers.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    WhitzLoadingIndicator()
+                }
+            } else if (ui.mcpServers.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("暂未接入任何外部 MCP 服务", fontSize = 14.sp, color = colors.fgMuted)
+                        Button(
+                            onClick = {
+                                editingServer = null
+                                vm.clearMcpProbe()
+                                editorOpen = true
+                            },
+                            shapes = ButtonDefaults.shapesFor(38.dp),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("接入第一个 MCP")
+                        }
+                    }
+                }
+            } else {
+                ui.mcpServers.forEach { srv ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surface,
+                        border = BorderStroke(0.5.dp, colors.line),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = when (srv.lastStatus) {
+                                                "connected" -> colors.active
+                                                "failed" -> colors.dangerWeak
+                                                else -> colors.canvas
+                                            },
+                                        ) {
+                                            Text(
+                                                text = when (srv.lastStatus) {
+                                                    "connected" -> "已连接"
+                                                    "failed" -> "异常"
+                                                    else -> "已配置"
+                                                },
+                                                fontSize = 10.5.sp,
+                                                color = if (srv.lastStatus == "failed") colors.danger else colors.fgMuted,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${srv.transport} · ${srv.url}",
+                                        fontSize = 12.sp,
+                                        color = colors.fgFaint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Switch(
+                                    checked = srv.enabled,
+                                    onCheckedChange = { vm.toggleMcpServerEnabled(srv) },
+                                )
+                            }
+
+                            if (!srv.lastError.isNullOrBlank()) {
+                                Text(srv.lastError!!, fontSize = 12.sp, color = colors.danger)
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { vm.syncMcpServer(srv) },
+                                    enabled = ui.mcpSyncingId != srv.id,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Text(if (ui.mcpSyncingId == srv.id) "同步中..." else "同步工具 (${srv.tools.size})", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        editingServer = srv
+                                        vm.clearMcpProbe()
+                                        editorOpen = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("编辑", fontSize = 12.sp)
+                                }
+                                IconButton(
+                                    onClick = { deleteTarget = srv },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = colors.danger, modifier = Modifier.size(16.dp))
+                                }
+                            }
+
+                            if (srv.tools.isNotEmpty()) {
+                                HorizontalDivider(color = colors.line)
+                                srv.tools.forEach { tool ->
+                                    val isDisabled = tool.name in srv.disabledTools
+                                    val isHitl = tool.name in srv.hitlTools
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(tool.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                                            if (tool.description.isNotBlank()) {
+                                                Text(
+                                                    tool.description,
+                                                    fontSize = 11.5.sp,
+                                                    color = colors.fgFaint,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = { vm.toggleMcpToolHitl(srv, tool.name) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isHitl) "需确认" else "自动",
+                                                fontSize = 11.5.sp,
+                                                color = if (isHitl) colors.warning else colors.fgMuted,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = !isDisabled,
+                                            onCheckedChange = { vm.toggleMcpToolDisabled(srv, tool.name) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(64.dp))
+        }
+    }
+
+    if (editorOpen) {
+        McpServerEditorDialog(
+            initial = editingServer,
+            saving = ui.mcpSaving,
+            probing = ui.mcpProbing,
+            probeResult = ui.mcpProbeResult,
+            onProbe = { transport, url, authType, token, headers ->
+                vm.probeMcpServer(transport, url, authType, token, headers)
+            },
+            onSave = { name, slug, desc, transport, url, authType, token, headers, enabled ->
+                vm.saveMcpServer(
+                    editingId = editingServer?.id,
+                    name = name,
+                    slug = slug,
+                    description = desc,
+                    transport = transport,
+                    url = url,
+                    authType = authType,
+                    token = token,
+                    headers = headers,
+                    enabled = enabled,
+                    onSuccess = { editorOpen = false },
+                )
+            },
+            onDismiss = { if (!ui.mcpSaving) editorOpen = false },
+        )
+    }
+
+    deleteTarget?.let { srv ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = colors.canvas,
+            title = { Text("删除外部 MCP", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = { Text("确定要删除「${srv.name}」吗？删除后对话将无法调用该服务的工具。", color = colors.fgMuted) },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.deleteMcpServer(srv.id)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
+                ) { Text("删除") }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun McpServerEditorDialog(
+    initial: McpServerItem?,
+    saving: Boolean,
+    probing: Boolean,
+    probeResult: com.glassous.whitz.core.model.McpProbeResult?,
+    onProbe: (transport: String, url: String, authType: String, token: String?, headers: Map<String, String>?) -> Unit,
+    onSave: (
+        name: String,
+        slug: String?,
+        desc: String,
+        transport: String,
+        url: String,
+        authType: String,
+        token: String?,
+        headers: Map<String, String>?,
+        enabled: Boolean,
+    ) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalWhitzColors.current
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var slug by remember(initial?.id) { mutableStateOf(initial?.slug ?: "") }
+    var desc by remember(initial?.id) { mutableStateOf(initial?.description ?: "") }
+    var transport by remember(initial?.id) { mutableStateOf(initial?.transport ?: "streamable_http") }
+    var url by remember(initial?.id) { mutableStateOf(initial?.url ?: "") }
+    var authType by remember(initial?.id) { mutableStateOf(initial?.authType ?: "none") }
+    var token by remember(initial?.id) { mutableStateOf("") }
+    var headersRaw by remember(initial?.id) { mutableStateOf("") }
+    var enabled by remember(initial?.id) { mutableStateOf(initial?.enabled ?: true) }
+
+    fun parseHeaders(): Map<String, String>? {
+        val map = linkedMapOf<String, String>()
+        headersRaw.lines().forEach { line ->
+            val idx = line.indexOf(':')
+            if (idx > 0) {
+                val k = line.substring(0, idx).trim()
+                val v = line.substring(idx + 1).trim()
+                if (k.isNotEmpty()) map[k] = v
+            }
+        }
+        return map.takeIf { it.isNotEmpty() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.canvas,
+        title = { Text(if (initial == null) "接入外部 MCP" else "编辑 MCP 服务", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WhitzTextField(value = name, onValueChange = { name = it }, placeholder = "服务名称（必填）", modifier = Modifier.fillMaxWidth())
+                if (initial == null) {
+                    WhitzTextField(value = slug, onValueChange = { slug = it }, placeholder = "英文标识 slug（可选）", modifier = Modifier.fillMaxWidth())
+                }
+                WhitzTextField(value = desc, onValueChange = { desc = it }, placeholder = "简介（可选）", modifier = Modifier.fillMaxWidth())
+                WhitzTextField(value = url, onValueChange = { url = it }, placeholder = "服务端 URL（https://...）", modifier = Modifier.fillMaxWidth())
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("streamable_http" to "Streamable HTTP", "sse" to "SSE").forEach { (key, label) ->
+                        val active = transport == key
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else colors.surface,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { transport = key },
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else colors.fgMuted,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("none" to "无鉴权", "bearer" to "Bearer", "headers" to "Headers").forEach { (key, label) ->
+                        val active = authType == key
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else colors.surface,
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { authType = key },
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else colors.fgMuted,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (authType == "bearer") {
+                    WhitzTextField(
+                        value = token,
+                        onValueChange = { token = it },
+                        placeholder = if (initial?.hasCredentials == true) "留空则保留原 Token" else "输入 Bearer Token",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (authType == "headers") {
+                    WhitzTextField(
+                        value = headersRaw,
+                        onValueChange = { headersRaw = it },
+                        placeholder = "每行一个 Header，格式：Key: Value",
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("启用该服务", fontSize = 13.sp, color = colors.fg)
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+
+                OutlinedButton(
+                    onClick = { onProbe(transport, url, authType, token, parseHeaders()) },
+                    enabled = !probing && url.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (probing) "正在测试连通性..." else "测试连接并探测工具")
+                }
+
+                probeResult?.let { res ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (res.ok) colors.active else colors.dangerWeak,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (res.ok) "连接成功，发现 ${res.tools.size} 个工具" else (res.error ?: "连接失败"),
+                            fontSize = 12.sp,
+                            color = if (res.ok) colors.fg else colors.danger,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("取消") } },
+        confirmButton = {
+            Button(
+                enabled = !saving && name.isNotBlank() && url.isNotBlank(),
+                shapes = ButtonDefaults.shapesFor(36.dp),
+                onClick = { onSave(name, slug, desc, transport, url, authType, token, parseHeaders(), enabled) },
+            ) {
+                Text(if (saving) "保存中..." else "保存")
+            }
+        },
+    )
+}

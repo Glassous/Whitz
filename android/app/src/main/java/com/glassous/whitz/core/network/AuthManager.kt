@@ -3,10 +3,15 @@ package com.glassous.whitz.core.network
 import com.glassous.whitz.core.model.AuthResponse
 import com.glassous.whitz.core.model.User
 import com.glassous.whitz.core.storage.TokenStorage
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,6 +35,8 @@ class AuthManager(
     private val onClearSession: () -> Unit = {},
 ) {
     private val refreshMutex = Mutex()
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scheduledRefreshJob: Job? = null
     private val rawClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -59,6 +66,34 @@ class AuthManager(
         }
         storage.saveUser(auth.user)
         _user.value = auth.user
+        scheduleProactiveRefresh()
+    }
+
+    private fun scheduleProactiveRefresh() {
+        scheduledRefreshJob?.cancel()
+        val expMs = storage.accessTokenExpiresAtMs() ?: return
+        val delayMs = (expMs - System.currentTimeMillis() - 60_000L).coerceAtLeast(5_000L)
+        scheduledRefreshJob = refreshScope.launch {
+            delay(delayMs)
+            if (isAuthenticated && storage.isAccessTokenExpiringSoon(bufferMs = 65_000L)) {
+                val res = refreshOnce(force = true)
+                if (res == RefreshResult.UNAUTHORIZED) {
+                    forceLogout(LogoutReason.EXPIRED)
+                }
+            }
+        }
+    }
+
+    fun refreshIfNeededOnForeground() {
+        if (!storage.hasStoredSession()) return
+        if (storage.isAccessTokenExpiringSoon(bufferMs = 60_000L)) {
+            refreshScope.launch {
+                val res = refreshOnce(force = true)
+                if (res == RefreshResult.UNAUTHORIZED) {
+                    forceLogout(LogoutReason.EXPIRED)
+                }
+            }
+        }
     }
 
     fun updateUser(user: User) {
@@ -71,6 +106,8 @@ class AuthManager(
     }
 
     fun forceLogout(reason: LogoutReason? = null, customMessage: String? = null) {
+        scheduledRefreshJob?.cancel()
+        scheduledRefreshJob = null
         storage.clearSession()
         onClearSession()
         _user.value = null

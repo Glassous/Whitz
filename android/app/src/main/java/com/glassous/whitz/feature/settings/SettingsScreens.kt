@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -48,11 +49,13 @@ import androidx.compose.material.icons.filled.Edit
 import com.glassous.whitz.ui.theme.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import com.glassous.whitz.ui.theme.Psychology
 import com.glassous.whitz.ui.theme.PushPin
 import com.glassous.whitz.ui.theme.RateReview
 import com.glassous.whitz.ui.theme.SmartToy
 import com.glassous.whitz.ui.theme.Smartphone
+import com.glassous.whitz.ui.theme.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,10 +65,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -126,6 +131,8 @@ object SettingsRoutes {
     const val SKILLS_CREATE = "settings/skills/create"
     const val SKILLS_GITHUB = "settings/skills/github"
     const val MEMBERSHIP = "settings/membership"
+    const val MODELS = "settings/models"
+    const val MCP = "settings/mcp"
     const val ASSISTANT = "settings/assistant"
     const val PERSONA = "settings/persona"
     const val DEVICES = "settings/devices"
@@ -198,6 +205,7 @@ fun SettingsHomeScreen(
 
     LaunchedEffect(Unit) {
         vm.refreshAll()
+        vm.loadModels()
     }
 
     SettingsPageScaffold(
@@ -362,6 +370,11 @@ fun SettingsHomeScreen(
                     SettingsMenuRow(Icons.Default.Psychology, "记忆管理", null) { go(SettingsRoutes.MEMORY) }
                     HorizontalDivider(color = colors.line)
                     SettingsMenuRow(Icons.Default.AutoAwesome, "技能管理", null) { go(SettingsRoutes.SKILLS) }
+                    HorizontalDivider(color = colors.line)
+                    SettingsMenuRow(Icons.Default.Terminal, "外部 MCP 服务", null) { go(SettingsRoutes.MCP) }
+                    HorizontalDivider(color = colors.line)
+                    val selectedModelBadge = ui.models.firstOrNull { it.id == ui.selectedModelId }?.displayName ?: "Auto"
+                    SettingsMenuRow(Icons.Default.Psychology, "主对话模型", selectedModelBadge) { go(SettingsRoutes.MODELS) }
                     HorizontalDivider(color = colors.line)
                     SettingsMenuRow(
                         Icons.Default.CreditCard,
@@ -777,9 +790,131 @@ fun ProfileSettingsScreen(
     var website by remember(user?.id) { mutableStateOf(user?.website ?: "") }
     var language by remember(user?.id) { mutableStateOf(user?.preferredLanguage ?: "zh-CN") }
     var timezone by remember(user?.id) { mutableStateOf(user?.timezone ?: "Asia/Shanghai") }
+    var pendingCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var profileConsentDialogOpen by remember { mutableStateOf(false) }
+    var languagePickerOpen by remember { mutableStateOf(false) }
+    var timezonePickerOpen by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) vm.uploadAvatar(uri)
+        if (uri != null) pendingCropUri = uri
+    }
+
+    pendingCropUri?.let { uri ->
+        AvatarCropDialog(
+            imageUri = uri,
+            title = "裁剪个人头像",
+            onConfirm = { dataUrl ->
+                pendingCropUri = null
+                vm.uploadAvatarDataUrl(dataUrl)
+            },
+            onDismiss = { pendingCropUri = null },
+        )
+    }
+
+    if (profileConsentDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { profileConsentDialogOpen = false },
+            containerColor = colors.canvas,
+            title = { Text("允许 AI 参考个人资料？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Text(
+                    "开启后，AI 助理在对话中将参考你的昵称、语言偏好、时区、职业、所在地、性别与个人简介，以提供更贴合的回复。邮箱、手机号、生日等敏感隐私绝不会被注入。",
+                    fontSize = 13.sp,
+                    color = colors.fgMuted,
+                )
+            },
+            dismissButton = { TextButton(onClick = { profileConsentDialogOpen = false }) { Text("暂不开启") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        profileConsentDialogOpen = false
+                        vm.toggleProfileContext(true)
+                    },
+                    shapes = ButtonDefaults.shapesFor(36.dp),
+                ) { Text("同意并开启") }
+            },
+        )
+    }
+
+    if (languagePickerOpen) {
+        val options = listOf(
+            "zh-CN" to "简体中文 (zh-CN)",
+            "zh-TW" to "繁體中文 (zh-TW)",
+            "en-US" to "English (en-US)",
+            "ja-JP" to "日本語 (ja-JP)",
+        )
+        AlertDialog(
+            onDismissRequest = { languagePickerOpen = false },
+            containerColor = colors.canvas,
+            title = { Text("选择偏好语言", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column {
+                    options.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    language = code
+                                    languagePickerOpen = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = language == code, onClick = {
+                                language = code
+                                languagePickerOpen = false
+                            })
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(label, fontSize = 14.sp, color = colors.fg)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { languagePickerOpen = false }) { Text("关闭") } },
+        )
+    }
+
+    if (timezonePickerOpen) {
+        val options = listOf(
+            "Asia/Shanghai" to "北京时间 (Asia/Shanghai)",
+            "Asia/Tokyo" to "东京 (Asia/Tokyo)",
+            "Asia/Singapore" to "新加坡 (Asia/Singapore)",
+            "America/New_York" to "纽约 (America/New_York)",
+            "America/Los_Angeles" to "洛杉矶 (America/Los_Angeles)",
+            "Europe/London" to "伦敦 (Europe/London)",
+            "UTC" to "协调世界时 (UTC)",
+        )
+        AlertDialog(
+            onDismissRequest = { timezonePickerOpen = false },
+            containerColor = colors.canvas,
+            title = { Text("选择时区", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    options.forEach { (tz, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    timezone = tz
+                                    timezonePickerOpen = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = timezone == tz, onClick = {
+                                timezone = tz
+                                timezonePickerOpen = false
+                            })
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(label, fontSize = 14.sp, color = colors.fg)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { timezonePickerOpen = false }) { Text("关闭") } },
+        )
     }
 
     SettingsPageScaffold(
@@ -827,6 +962,17 @@ fun ProfileSettingsScreen(
                 if (!user?.avatarUrl.isNullOrBlank()) {
                     TextButton(onClick = { vm.deleteAvatar() }) { Text("移除", color = colors.danger) }
                 }
+                if (user?.role == "admin") {
+                    Surface(shape = RoundedCornerShape(999.dp), color = colors.active) {
+                        Text(
+                            text = "管理员",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
 
             Row(
@@ -840,10 +986,23 @@ fun ProfileSettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("允许 AI 读取个人资料上下文", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
                     Text("开启后对话将参考你的职业、地区、语言偏好等资料", fontSize = 12.sp, color = colors.fgMuted)
+                    if (user?.profileContextEnabled == true && !user?.profileContextConsentedAt.isNullOrBlank()) {
+                        Text(
+                            text = "授权时间：${user?.profileContextConsentedAt}",
+                            fontSize = 11.sp,
+                            color = colors.fgFaint,
+                        )
+                    }
                 }
                 Switch(
                     checked = user?.profileContextEnabled == true,
-                    onCheckedChange = { vm.toggleProfileContext(it) },
+                    onCheckedChange = { next ->
+                        if (next && user?.profileContextEnabled != true) {
+                            profileConsentDialogOpen = true
+                        } else {
+                            vm.toggleProfileContext(next)
+                        }
+                    },
                 )
             }
 
@@ -873,8 +1032,42 @@ fun ProfileSettingsScreen(
             WhitzTextField(value = location, onValueChange = { location = it }, label = "所在地", modifier = Modifier.fillMaxWidth())
             WhitzTextField(value = occupation, onValueChange = { occupation = it }, label = "职业", modifier = Modifier.fillMaxWidth())
             WhitzTextField(value = website, onValueChange = { website = it }, label = "个人网站", modifier = Modifier.fillMaxWidth())
-            WhitzTextField(value = language, onValueChange = { language = it }, label = "偏好语言", modifier = Modifier.fillMaxWidth())
-            WhitzTextField(value = timezone, onValueChange = { timezone = it }, label = "时区", modifier = Modifier.fillMaxWidth())
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { languagePickerOpen = true },
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surface,
+                border = BorderStroke(0.5.dp, colors.line),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("偏好语言", fontSize = 14.sp, color = colors.fgMuted, modifier = Modifier.weight(1f))
+                    Text(language, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { timezonePickerOpen = true },
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surface,
+                border = BorderStroke(0.5.dp, colors.line),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("时区", fontSize = 14.sp, color = colors.fgMuted, modifier = Modifier.weight(1f))
+                    Text(timezone, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.fgFaint)
+                }
+            }
 
             Button(
                 onClick = {
@@ -991,14 +1184,21 @@ fun MemorySettingsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showCreateColDialog by remember { mutableStateOf(false) }
     var newColName by remember { mutableStateOf("") }
+    var newColSlug by remember { mutableStateOf("") }
     var newColDesc by remember { mutableStateOf("") }
+    var newColLimit by remember { mutableStateOf("12000") }
+    var editColTarget by remember { mutableStateOf<com.glassous.whitz.core.model.MemoryCollection?>(null) }
+    var editEntryTarget by remember { mutableStateOf<com.glassous.whitz.core.model.MemoryEntry?>(null) }
+    var confirmClearTarget by remember { mutableStateOf<String?>(null) }
+    var showClearDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.loadMemory() }
 
     if (showCreateColDialog) {
         AlertDialog(
             onDismissRequest = { showCreateColDialog = false },
-            title = { Text("新建记忆集") },
+            containerColor = colors.canvas,
+            title = { Text("新建记忆集", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     WhitzTextField(
@@ -1008,9 +1208,21 @@ fun MemorySettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     WhitzTextField(
+                        value = newColSlug,
+                        onValueChange = { newColSlug = it },
+                        label = "英文标识 slug（可选）",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    WhitzTextField(
                         value = newColDesc,
                         onValueChange = { newColDesc = it },
                         label = "简介（可选，便于 AI 归类）",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    WhitzTextField(
+                        value = newColLimit,
+                        onValueChange = { newColLimit = it.filter { ch -> ch.isDigit() } },
+                        label = "字符上限（默认 12000）",
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1018,9 +1230,16 @@ fun MemorySettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        vm.createMemoryCollection(newColName, description = newColDesc) {
+                        vm.createMemoryCollection(
+                            name = newColName,
+                            slug = newColSlug,
+                            description = newColDesc,
+                            charLimit = newColLimit.toIntOrNull() ?: 12000,
+                        ) {
                             newColName = ""
+                            newColSlug = ""
                             newColDesc = ""
+                            newColLimit = "12000"
                             showCreateColDialog = false
                         }
                     },
@@ -1029,6 +1248,125 @@ fun MemorySettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateColDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    editColTarget?.let { col ->
+        var colName by remember(col.id) { mutableStateOf(col.name) }
+        var colDesc by remember(col.id) { mutableStateOf(col.description) }
+        var colLimit by remember(col.id) { mutableStateOf(col.charLimit.toString()) }
+        AlertDialog(
+            onDismissRequest = { editColTarget = null },
+            containerColor = colors.canvas,
+            title = { Text("编辑记忆集", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WhitzTextField(value = colName, onValueChange = { colName = it }, label = "名称", modifier = Modifier.fillMaxWidth())
+                    WhitzTextField(value = colDesc, onValueChange = { colDesc = it }, label = "简介", modifier = Modifier.fillMaxWidth())
+                    WhitzTextField(
+                        value = colLimit,
+                        onValueChange = { colLimit = it.filter { ch -> ch.isDigit() } },
+                        label = "字符上限",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            dismissButton = { TextButton(onClick = { editColTarget = null }) { Text("取消") } },
+            confirmButton = {
+                TextButton(
+                    enabled = colName.isNotBlank(),
+                    onClick = {
+                        vm.updateMemoryCollection(
+                            id = col.id,
+                            name = colName,
+                            description = colDesc,
+                            charLimit = colLimit.toIntOrNull() ?: col.charLimit,
+                        ) { editColTarget = null }
+                    },
+                ) { Text("保存") }
+            },
+        )
+    }
+
+    editEntryTarget?.let { entry ->
+        var eTitle by remember(entry.id) { mutableStateOf(entry.title) }
+        var eContent by remember(entry.id) { mutableStateOf(entry.content) }
+        var eTags by remember(entry.id) { mutableStateOf(entry.tags.joinToString(", ")) }
+        var eTarget by remember(entry.id) { mutableStateOf(entry.target ?: "memory") }
+        val cols = ui.memory?.collections.orEmpty()
+        AlertDialog(
+            onDismissRequest = { editEntryTarget = null },
+            containerColor = colors.canvas,
+            title = { Text("编辑记忆条目", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (cols.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(cols, key = { it.id }) { c ->
+                                FilterChip(
+                                    selected = eTarget == c.slug,
+                                    onClick = { eTarget = c.slug },
+                                    label = { Text(c.name) },
+                                )
+                            }
+                        }
+                    }
+                    WhitzTextField(value = eTitle, onValueChange = { eTitle = it }, label = "标题（可选）", modifier = Modifier.fillMaxWidth())
+                    WhitzTextField(
+                        value = eContent,
+                        onValueChange = { eContent = it },
+                        label = "记忆内容",
+                        singleLine = false,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    WhitzTextField(value = eTags, onValueChange = { eTags = it }, label = "标签（逗号分隔）", modifier = Modifier.fillMaxWidth())
+                }
+            },
+            dismissButton = { TextButton(onClick = { editEntryTarget = null }) { Text("取消") } },
+            confirmButton = {
+                TextButton(
+                    enabled = eContent.isNotBlank(),
+                    onClick = {
+                        val parsedTags = eTags.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                        vm.updateMemoryEntry(
+                            id = entry.id,
+                            content = eContent,
+                            title = eTitle,
+                            target = eTarget,
+                            tags = parsedTags,
+                        ) { editEntryTarget = null }
+                    },
+                ) { Text("保存") }
+            },
+        )
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            containerColor = colors.canvas,
+            title = { Text("确认清空记忆？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Text(
+                    if (confirmClearTarget != null) "确定要清空当前选中记忆集中的所有条目吗？此操作不可撤销。"
+                    else "确定要清空全部记忆条目吗？此操作不可撤销。",
+                    color = colors.fgMuted,
+                )
+            },
+            dismissButton = { TextButton(onClick = { showClearDialog = false }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.clearAllMemory(confirmClearTarget)
+                        showClearDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
+                ) { Text("确认清空") }
             },
         )
     }
@@ -1081,11 +1419,25 @@ fun MemorySettingsScreen(
                                 )
                             }
                         }
+                        val totalChars = mem.totalCharCount ?: mem.charCount ?: 0
+                        val totalLimit = mem.totalCharLimit ?: mem.charLimit ?: 0
                         Text(
-                            "${mem.collections.size} 个记忆集 · ${mem.entries.size} 条 · ${mem.totalCharCount ?: mem.charCount ?: 0} 字符",
+                            text = if (totalLimit > 0) {
+                                "${mem.collections.size} 个记忆集 · ${mem.entries.size} 条 · $totalChars / $totalLimit 字符"
+                            } else {
+                                "${mem.collections.size} 个记忆集 · ${mem.entries.size} 条 · $totalChars 字符"
+                            },
                             fontSize = 12.sp,
                             color = colors.fgMuted,
                         )
+                        if (totalLimit > 0) {
+                            LinearProgressIndicator(
+                                progress = { (totalChars.toFloat() / totalLimit.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = colors.canvas,
+                            )
+                        }
                     }
                     Switch(checked = mem.memoryEnabled, onCheckedChange = { vm.updateMemorySettings(enabled = it) })
                 }
@@ -1133,12 +1485,22 @@ fun MemorySettingsScreen(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(activeCol.name, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = colors.fg)
                             if (activeCol.description.isNotBlank()) {
                                 Text(activeCol.description, fontSize = 11.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
+                            if (activeCol.charLimit > 0) {
+                                Text("${activeCol.charCount} / ${activeCol.charLimit} 字符", fontSize = 10.5.sp, color = colors.fgFaint)
+                                LinearProgressIndicator(
+                                    progress = { (activeCol.charCount.toFloat() / activeCol.charLimit.toFloat()).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(999.dp)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = colors.canvas,
+                                )
+                            }
                         }
+                        TextButton(onClick = { editColTarget = activeCol }) { Text("编辑") }
                         TextButton(onClick = { vm.toggleMemoryCollection(activeCol.id, !activeCol.enabled) }) {
                             Text(if (activeCol.enabled) "暂停" else "启用")
                         }
@@ -1185,7 +1547,10 @@ fun MemorySettingsScreen(
                             onOpenAddMemory()
                         }) { Text("新增") }
                         if (filteredEntries.isNotEmpty()) {
-                            TextButton(onClick = { vm.clearAllMemory(activeCol?.id) }) { Text("清空", color = colors.danger) }
+                            TextButton(onClick = {
+                                confirmClearTarget = activeCol?.id
+                                showClearDialog = true
+                            }) { Text("清空", color = colors.danger) }
                         }
                     }
                 }
@@ -1220,14 +1585,33 @@ fun MemorySettingsScreen(
                         }
                     } else {
                         items(mem.pending, key = { "p-${it.id}" }) { p ->
+                            var editingPending by remember(p.id) { mutableStateOf(false) }
+                            var pendingDraft by remember(p.id, p.content) { mutableStateOf(p.content) }
                             Column(
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.warningWeak).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text("待确认 (${p.target ?: "memory"} · ${p.action})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = colors.warning)
-                                Text(p.content, fontSize = 13.sp, color = colors.fg)
+                                if (editingPending) {
+                                    WhitzTextField(
+                                        value = pendingDraft,
+                                        onValueChange = { pendingDraft = it },
+                                        singleLine = false,
+                                        maxLines = 4,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    Text(p.content, fontSize = 13.sp, color = colors.fg)
+                                }
                                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    TextButton(onClick = { editingPending = !editingPending }) {
+                                        Text(if (editingPending) "完成编辑" else "编辑")
+                                    }
                                     TextButton(onClick = { vm.resolveMemoryPending(p.id, "reject") }) { Text("拒绝") }
-                                    TextButton(onClick = { vm.resolveMemoryPending(p.id, "approve") }) { Text("批准") }
+                                    TextButton(onClick = {
+                                        val edited = if (editingPending || pendingDraft != p.content) pendingDraft else null
+                                        vm.resolveMemoryPending(p.id, "approve", content = edited)
+                                    }) { Text("批准") }
                                 }
                             }
                         }
@@ -1274,6 +1658,26 @@ fun MemorySettingsScreen(
                                         Text(e.title, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = colors.fg)
                                     }
                                     Text(e.content, fontSize = 13.sp, color = colors.fg)
+                                    if (e.tags.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            e.tags.forEach { tag ->
+                                                Surface(shape = RoundedCornerShape(6.dp), color = colors.canvas) {
+                                                    Text(
+                                                        text = "#$tag",
+                                                        fontSize = 10.sp,
+                                                        color = colors.fgMuted,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                IconButton(onClick = { editEntryTarget = e }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = "编辑", tint = colors.fgFaint, modifier = Modifier.size(16.dp))
                                 }
                                 IconButton(
                                     onClick = { vm.togglePinMemoryEntry(e) },
@@ -1318,6 +1722,7 @@ fun AddMemoryScreen(
     }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    var tagsRaw by remember { mutableStateOf("") }
 
     SettingsPageScaffold(
         title = "新增记忆",
@@ -1362,9 +1767,17 @@ fun AddMemoryScreen(
                 maxLines = 8,
                 modifier = Modifier.fillMaxWidth(),
             )
+            WhitzTextField(
+                value = tagsRaw,
+                onValueChange = { tagsRaw = it },
+                label = "标签（可选，逗号分隔）",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Button(
                 onClick = {
-                    vm.addMemoryEntry(content, target = targetSlug, title = title, onSuccess = onBack)
+                    val tags = tagsRaw.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    vm.addMemoryEntry(content, target = targetSlug, title = title, tags = tags, onSuccess = onBack)
                 },
                 shapes = ButtonDefaults.shapesFor(48.dp),
                 enabled = content.isNotBlank() && !ui.loading,
@@ -1386,9 +1799,62 @@ fun SkillsSettingsScreen(
 ) {
     val colors = LocalWhitzColors.current
     val ui by vm.ui.collectAsState()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var searchQuery by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf("all") }
+    var viewSkillTarget by remember { mutableStateOf<com.glassous.whitz.core.model.SkillItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<com.glassous.whitz.core.model.SkillItem?>(null) }
 
     LaunchedEffect(Unit) { vm.loadSkills() }
+
+    viewSkillTarget?.let { sk ->
+        AlertDialog(
+            onDismissRequest = { viewSkillTarget = null },
+            containerColor = colors.canvas,
+            title = { Text(sk.title ?: sk.name, fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = sk.content.orEmpty().ifBlank { sk.description.orEmpty().ifBlank { "无内容" } },
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = colors.fg,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(sk.content.orEmpty().ifBlank { sk.description.orEmpty() }))
+                }) { Text("复制 Markdown") }
+            },
+            confirmButton = { TextButton(onClick = { viewSkillTarget = null }) { Text("关闭") } },
+        )
+    }
+
+    deleteTarget?.let { sk ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = colors.canvas,
+            title = { Text("确认删除技能？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = { Text("确定要删除「${sk.title ?: sk.name}」吗？此操作不可撤销。", color = colors.fgMuted) },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.deleteSkill(sk.name)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
+                ) { Text("删除") }
+            },
+        )
+    }
 
     SettingsPageScaffold(
         title = "技能管理",
@@ -1425,7 +1891,48 @@ fun SkillsSettingsScreen(
                     Text("从 GitHub 安装")
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            WhitzTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = "搜索技能名称或描述",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            val sourceTabs = listOf(
+                "all" to "全部 (${ui.skills.size})",
+                "builtin" to "内置 (${ui.skills.count { it.source == "builtin" }})",
+                "custom" to "自定义 (${ui.skills.count { it.source != "builtin" && it.source != "github" }})",
+                "github" to "GitHub (${ui.skills.count { it.source == "github" }})",
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(sourceTabs, key = { it.first }) { (key, label) ->
+                    FilterChip(
+                        selected = sourceFilter == key,
+                        onClick = { sourceFilter = key },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val filteredSkills = remember(ui.skills, searchQuery, sourceFilter) {
+                val q = searchQuery.trim().lowercase()
+                ui.skills.filter { sk ->
+                    val matchesSource = when (sourceFilter) {
+                        "builtin" -> sk.source == "builtin"
+                        "github" -> sk.source == "github"
+                        "custom" -> sk.source != "builtin" && sk.source != "github"
+                        else -> true
+                    }
+                    val matchesQuery = q.isEmpty() ||
+                        sk.name.lowercase().contains(q) ||
+                        (sk.title?.lowercase()?.contains(q) == true) ||
+                        sk.description.lowercase().contains(q)
+                    matchesSource && matchesQuery
+                }
+            }
 
             LazyColumn(
                 contentPadding = PaddingValues(bottom = navBottom + 24.dp),
@@ -1443,9 +1950,14 @@ fun SkillsSettingsScreen(
                         }
                     }
                 }
-                items(ui.skills, key = { it.name }) { sk ->
+                items(filteredSkills, key = { it.name }) { sk ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surface).padding(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surface)
+                            .clickable { viewSkillTarget = sk }
+                            .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -1456,7 +1968,7 @@ fun SkillsSettingsScreen(
                         }
                         Switch(checked = sk.enabled, onCheckedChange = { vm.toggleSkill(sk.name, it) })
                         if (sk.source != "builtin") {
-                            IconButton(onClick = { vm.deleteSkill(sk.name) }) {
+                            IconButton(onClick = { deleteTarget = sk }) {
                                 Icon(Icons.Default.Delete, contentDescription = "删除", tint = colors.danger)
                             }
                         }
@@ -1476,7 +1988,9 @@ fun CreateSkillScreen(
     val ui by vm.ui.collectAsState()
     var name by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    var enabled by remember { mutableStateOf(true) }
 
     SettingsPageScaffold(
         title = "新建自定义技能",
@@ -1507,6 +2021,20 @@ fun CreateSkillScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             WhitzTextField(
+                value = category,
+                onValueChange = { category = it },
+                label = "分类（可选）",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("创建后立即启用", fontSize = 14.sp, color = LocalWhitzColors.current.fg)
+                Switch(checked = enabled, onCheckedChange = { enabled = it })
+            }
+            WhitzTextField(
                 value = content,
                 onValueChange = { content = it },
                 label = "指令内容 (Markdown)",
@@ -1516,7 +2044,7 @@ fun CreateSkillScreen(
             )
             Button(
                 onClick = {
-                    vm.createSkill(name, desc, content, onSuccess = onBack)
+                    vm.createSkill(name, desc, content, category = category, enabled = enabled, onSuccess = onBack)
                 },
                 shapes = ButtonDefaults.shapesFor(48.dp),
                 enabled = name.isNotBlank() && content.isNotBlank() && !ui.loading,
@@ -1540,6 +2068,7 @@ fun GithubSkillInstallScreen(
     var refInput by remember { mutableStateOf("") }
     var pathInput by remember { mutableStateOf("") }
     var installName by remember(ui.githubPreview?.name) { mutableStateOf(ui.githubPreview?.name ?: "") }
+    var enabled by remember { mutableStateOf(true) }
 
     DisposableEffect(Unit) {
         onDispose { vm.clearGithubPreview() }
@@ -1619,6 +2148,14 @@ fun GithubSkillInstallScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("安装后立即启用", fontSize = 13.sp, color = colors.fg)
+                            Switch(checked = enabled, onCheckedChange = { enabled = it })
+                        }
                     }
                 }
             }
@@ -1630,6 +2167,7 @@ fun GithubSkillInstallScreen(
                         name = installName.ifBlank { preview?.name },
                         ref = preview?.ref ?: refInput,
                         path = preview?.path ?: pathInput,
+                        enabled = enabled,
                         onSuccess = onBack,
                     )
                 },
@@ -1759,16 +2297,38 @@ fun MembershipSettingsScreen(
                 if (c.plans.isNotEmpty()) {
                     Text("套餐方案说明", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
                     c.plans.forEach { p ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surface).padding(14.dp),
+                        val isCurrent = p.tier.equals(c.tier, ignoreCase = true)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isCurrent) colors.active else colors.surface,
+                            border = BorderStroke(if (isCurrent) 1.dp else 0.5.dp, if (isCurrent) MaterialTheme.colorScheme.primary else colors.line),
                         ) {
-                            Text(p.label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
-                            Text(p.summary, fontSize = 13.sp, color = colors.fgMuted)
-                            Text(
-                                "最大并发 ${p.maxRunsPerUser} 个 · 单轮工具调用上限 ${p.maxToolIterations} 次",
-                                fontSize = 12.sp,
-                                color = colors.fgFaint,
-                            )
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(p.label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+                                    if (isCurrent) {
+                                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primary) {
+                                            Text(
+                                                text = "当前",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(p.summary, fontSize = 13.sp, color = colors.fgMuted)
+                                Text(
+                                    "最大并发 ${p.maxRunsPerUser} 个 · 单轮工具调用上限 ${p.maxToolIterations} 次",
+                                    fontSize = 12.sp,
+                                    color = colors.fgFaint,
+                                )
+                            }
                         }
                     }
                 }
@@ -1793,9 +2353,22 @@ fun AssistantSettingsScreen(
     val currentName = user?.resolvedAssistantName() ?: "Whitz"
     val assistantAvatarUrl = vm.resolveAssetUrl(user?.assistantAvatarUrl)
     var nameDraft by remember(user?.assistantName) { mutableStateOf(currentName) }
+    var pendingCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) vm.uploadAssistantAvatar(uri)
+        if (uri != null) pendingCropUri = uri
+    }
+
+    pendingCropUri?.let { uri ->
+        AvatarCropDialog(
+            imageUri = uri,
+            title = "裁剪助手头像",
+            onConfirm = { dataUrl ->
+                pendingCropUri = null
+                vm.uploadAssistantAvatarDataUrl(dataUrl)
+            },
+            onDismiss = { pendingCropUri = null },
+        )
     }
 
     SettingsPageScaffold(
@@ -1986,15 +2559,33 @@ fun PersonaSettingsScreen(
                 }
             }
 
+            val savedPersona = user?.persona ?: ""
+            val isDirty = persona != savedPersona
             Text("自定义 AI 助理的回复风格、角色设定与偏好指令：", fontSize = 13.sp, color = colors.fgMuted)
             WhitzTextField(
                 value = persona,
-                onValueChange = { persona = it },
+                onValueChange = { if (it.length <= 4000) persona = it },
                 placeholder = "例如：请用简洁专业的中文回复，优先给出可执行代码...",
                 singleLine = false,
                 maxLines = 12,
                 modifier = Modifier.fillMaxWidth(),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${persona.length} / 4000",
+                    fontSize = 11.5.sp,
+                    color = if (persona.length >= 3800) colors.warning else colors.fgFaint,
+                )
+                if (isDirty) {
+                    TextButton(onClick = { persona = savedPersona }) {
+                        Text("还原", fontSize = 12.5.sp)
+                    }
+                }
+            }
             Button(
                 onClick = { vm.updatePersona(persona) },
                 shapes = ButtonDefaults.shapesFor(48.dp),
@@ -2016,11 +2607,51 @@ fun DevicesSettingsScreen(
     val colors = LocalWhitzColors.current
     val ui by vm.ui.collectAsState()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var revokeTarget by remember { mutableStateOf<com.glassous.whitz.core.model.UserSessionItem?>(null) }
+    var confirmRevokeOthers by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.loadSessions() }
 
+    revokeTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { revokeTarget = null },
+            containerColor = colors.canvas,
+            title = { Text("确认下线该设备？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = { Text("下线后该设备需要重新登录。", color = colors.fgMuted) },
+            dismissButton = { TextButton(onClick = { revokeTarget = null }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.deleteSession(target.sessionId)
+                        revokeTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
+                ) { Text("下线") }
+            },
+        )
+    }
+
+    if (confirmRevokeOthers) {
+        AlertDialog(
+            onDismissRequest = { confirmRevokeOthers = false },
+            containerColor = colors.canvas,
+            title = { Text("确认下线全部其他设备？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = { Text("除当前设备外的所有已登录设备都将退出登录。", color = colors.fgMuted) },
+            dismissButton = { TextButton(onClick = { confirmRevokeOthers = false }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.deleteOtherSessions()
+                        confirmRevokeOthers = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
+                ) { Text("全部下线") }
+            },
+        )
+    }
+
     SettingsPageScaffold(
-        title = "登录设备",
+        title = "登录设备 (${ui.sessions.size})",
         ui = ui,
         onBack = {
             vm.clearFeedback()
@@ -2028,34 +2659,47 @@ fun DevicesSettingsScreen(
         },
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            if (ui.sessions.size > 1) {
-                Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedButton(
-                    onClick = { vm.deleteOtherSessions() },
+                    onClick = { vm.loadSessions() },
                     shapes = ButtonDefaults.shapesFor(42.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
                 ) {
-                    Text("下线全部其他设备")
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("刷新")
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                if (ui.sessions.size > 1) {
+                    OutlinedButton(
+                        onClick = { confirmRevokeOthers = true },
+                        shapes = ButtonDefaults.shapesFor(42.dp),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.danger),
+                    ) {
+                        Text("下线全部其他设备")
+                    }
+                }
             }
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (ui.loading && ui.sessions.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { WhitzLoadingIndicator() }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(top = 8.dp, bottom = navBottom + 24.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = navBottom + 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(ui.sessions, key = { it.sessionId }) { s ->
+                        val parsedDevice = remember(s.userAgent) { parseUserAgentLabel(s.userAgent) }
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surface).padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = (s.userAgent ?: "未知设备") + if (s.isCurrent) "（当前设备）" else "",
+                                    text = parsedDevice + if (s.isCurrent) "（当前设备）" else "",
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 14.sp,
                                     color = colors.fg,
@@ -2067,9 +2711,16 @@ fun DevicesSettingsScreen(
                                     fontSize = 12.sp,
                                     color = colors.fgFaint,
                                 )
+                                if (!s.createdAt.isNullOrBlank()) {
+                                    Text(
+                                        "登录时间: ${DateTimeUtils.formatShort(s.createdAt)}",
+                                        fontSize = 11.sp,
+                                        color = colors.fgFaint,
+                                    )
+                                }
                             }
                             if (!s.isCurrent) {
-                                TextButton(onClick = { vm.deleteSession(s.sessionId) }) {
+                                TextButton(onClick = { revokeTarget = s }) {
                                     Text("下线", color = colors.danger)
                                 }
                             }
@@ -2079,6 +2730,30 @@ fun DevicesSettingsScreen(
             }
         }
     }
+}
+
+private fun parseUserAgentLabel(ua: String?): String {
+    val raw = ua?.trim().orEmpty()
+    if (raw.isEmpty()) return "未知设备"
+    val lower = raw.lowercase()
+    val os = when {
+        "android" in lower -> "Android"
+        "iphone" in lower -> "iPhone"
+        "ipad" in lower -> "iPad"
+        "windows" in lower -> "Windows"
+        "mac os" in lower || "macintosh" in lower -> "macOS"
+        "linux" in lower -> "Linux"
+        else -> "未知系统"
+    }
+    val client = when {
+        "whitz" in lower -> "Whitz 客户端"
+        "edg/" in lower -> "Edge"
+        "chrome/" in lower && "edg/" !in lower -> "Chrome"
+        "safari/" in lower && "chrome/" !in lower -> "Safari"
+        "firefox/" in lower -> "Firefox"
+        else -> "浏览器"
+    }
+    return "$os · $client"
 }
 
 private val FEEDBACK_RATINGS = listOf(

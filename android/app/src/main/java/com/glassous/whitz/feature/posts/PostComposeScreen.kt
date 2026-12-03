@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -173,6 +174,33 @@ fun PostComposeScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val parsedTags = remember(tagsRaw) {
+                    tagsRaw.split(",", "，", " ", "\n")
+                        .map { it.trim().trimStart('#') }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .take(6)
+                }
+                if (parsedTags.isNotEmpty()) {
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        parsedTags.forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = colors.surface,
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

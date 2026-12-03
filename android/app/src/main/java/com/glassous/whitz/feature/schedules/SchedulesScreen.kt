@@ -116,9 +116,11 @@ fun SchedulesScreen(
 
     var historyTask by remember { mutableStateOf<ScheduledTask?>(null) }
     var deleteTarget by remember { mutableStateOf<ScheduledTask?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         vm.schedules.loadAll()
+        vm.schedules.loadModelsAndSkills()
     }
 
     WhitzCollapsibleTopBarLayout(
@@ -160,6 +162,15 @@ fun SchedulesScreen(
             }
         },
     ) { topPadding ->
+        val filteredTasks = remember(state.tasks, searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) state.tasks
+            else state.tasks.filter {
+                it.name.lowercase().contains(q) ||
+                    it.prompt.lowercase().contains(q) ||
+                    it.scheduleDescription.lowercase().contains(q)
+            }
+        }
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 840.dp)
@@ -269,6 +280,17 @@ fun SchedulesScreen(
                     }
                 }
 
+                if (state.tasks.isNotEmpty()) {
+                    item(key = "search-bar") {
+                        WhitzTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = "搜索任务名称、提示词或周期…",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
                 // Loading / Empty / Task Cards
                 if (state.loading && state.tasks.isEmpty()) {
                     item(key = "loading") {
@@ -318,9 +340,20 @@ fun SchedulesScreen(
                         }
                     }
                 } else {
-                    items(state.tasks, key = { it.id }) { task ->
+                    items(filteredTasks, key = { it.id }) { task ->
+                        val modelLabel = remember(task.modelId, task.modelRoute, state.models) {
+                            task.modelId?.let { id ->
+                                state.models.firstOrNull { it.id == id }?.displayName ?: id
+                            } ?: when (task.modelRoute) {
+                                "fast" -> "快速"
+                                "reasoning" -> "思考"
+                                "default" -> "标准"
+                                else -> "自动"
+                            }
+                        }
                         ScheduledTaskCard(
                             task = task,
+                            modelLabel = modelLabel,
                             busy = state.busyTaskId == task.id,
                             onToggle = { vm.schedules.toggleEnabled(task) },
                             onRunNow = {
@@ -380,7 +413,16 @@ fun SchedulesScreen(
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
                 } else {
-                    LazyColumn(
+                    val filteredTasks = remember(state.tasks, searchQuery) {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) state.tasks
+            else state.tasks.filter {
+                it.name.lowercase().contains(q) ||
+                    it.prompt.lowercase().contains(q) ||
+                    it.scheduleDescription.lowercase().contains(q)
+            }
+        }
+        LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -490,6 +532,7 @@ private fun PendingProposalRow(
 @Composable
 private fun ScheduledTaskCard(
     task: ScheduledTask,
+    modelLabel: String = "自动",
     busy: Boolean,
     onToggle: () -> Unit,
     onRunNow: () -> Unit,
@@ -577,7 +620,7 @@ private fun ScheduledTaskCard(
                 "尚未执行"
             }
             Text(
-                text = "$nextStr · $lastStr · 累计 ${task.runCount} 次",
+                text = "$nextStr · $lastStr · 累计 ${task.runCount} 次 · 模型：$modelLabel · ${task.timezone}",
                 fontSize = 11.5.sp,
                 color = colors.fgFaint,
             )
@@ -673,6 +716,13 @@ private fun RunHistoryItem(
                     fontSize = 12.sp,
                     color = colors.fgMuted,
                 )
+                if (run.tokensUsed > 0) {
+                    Text(
+                        text = "${run.tokensUsed} tok",
+                        fontSize = 11.sp,
+                        color = colors.fgFaint,
+                    )
+                }
                 Text(
                     text = DateTimeUtils.formatShort(run.startedAt),
                     fontSize = 11.5.sp,
@@ -747,6 +797,14 @@ fun ScheduleEditorScreen(
     var targetMode by remember(existing?.id) { mutableStateOf(existing?.targetMode ?: "dedicated") }
     var targetConvId by remember(existing?.id) { mutableStateOf(existing?.conversationId.orEmpty()) }
     var modelRoute by remember(existing?.id) { mutableStateOf(existing?.modelRoute ?: "auto") }
+    var selectedModelId by remember(existing?.id) { mutableStateOf(existing?.modelId) }
+    var selectedSkills by remember(existing?.id) { mutableStateOf(existing?.skillNames.orEmpty()) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var showSkillPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        vm.schedules.loadModelsAndSkills()
+    }
 
     // Schedule config fields
     val initCfg = existing?.scheduleConfig
@@ -1073,17 +1131,63 @@ fun ScheduleEditorScreen(
                 }
             }
 
-            Text("模型路由", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.fg)
-            WhitzConnectedRadioGroup(
-                options = listOf(
-                    "auto" to "自动",
-                    "default" to "标准",
-                    "fast" to "快速",
-                    "reasoning" to "思考",
-                ),
-                selected = modelRoute,
-                onSelect = { modelRoute = it },
-            )
+            Text("执行模型（定时任务独立选择）", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.fg)
+            val chosenModel = schedState.models.firstOrNull { it.id == selectedModelId }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surface,
+                border = BorderStroke(0.5.dp, colors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showModelPicker = true },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (chosenModel != null) {
+                        com.glassous.whitz.ui.theme.ModelProviderIcon(
+                            iconName = chosenModel.icon,
+                            fallbackText = chosenModel.providerName.ifBlank { chosenModel.displayName },
+                            size = 18.dp,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = chosenModel?.displayName ?: "自动选择最便宜模型",
+                        fontSize = 14.sp,
+                        color = colors.fg,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("更换", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (selectedModelId == null) {
+                WhitzConnectedRadioGroup(
+                    options = listOf(
+                        "auto" to "自动",
+                        "default" to "标准",
+                        "fast" to "快速",
+                        "reasoning" to "思考",
+                    ),
+                    selected = modelRoute,
+                    onSelect = { modelRoute = it },
+                )
+            }
+
+            Text("附加技能 (${selectedSkills.size}/10)", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.fg)
+            OutlinedButton(
+                onClick = { showSkillPicker = true },
+                shapes = ButtonDefaults.shapesFor(40.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (selectedSkills.isEmpty()) "选择要关联的技能（可选）" else "已选：${selectedSkills.joinToString("、")}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
             if (!formError.isNullOrBlank()) {
                 Text(
@@ -1125,7 +1229,9 @@ fun ScheduleEditorScreen(
                         targetMode = targetMode,
                         conversationId = if (targetMode == "conversation") targetConvId else null,
                         modelRoute = modelRoute,
-                        skillNames = existing?.skillNames.orEmpty(),
+                        modelId = selectedModelId,
+                        clearModelId = existing?.modelId != null && selectedModelId == null,
+                        skillNames = selectedSkills,
                         onSuccess = onSaved,
                         onError = { msg -> formError = msg },
                     )
@@ -1142,5 +1248,35 @@ fun ScheduleEditorScreen(
                 )
             }
         }
+    }
+
+    if (showModelPicker) {
+        com.glassous.whitz.feature.chat.ModelPickerDialog(
+            models = schedState.models,
+            selectedModelId = selectedModelId,
+            currentTier = "",
+            loading = false,
+            onSelect = { selectedModelId = it },
+            onOpenSettings = {},
+            onDismiss = { showModelPicker = false },
+        )
+    }
+
+    if (showSkillPicker) {
+        com.glassous.whitz.feature.chat.SkillPickerDialog(
+            skills = schedState.enabledSkills,
+            selectedNames = selectedSkills,
+            onToggle = { name ->
+                selectedSkills = if (name in selectedSkills) {
+                    selectedSkills.filterNot { it == name }
+                } else if (selectedSkills.size < 10) {
+                    selectedSkills + name
+                } else {
+                    selectedSkills
+                }
+            },
+            onClear = { selectedSkills = emptyList() },
+            onDismiss = { showSkillPicker = false },
+        )
     }
 }

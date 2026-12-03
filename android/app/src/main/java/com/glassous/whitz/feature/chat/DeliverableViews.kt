@@ -365,7 +365,7 @@ fun CsvTableViewerEditor(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ThemedHtmlWebView(
+internal fun ThemedHtmlWebView(
     htmlContent: String,
     isDark: Boolean,
     modifier: Modifier = Modifier,

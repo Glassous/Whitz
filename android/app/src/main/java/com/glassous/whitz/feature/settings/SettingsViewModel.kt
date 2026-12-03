@@ -8,10 +8,13 @@ import com.glassous.whitz.core.files.AvatarEncoder
 import com.glassous.whitz.core.files.LibraryController
 import com.glassous.whitz.core.model.CreditStatus
 import com.glassous.whitz.core.model.GithubSkillPreviewResponse
+import com.glassous.whitz.core.model.McpProbeResult
+import com.glassous.whitz.core.model.McpServerItem
 import com.glassous.whitz.core.model.MemoryEntry
 import com.glassous.whitz.core.model.MemoryOverview
 import com.glassous.whitz.core.model.MemorySearchHit
 import com.glassous.whitz.core.model.OneHandedSide
+import com.glassous.whitz.core.model.PublicModelItem
 import com.glassous.whitz.core.model.SkillItem
 import com.glassous.whitz.core.model.SkillPendingItem
 import com.glassous.whitz.core.model.ThemePreference
@@ -21,6 +24,9 @@ import com.glassous.whitz.core.network.AvatarUploadRequest
 import com.glassous.whitz.core.network.CreateSkillRequest
 import com.glassous.whitz.core.network.GithubInstallRequest
 import com.glassous.whitz.core.network.GithubPreviewRequest
+import com.glassous.whitz.core.network.McpProbeRequest
+import com.glassous.whitz.core.network.McpServerCreateRequest
+import com.glassous.whitz.core.network.McpServerUpdateRequest
 import com.glassous.whitz.core.network.MemoryCollectionCreateRequest
 import com.glassous.whitz.core.network.MemoryCollectionUpdateRequest
 import com.glassous.whitz.core.network.MemoryEntryPatchRequest
@@ -55,6 +61,18 @@ data class SettingsUiState(
     val assistantError: String? = null,
     // Credits
     val credits: CreditStatus? = null,
+    // Models (Main Chat selection)
+    val models: List<PublicModelItem> = emptyList(),
+    val modelsTier: String = "free",
+    val modelsLoading: Boolean = false,
+    val selectedModelId: String? = null,
+    // MCP Servers
+    val mcpServers: List<McpServerItem> = emptyList(),
+    val mcpLoading: Boolean = false,
+    val mcpSaving: Boolean = false,
+    val mcpProbing: Boolean = false,
+    val mcpProbeResult: McpProbeResult? = null,
+    val mcpSyncingId: String? = null,
     // Memory
     val memory: MemoryOverview? = null,
     val selectedMemoryCollection: String? = null,
@@ -84,6 +102,14 @@ class SettingsViewModel(
     val themePreference = container.themePreference
     val oneHandedConfig = container.oneHandedConfig
     val library = LibraryController(viewModelScope, container)
+
+    init {
+        viewModelScope.launch {
+            container.selectedModelId.collect { id ->
+                _ui.update { it.copy(selectedModelId = id) }
+            }
+        }
+    }
 
     fun resolveAssetUrl(pathOrUrl: String?): String? = container.resolveAssetUrl(pathOrUrl)
 
@@ -182,6 +208,19 @@ class SettingsViewModel(
         }
     }
 
+    fun uploadAvatarDataUrl(dataUrl: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, message = null, error = null) }
+            try {
+                val updated = container.network.api.uploadAvatar(AvatarUploadRequest(dataUrl))
+                container.authManager.updateUser(updated)
+                _ui.update { it.copy(loading = false, message = "头像已更新") }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(loading = false, error = extractErrorMessage(t, "头像上传失败")) }
+            }
+        }
+    }
+
     fun deleteAvatar() {
         viewModelScope.launch {
             _ui.update { it.copy(loading = true, message = null, error = null) }
@@ -200,6 +239,20 @@ class SettingsViewModel(
             _ui.update { it.copy(loading = true, assistantSaving = true, message = null, error = null, assistantFeedback = null, assistantError = null) }
             try {
                 val dataUrl = AvatarEncoder.encodeToDataUrl(container.appContext.contentResolver, uri)
+                val updated = container.network.api.uploadAssistantAvatar(AvatarUploadRequest(dataUrl))
+                container.authManager.updateUser(updated)
+                _ui.update { it.copy(loading = false, assistantSaving = false, message = "助手头像已更新", assistantFeedback = "助手头像已更新") }
+            } catch (t: Throwable) {
+                val err = extractErrorMessage(t, "助手头像上传失败")
+                _ui.update { it.copy(loading = false, assistantSaving = false, error = err, assistantError = err) }
+            }
+        }
+    }
+
+    fun uploadAssistantAvatarDataUrl(dataUrl: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, assistantSaving = true, message = null, error = null, assistantFeedback = null, assistantError = null) }
+            try {
                 val updated = container.network.api.uploadAssistantAvatar(AvatarUploadRequest(dataUrl))
                 container.authManager.updateUser(updated)
                 _ui.update { it.copy(loading = false, assistantSaving = false, message = "助手头像已更新", assistantFeedback = "助手头像已更新") }
@@ -291,9 +344,259 @@ class SettingsViewModel(
             _ui.update { it.copy(loading = true, message = null, error = null) }
             try {
                 val next = container.network.api.redeemCode(RedeemRequest(trimmed))
+                try {
+                    val me = container.network.api.getMe()
+                    container.authManager.updateUser(me)
+                } catch (_: Throwable) {
+                }
                 _ui.update { it.copy(loading = false, credits = next, message = "兑换成功") }
+                loadModels()
             } catch (t: Throwable) {
                 _ui.update { it.copy(loading = false, error = extractErrorMessage(t, "兑换失败")) }
+            }
+        }
+    }
+
+    // --- Models (Main Chat) ---
+    fun loadModels() {
+        viewModelScope.launch {
+            _ui.update { it.copy(modelsLoading = true) }
+            try {
+                val res = container.network.api.getModels()
+                val stored = container.selectedModelId.value
+                val validSelected = res.items.firstOrNull { it.id == stored && it.accessible }?.id
+                if (stored != null && validSelected == null) {
+                    container.setSelectedModelId(null)
+                }
+                _ui.update {
+                    it.copy(
+                        models = res.items,
+                        modelsTier = res.tier,
+                        selectedModelId = validSelected,
+                        modelsLoading = false,
+                    )
+                }
+            } catch (_: Throwable) {
+                _ui.update { it.copy(modelsLoading = false) }
+            }
+        }
+    }
+
+    fun selectMainModel(modelId: String?) {
+        if (modelId == null) {
+            container.setSelectedModelId(null)
+            _ui.update { it.copy(selectedModelId = null, message = "已切换为 Auto 智能路由") }
+            return
+        }
+        val item = _ui.value.models.firstOrNull { it.id == modelId } ?: return
+        if (!item.accessible) {
+            _ui.update { it.copy(error = item.lockedReason ?: "该模型需要升级会员后使用") }
+            return
+        }
+        container.setSelectedModelId(item.id)
+        _ui.update { it.copy(selectedModelId = item.id, message = "已切换主对话模型为 ${item.displayName}") }
+    }
+
+    // --- MCP Servers ---
+    fun loadMcpServers() {
+        viewModelScope.launch {
+            _ui.update { it.copy(mcpLoading = true, error = null) }
+            try {
+                val items = container.network.api.getMcpServers()
+                _ui.update { it.copy(mcpLoading = false, mcpServers = items) }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(mcpLoading = false, error = extractErrorMessage(t, "加载 MCP 服务失败")) }
+            }
+        }
+    }
+
+    fun clearMcpProbe() {
+        _ui.update { it.copy(mcpProbeResult = null) }
+    }
+
+    fun probeMcpServer(
+        transport: String,
+        url: String,
+        authType: String,
+        token: String?,
+        headers: Map<String, String>?,
+    ) {
+        viewModelScope.launch {
+            _ui.update { it.copy(mcpProbing = true, mcpProbeResult = null, error = null) }
+            try {
+                val res = container.network.api.probeMcpServer(
+                    McpProbeRequest(
+                        transport = transport,
+                        url = url.trim(),
+                        authType = authType,
+                        token = if (authType == "bearer") token?.trim()?.takeIf { it.isNotEmpty() } else null,
+                        headers = if (authType == "headers") headers else null,
+                    ),
+                )
+                _ui.update { it.copy(mcpProbing = false, mcpProbeResult = res) }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(mcpProbing = false, error = extractErrorMessage(t, "测试连接失败")) }
+            }
+        }
+    }
+
+    fun saveMcpServer(
+        editingId: String?,
+        name: String,
+        slug: String?,
+        description: String,
+        transport: String,
+        url: String,
+        authType: String,
+        token: String?,
+        headers: Map<String, String>?,
+        enabled: Boolean,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _ui.update { it.copy(mcpSaving = true, error = null, message = null) }
+            try {
+                if (editingId != null) {
+                    val updated = container.network.api.updateMcpServer(
+                        editingId,
+                        McpServerUpdateRequest(
+                            name = name.trim(),
+                            description = description.trim(),
+                            transport = transport,
+                            url = url.trim(),
+                            authType = authType,
+                            token = if (authType == "bearer") token?.trim()?.takeIf { it.isNotEmpty() } else null,
+                            headers = if (authType == "headers") headers else null,
+                            enabled = enabled,
+                        ),
+                    )
+                    _ui.update { s ->
+                        s.copy(
+                            mcpSaving = false,
+                            mcpServers = s.mcpServers.map { if (it.id == updated.id) updated else it },
+                            message = "已更新外部 MCP「${updated.name}」",
+                        )
+                    }
+                } else {
+                    val created = container.network.api.createMcpServer(
+                        McpServerCreateRequest(
+                            name = name.trim(),
+                            slug = slug?.trim()?.takeIf { it.isNotEmpty() },
+                            description = description.trim(),
+                            transport = transport,
+                            url = url.trim(),
+                            authType = authType,
+                            token = if (authType == "bearer") token?.trim()?.takeIf { it.isNotEmpty() } else null,
+                            headers = if (authType == "headers") headers else null,
+                            enabled = enabled,
+                        ),
+                    )
+                    _ui.update { s ->
+                        s.copy(
+                            mcpSaving = false,
+                            mcpServers = s.mcpServers + created,
+                            message = "已接入外部 MCP「${created.name}」（发现 ${created.tools.size} 个工具）",
+                        )
+                    }
+                }
+                onSuccess()
+            } catch (t: Throwable) {
+                _ui.update { it.copy(mcpSaving = false, error = extractErrorMessage(t, "保存 MCP 配置失败")) }
+            }
+        }
+    }
+
+    fun toggleMcpServerEnabled(srv: McpServerItem) {
+        viewModelScope.launch {
+            try {
+                val updated = container.network.api.updateMcpServer(
+                    srv.id,
+                    McpServerUpdateRequest(enabled = !srv.enabled),
+                )
+                _ui.update { s ->
+                    s.copy(mcpServers = s.mcpServers.map { if (it.id == updated.id) updated else it })
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "更新 MCP 状态失败")) }
+            }
+        }
+    }
+
+    fun syncMcpServer(srv: McpServerItem) {
+        viewModelScope.launch {
+            _ui.update { it.copy(mcpSyncingId = srv.id, error = null, message = null) }
+            try {
+                val updated = container.network.api.syncMcpServer(srv.id)
+                _ui.update { s ->
+                    s.copy(
+                        mcpSyncingId = null,
+                        mcpServers = s.mcpServers.map { if (it.id == updated.id) updated else it },
+                        message = "已同步「${updated.name}」，共 ${updated.tools.size} 个工具",
+                    )
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(mcpSyncingId = null, error = extractErrorMessage(t, "同步 MCP 工具失败")) }
+            }
+        }
+    }
+
+    fun toggleMcpToolDisabled(srv: McpServerItem, toolName: String) {
+        val next = if (toolName in srv.disabledTools) {
+            srv.disabledTools.filterNot { it == toolName }
+        } else {
+            srv.disabledTools + toolName
+        }
+        viewModelScope.launch {
+            try {
+                val updated = container.network.api.updateMcpServer(
+                    srv.id,
+                    McpServerUpdateRequest(disabledTools = next),
+                )
+                _ui.update { s ->
+                    s.copy(mcpServers = s.mcpServers.map { if (it.id == updated.id) updated else it })
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "更新工具状态失败")) }
+            }
+        }
+    }
+
+    fun toggleMcpToolHitl(srv: McpServerItem, toolName: String) {
+        val next = if (toolName in srv.hitlTools) {
+            srv.hitlTools.filterNot { it == toolName }
+        } else {
+            srv.hitlTools + toolName
+        }
+        viewModelScope.launch {
+            try {
+                val updated = container.network.api.updateMcpServer(
+                    srv.id,
+                    McpServerUpdateRequest(hitlTools = next),
+                )
+                _ui.update { s ->
+                    s.copy(mcpServers = s.mcpServers.map { if (it.id == updated.id) updated else it })
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "更新人工确认开关失败")) }
+            }
+        }
+    }
+
+    fun deleteMcpServer(id: String) {
+        viewModelScope.launch {
+            try {
+                val resp = container.network.api.deleteMcpServer(id)
+                if (!resp.isSuccessful) {
+                    throw com.glassous.whitz.core.network.ApiException(resp.code(), resp.errorBody()?.string() ?: "删除失败")
+                }
+                _ui.update { s ->
+                    s.copy(
+                        mcpServers = s.mcpServers.filterNot { it.id == id },
+                        message = "已删除 MCP 服务",
+                    )
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "删除 MCP 服务失败")) }
             }
         }
     }
@@ -336,6 +639,7 @@ class SettingsViewModel(
         name: String,
         slug: String? = null,
         description: String = "",
+        charLimit: Int = 12000,
         onSuccess: () -> Unit = {},
     ) {
         if (name.isBlank()) return
@@ -347,12 +651,40 @@ class SettingsViewModel(
                         name = name.trim(),
                         slug = slug?.trim()?.takeIf { it.isNotEmpty() },
                         description = description.trim(),
+                        charLimit = charLimit.coerceIn(1000, 100000),
                     )
                 )
                 _ui.update { it.copy(loading = false, memory = m, message = "已新建记忆集") }
                 onSuccess()
             } catch (t: Throwable) {
                 _ui.update { it.copy(loading = false, error = extractErrorMessage(t, "创建记忆集失败")) }
+            }
+        }
+    }
+
+    fun updateMemoryCollection(
+        id: String,
+        name: String,
+        description: String,
+        charLimit: Int,
+        onSuccess: () -> Unit = {},
+    ) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true, message = null, error = null) }
+            try {
+                val m = container.network.api.updateMemoryCollection(
+                    id,
+                    MemoryCollectionUpdateRequest(
+                        name = name.trim(),
+                        description = description.trim(),
+                        charLimit = charLimit.coerceIn(1000, 100000),
+                    ),
+                )
+                _ui.update { it.copy(loading = false, memory = m, message = "已更新记忆集") }
+                onSuccess()
+            } catch (t: Throwable) {
+                _ui.update { it.copy(loading = false, error = extractErrorMessage(t, "更新记忆集失败")) }
             }
         }
     }
@@ -420,6 +752,7 @@ class SettingsViewModel(
         content: String,
         target: String = "memory",
         title: String = "",
+        tags: List<String> = emptyList(),
         onSuccess: () -> Unit = {},
     ) {
         if (content.isBlank()) return
@@ -427,7 +760,7 @@ class SettingsViewModel(
             _ui.update { it.copy(loading = true, message = null, error = null) }
             try {
                 container.network.api.createMemoryEntry(
-                    MemoryEntryRequest(content.trim(), target = target, title = title.trim())
+                    MemoryEntryRequest(content.trim(), target = target, title = title.trim(), tags = tags)
                 )
                 _ui.update { it.copy(loading = false, message = "已添加记忆") }
                 loadMemory()
@@ -438,12 +771,28 @@ class SettingsViewModel(
         }
     }
 
-    fun updateMemoryEntry(id: String, content: String) {
+    fun updateMemoryEntry(
+        id: String,
+        content: String,
+        title: String? = null,
+        target: String? = null,
+        tags: List<String>? = null,
+        onSuccess: () -> Unit = {},
+    ) {
         if (content.isBlank()) return
         viewModelScope.launch {
             try {
-                container.network.api.updateMemoryEntry(id, MemoryEntryRequest(content.trim()))
-                loadMemory()
+                val overview = container.network.api.patchMemoryEntry(
+                    id,
+                    MemoryEntryPatchRequest(
+                        content = content.trim(),
+                        title = title?.trim(),
+                        target = target,
+                        tags = tags,
+                    ),
+                )
+                _ui.update { it.copy(memory = overview, message = "已更新记忆") }
+                onSuccess()
             } catch (t: Throwable) {
                 _ui.update { it.copy(error = extractErrorMessage(t, "更新记忆失败")) }
             }
@@ -490,10 +839,10 @@ class SettingsViewModel(
         }
     }
 
-    fun resolveMemoryPending(id: String, action: String) {
+    fun resolveMemoryPending(id: String, action: String, content: String? = null) {
         viewModelScope.launch {
             try {
-                container.network.api.resolveMemoryPending(id, PendingActionRequest(action))
+                container.network.api.resolveMemoryPending(id, PendingActionRequest(action, content = content))
                 loadMemory()
             } catch (t: Throwable) {
                 _ui.update { it.copy(error = extractErrorMessage(t, "处理待确认记忆失败")) }
@@ -542,13 +891,23 @@ class SettingsViewModel(
         name: String,
         description: String,
         content: String,
+        category: String? = null,
+        enabled: Boolean = true,
         onSuccess: () -> Unit = {},
     ) {
         if (name.isBlank() || content.isBlank()) return
         viewModelScope.launch {
             _ui.update { it.copy(loading = true, message = null, error = null) }
             try {
-                container.network.api.createSkill(CreateSkillRequest(name.trim(), description.trim(), content = content))
+                container.network.api.createSkill(
+                    CreateSkillRequest(
+                        name = name.trim(),
+                        description = description.trim(),
+                        category = category?.trim()?.takeIf { it.isNotEmpty() },
+                        content = content,
+                        enabled = enabled,
+                    )
+                )
                 _ui.update { it.copy(loading = false, message = "技能已创建") }
                 loadSkills()
                 onSuccess()
@@ -609,6 +968,7 @@ class SettingsViewModel(
         name: String? = null,
         ref: String? = null,
         path: String? = null,
+        enabled: Boolean = true,
         onSuccess: () -> Unit = {},
     ) {
         val url = repoUrl.trim()
@@ -622,7 +982,7 @@ class SettingsViewModel(
                         name = name?.trim()?.ifBlank { null },
                         ref = ref?.trim()?.ifBlank { null },
                         path = path?.trim()?.ifBlank { null },
-                        enabled = true,
+                        enabled = enabled,
                     )
                 )
                 _ui.update { it.copy(loading = false, githubPreview = null, message = "GitHub 技能安装成功") }

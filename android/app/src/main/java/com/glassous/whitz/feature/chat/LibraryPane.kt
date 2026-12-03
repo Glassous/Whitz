@@ -224,8 +224,7 @@ fun LibraryPane(
                             )
                         }
 
-                        if (ui.searchMode == "filename") {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -259,7 +258,6 @@ fun LibraryPane(
                                     }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -549,8 +547,21 @@ private fun LibraryFileCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AttachFile, contentDescription = null, tint = colors.fgMuted, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
+                val thumbModel = file.thumbUrl ?: file.previewUrl
+                if (file.category == "image" && !thumbModel.isNullOrBlank()) {
+                    coil3.compose.AsyncImage(
+                        model = thumbModel,
+                        contentDescription = file.filename,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.canvas),
+                    )
+                } else {
+                    Icon(Icons.Default.AttachFile, contentDescription = null, tint = colors.fgMuted, modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = file.filename,

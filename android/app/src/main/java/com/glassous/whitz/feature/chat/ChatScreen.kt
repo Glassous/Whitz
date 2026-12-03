@@ -349,6 +349,7 @@ private class FileTokenVisualTransformation(
 fun ChatScreen(
     vm: ChatViewModel,
     onOpenSettings: () -> Unit,
+    onOpenSettingsRoute: (String) -> Unit = {},
     onOpenLibrary: () -> Unit,
     onOpenSchedules: () -> Unit,
     onOpenPosts: () -> Unit,
@@ -370,7 +371,18 @@ fun ChatScreen(
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val appContext = androidx.compose.ui.platform.LocalContext.current
     val inputFocusRequester = remember { FocusRequester() }
+    var showAssistantQuickRename by remember { mutableStateOf(false) }
+    var assistantQuickNameDraft by remember { mutableStateOf("") }
+    var assistantQuickError by remember { mutableStateOf<String?>(null) }
+    var pendingAssistantCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val assistantQuickAvatarLauncher = rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) pendingAssistantCropUri = uri
+    }
     val headerHazeState = rememberHazeState()
 
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -561,6 +573,7 @@ fun ChatScreen(
         ui.streaming,
         ui.plan,
         ui.reasoning,
+        ui.citations,
     ) {
         resolveTurnDetails(
             messages = ui.messages,
@@ -569,6 +582,7 @@ fun ChatScreen(
             streaming = ui.streaming,
             livePlan = ui.plan,
             liveReasoning = ui.reasoning,
+            liveCitations = ui.citations,
         )
     }
 
@@ -887,6 +901,7 @@ fun ChatScreen(
                                                     turnCitations = if (msg.id == ui.activeAssistantId) ui.citations else null,
                                                     convFiles = ui.files,
                                                     assistantName = user?.resolvedAssistantName() ?: "Whitz",
+                                                    downloadingFileId = ui.downloadingFileId,
                                                     onRegenerate = { vm.regenerate(it) },
                                                     onExitTextSelection = {
                                                         if (selectingTextMessageId == msg.id) {
@@ -920,6 +935,9 @@ fun ChatScreen(
                                                         }
                                                     },
                                                     onOpenFile = { f -> vm.openFileSmart(f) },
+                                                    onDownloadFile = { f ->
+                                                        vm.downloadFile(f) { url -> uriHandler.openUri(url) }
+                                                    },
                                                     onOpenDeliverable = { t -> vm.openDeliverable(t) },
                                                     onOpenCitation = { cite: CitationItem ->
                                                         val meta = cite.metadata
@@ -1092,6 +1110,23 @@ fun ChatScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (!ui.currentConvId.isNullOrBlank()) {
+                                    WhitzGlassCircleButton(
+                                        hazeState = headerHazeState,
+                                        showBorder = true,
+                                        onClick = {
+                                            vm.loadContextState()
+                                            showContextState = true
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Psychology,
+                                            contentDescription = "上下文状态",
+                                            tint = colors.fgMuted,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = visibleMessages.isNotEmpty(),
                                     enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
@@ -1136,6 +1171,23 @@ fun ChatScreen(
                         bottomOffset = oneHandedChatBottom,
                         applyImePadding = false,
                     ) {
+                        if (!ui.currentConvId.isNullOrBlank()) {
+                            WhitzOneHandedActionButton(
+                                hazeState = headerHazeState,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    vm.loadContextState()
+                                    showContextState = true
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Psychology,
+                                    contentDescription = "上下文状态",
+                                    tint = colors.fgMuted,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
                         if (ui.isMainChat || visibleMessages.isNotEmpty()) {
                             WhitzOneHandedActionButton(
                                 hazeState = headerHazeState,
@@ -2015,9 +2067,19 @@ fun ChatScreen(
                             resolvedTurn = resolvedTurn,
                             files = ui.files,
                             deletingFileId = ui.deletingFileId,
+                            downloadingFileId = ui.downloadingFileId,
+                            uploads = ui.uploads,
+                            onCancelUpload = { vm.cancelOrDismissUpload(it) },
+                            onRetryUpload = { vm.retryUpload(it) },
+                            onDismissUpload = { vm.cancelOrDismissUpload(it) },
                             mainFileScope = ui.mainFileScope,
                             onMainFileScopeChange = { vm.setMainFileScope(it) },
                             onOpenFile = { vm.openFileSmart(it) },
+                            onDownloadFile = { f -> vm.downloadFile(f) { url -> uriHandler.openUri(url) } },
+                            onOpenCitation = { cite ->
+                                mainPanelOpen = false
+                                vm.openCitation(cite)
+                            },
                             onOpenLightbox = { img, pool -> vm.openImageLightbox(img, pool) },
                             onInsertFile = { vm.requestInsertFileToInput(it) },
                             onLocateMessage = { vm.locateFileMessage(it) },
@@ -2026,6 +2088,12 @@ fun ChatScreen(
                             onOpenLibraryPicker = { showLibraryPicker = true },
                             onUploadFiles = { filePickerLauncher.launch(arrayOf("*/*")) },
                             onDeleteFile = { vm.deleteFile(it) },
+                            onEditAssistantAvatar = { assistantQuickAvatarLauncher.launch("image/*") },
+                            onEditAssistantName = {
+                                assistantQuickNameDraft = assistantName
+                                assistantQuickError = null
+                                showAssistantQuickRename = true
+                            },
                             fileError = ui.fileError,
                             navBottom = navBottom,
                             onDismiss = { mainPanelOpen = false },
@@ -2068,8 +2136,12 @@ fun ChatScreen(
                     },
                     onOpenModelPicker = {
                         dismissPlusMenu()
-                        vm.fetchModels()
-                        showModelPicker = true
+                        if (ui.isMainChat) {
+                            onOpenSettingsRoute("settings/models")
+                        } else {
+                            vm.fetchModels()
+                            showModelPicker = true
+                        }
                     },
                 )
 
@@ -2207,6 +2279,10 @@ fun ChatScreen(
                 vm.openFileById(hit.fileId, hit.filename, hit.conversationId)
                 scope.launch { drawerState.close() }
             },
+            onSelectMemoryHit = {
+                scope.launch { drawerState.close() }
+                onOpenSettingsRoute("settings/memory")
+            },
             onDismiss = { showSearch = false },
         )
     }
@@ -2227,7 +2303,7 @@ fun ChatScreen(
             },
             onOpenMemorySettings = {
                 showContextState = false
-                onOpenSettings()
+                onOpenSettingsRoute("settings/memory")
             },
             onDismiss = { showContextState = false },
         )
@@ -2238,6 +2314,8 @@ fun ChatScreen(
             skills = ui.enabledSkills,
             selectedNames = ui.selectedSkillNames,
             onToggle = { vm.toggleSkillSelection(it) },
+            onClear = { vm.clearSelectedSkills() },
+            onOpenManage = { onOpenSettingsRoute("settings/skills") },
             onDismiss = { showSkillPicker = false },
         )
     }
@@ -2249,7 +2327,7 @@ fun ChatScreen(
             currentTier = ui.modelsTier,
             loading = ui.modelsLoading,
             onSelect = { vm.selectModel(it) },
-            onOpenSettings = onOpenSettings,
+            onOpenSettings = { onOpenSettingsRoute("settings/membership") },
             onDismiss = { showModelPicker = false },
         )
     }
@@ -2302,23 +2380,110 @@ fun ChatScreen(
 
     renameTarget?.let { conv ->
         var newTitle by remember(conv.id) { mutableStateOf(conv.title) }
+        var generatingTitle by remember(conv.id) { mutableStateOf(false) }
+        var renameErr by remember(conv.id) { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { renameTarget = null },
+            onDismissRequest = { if (!generatingTitle) renameTarget = null },
             containerColor = colors.canvas,
             title = { Text("重命名旁聊", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
-                WhitzTextField(
-                    value = newTitle,
-                    onValueChange = { newTitle = it },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WhitzTextField(
+                        value = newTitle,
+                        onValueChange = { newTitle = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            enabled = !generatingTitle,
+                            onClick = {
+                                generatingTitle = true
+                                renameErr = null
+                                vm.generateRenameTitle(
+                                    convId = conv.id,
+                                    onText = { partial -> newTitle = partial },
+                                    onDone = { final ->
+                                        newTitle = final
+                                        generatingTitle = false
+                                    },
+                                    onError = { msg ->
+                                        renameErr = msg
+                                        generatingTitle = false
+                                    },
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (generatingTitle) "生成中..." else "AI 生成标题", fontSize = 12.5.sp)
+                        }
+                    }
+                    if (!renameErr.isNullOrBlank()) {
+                        Text(renameErr!!, fontSize = 12.sp, color = colors.danger)
+                    }
+                }
             },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("取消") } },
+            dismissButton = { TextButton(enabled = !generatingTitle, onClick = { renameTarget = null }) { Text("取消") } },
             confirmButton = {
                 Button(
+                    enabled = !generatingTitle && newTitle.trim().isNotEmpty(),
                     onClick = {
                         vm.renameConversation(conv.id, newTitle)
                         renameTarget = null
+                    },
+                    shapes = ButtonDefaults.shapesFor(36.dp),
+                ) { Text("保存") }
+            },
+        )
+    }
+
+    pendingAssistantCropUri?.let { uri ->
+        com.glassous.whitz.feature.settings.AvatarCropDialog(
+            imageUri = uri,
+            title = "裁剪助手头像",
+            onConfirm = { dataUrl ->
+                pendingAssistantCropUri = null
+                vm.updateAssistantQuickProfile(
+                    avatarDataUrl = dataUrl,
+                    onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                )
+            },
+            onDismiss = { pendingAssistantCropUri = null },
+        )
+    }
+
+    if (showAssistantQuickRename) {
+        AlertDialog(
+            onDismissRequest = { showAssistantQuickRename = false },
+            containerColor = colors.canvas,
+            title = { Text("修改助手昵称", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WhitzTextField(
+                        value = assistantQuickNameDraft,
+                        onValueChange = { assistantQuickNameDraft = it },
+                        placeholder = "输入助手昵称",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!assistantQuickError.isNullOrBlank()) {
+                        Text(assistantQuickError!!, fontSize = 12.sp, color = colors.danger)
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAssistantQuickRename = false }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.updateAssistantQuickProfile(
+                            name = assistantQuickNameDraft,
+                            onDone = { showAssistantQuickRename = false },
+                            onError = { assistantQuickError = it },
+                        )
                     },
                     shapes = ButtonDefaults.shapesFor(36.dp),
                 ) { Text("保存") }
@@ -2564,6 +2729,15 @@ private fun SidebarContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                Box(
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.canvas)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text("主聊", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = colors.fgFaint)
+                }
                 if (isConvRunning(mainConv)) {
                     Box(
                         modifier = Modifier

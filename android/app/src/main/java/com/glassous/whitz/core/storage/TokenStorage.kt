@@ -40,6 +40,8 @@ class TokenStorage(context: Context) {
         return System.currentTimeMillis() >= exp - bufferMs
     }
 
+    fun accessTokenExpiresAtMs(): Long? = accessExpMs
+
     fun saveRefreshToken(token: String) {
         if (token.isBlank()) return
         val encrypted = encrypt(token)

@@ -409,19 +409,21 @@ fun RegisterScreen(
     var code by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     AuthScaffold(
         title = "创建账号",
         subtitle = "注册 Whitz 账号，开启智能对话体验",
         onBack = onBack,
     ) {
-        ErrorBanner(ui.error)
+        ErrorBanner(localError ?: ui.error)
         InfoBanner(ui.codeNotice)
 
         WhitzTextField(
             value = email,
-            onValueChange = { email = it; vm.clearError() },
+            onValueChange = { email = it; localError = null; vm.clearError() },
             label = "邮箱地址",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(),
@@ -431,7 +433,7 @@ fun RegisterScreen(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             WhitzTextField(
                 value = code,
-                onValueChange = { code = it; vm.clearError() },
+                onValueChange = { code = it; localError = null; vm.clearError() },
                 label = "邮箱验证码",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1f),
@@ -459,7 +461,7 @@ fun RegisterScreen(
 
         WhitzTextField(
             value = displayName,
-            onValueChange = { displayName = it; vm.clearError() },
+            onValueChange = { displayName = it; localError = null; vm.clearError() },
             label = "昵称",
             modifier = Modifier.fillMaxWidth(),
         )
@@ -467,8 +469,8 @@ fun RegisterScreen(
 
         WhitzTextField(
             value = password,
-            onValueChange = { password = it; vm.clearError() },
-            label = "设置密码（至少 8 位）",
+            onValueChange = { password = it; localError = null; vm.clearError() },
+            label = "设置密码（8-128 位）",
             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { showPassword = !showPassword }) {
@@ -481,12 +483,33 @@ fun RegisterScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        WhitzTextField(
+            value = confirmPassword,
+            onValueChange = { confirmPassword = it; localError = null; vm.clearError() },
+            label = "确认密码",
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(modifier = Modifier.height(20.dp))
 
         AuthPrimaryButton(
             text = "注册并登录",
             loading = ui.loading,
-            onClick = { vm.register(email, code, displayName, password, onRegisterSuccess) },
+            onClick = {
+                val trimmedName = displayName.trim()
+                when {
+                    trimmedName.contains("@") -> localError = "昵称不能包含 @ 字符"
+                    trimmedName.length > 80 -> localError = "昵称长度不能超过 80 个字符"
+                    password.length < 8 || password.length > 128 -> localError = "密码长度需在 8 到 128 位之间"
+                    password != confirmPassword -> localError = "两次输入的密码不一致"
+                    else -> {
+                        localError = null
+                        vm.register(email, code, displayName, password, onRegisterSuccess)
+                    }
+                }
+            },
         )
     }
 }
@@ -499,79 +522,152 @@ fun ForgotPasswordScreen(
 ) {
     val ui by vm.ui.collectAsState()
     val colors = LocalWhitzColors.current
+    var step by remember { mutableStateOf(1) }
     var email by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     AuthScaffold(
         title = "重置密码",
-        subtitle = "通过邮箱验证码设置新密码",
+        subtitle = when (step) {
+            1 -> "第 1 步：验证你的注册邮箱"
+            2 -> "第 2 步：输入验证码并设置新密码"
+            else -> "密码已成功重置"
+        },
         onBack = onBack,
     ) {
-        ErrorBanner(ui.error)
+        ErrorBanner(localError ?: ui.error)
         InfoBanner(ui.codeNotice)
 
-        WhitzTextField(
-            value = email,
-            onValueChange = { email = it; vm.clearError() },
-            label = "注册邮箱",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            WhitzTextField(
-                value = code,
-                onValueChange = { code = it; vm.clearError() },
-                label = "邮箱验证码",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            OutlinedButton(
-                onClick = { vm.sendEmailCode(email, "reset_password") },
-                enabled = !ui.sendingCode && ui.cooldown == 0,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, colors.lineStrong),
-                modifier = Modifier.height(54.dp),
-            ) {
-                Text(
-                    when {
-                        ui.sendingCode -> "发送中"
-                        ui.cooldown > 0 -> "${ui.cooldown}s"
-                        else -> "获取验证码"
+        when (step) {
+            1 -> {
+                WhitzTextField(
+                    value = email,
+                    onValueChange = { email = it; localError = null; vm.clearError() },
+                    label = "注册邮箱",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                AuthPrimaryButton(
+                    text = "发送验证码",
+                    loading = ui.sendingCode,
+                    onClick = {
+                        val cleaned = email.trim()
+                        if (cleaned.isEmpty() || !cleaned.contains("@")) {
+                            localError = "请输入有效的注册邮箱"
+                        } else {
+                            localError = null
+                            vm.sendEmailCode(cleaned, "reset_password")
+                            step = 2
+                        }
                     },
-                    fontSize = 13.sp,
-                    color = colors.fg,
+                )
+            }
+            2 -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surface, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = email.trim(),
+                        fontSize = 13.5.sp,
+                        color = colors.fg,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { step = 1; localError = null; vm.clearError() }) {
+                        Text("修改", fontSize = 12.5.sp)
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    WhitzTextField(
+                        value = code,
+                        onValueChange = { code = it; localError = null; vm.clearError() },
+                        label = "邮箱验证码",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    OutlinedButton(
+                        onClick = { vm.sendEmailCode(email, "reset_password") },
+                        enabled = !ui.sendingCode && ui.cooldown == 0,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.lineStrong),
+                        modifier = Modifier.height(54.dp),
+                    ) {
+                        Text(
+                            when {
+                                ui.sendingCode -> "发送中"
+                                ui.cooldown > 0 -> "${ui.cooldown}s"
+                                else -> "重发"
+                            },
+                            fontSize = 13.sp,
+                            color = colors.fg,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                WhitzTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it; localError = null; vm.clearError() },
+                    label = "新密码（8-128 位）",
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "切换密码可见",
+                                tint = colors.fgMuted,
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                WhitzTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; localError = null; vm.clearError() },
+                    label = "确认新密码",
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                AuthPrimaryButton(
+                    text = "确认重置",
+                    loading = ui.loading,
+                    onClick = {
+                        when {
+                            code.trim().isEmpty() -> localError = "请输入邮箱验证码"
+                            newPassword.length < 8 || newPassword.length > 128 -> localError = "新密码长度需在 8 到 128 位之间"
+                            newPassword != confirmPassword -> localError = "两次输入的新密码不一致"
+                            else -> {
+                                localError = null
+                                vm.resetPassword(email, code, newPassword) { step = 3 }
+                            }
+                        }
+                    },
+                )
+            }
+            else -> {
+                Text(
+                    text = "密码重置成功，现在可以使用新密码登录 Whitz。",
+                    fontSize = 14.sp,
+                    color = colors.fgMuted,
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                AuthPrimaryButton(
+                    text = "去登录",
+                    loading = false,
+                    onClick = onResetSuccess,
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
-
-        WhitzTextField(
-            value = newPassword,
-            onValueChange = { newPassword = it; vm.clearError() },
-            label = "新密码（至少 8 位）",
-            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { showPassword = !showPassword }) {
-                    Icon(
-                        if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = "切换密码可见",
-                        tint = colors.fgMuted,
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-
-        AuthPrimaryButton(
-            text = "确认重置",
-            loading = ui.loading,
-            onClick = { vm.resetPassword(email, code, newPassword, onResetSuccess) },
-        )
     }
 }

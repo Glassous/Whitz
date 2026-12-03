@@ -1,5 +1,6 @@
 package com.glassous.whitz.feature.chat
 
+import com.glassous.whitz.core.model.CitationItem
 import com.glassous.whitz.core.model.Message
 import com.glassous.whitz.core.model.Plan
 import com.glassous.whitz.core.model.PlanItem
@@ -22,6 +23,7 @@ data class ResolvedTurnDetails(
     val turnId: String?,
     val plan: Plan?,
     val reasoning: List<ReasoningBlock>,
+    val citations: List<CitationItem> = emptyList(),
     val isLive: Boolean,
     val runningTool: String?,
 )
@@ -149,6 +151,7 @@ fun resolveTurnDetails(
     livePlan: Plan?,
     liveReasoning: List<ReasoningBlock>,
     turnIdOverride: String? = null,
+    liveCitations: List<CitationItem> = emptyList(),
 ): ResolvedTurnDetails {
     val assistantTurns = messages.filter { it.role == "assistant" }
     val targetId = turnIdOverride ?: selectedTurnId
@@ -181,10 +184,14 @@ fun resolveTurnDetails(
 
     val isLive = streaming && isActive
     val runningTool = if (isLive) computeRunningTool(messages, reasoning) else null
+    val storedCitations = selectedMsg.toolPayload?.citations.orEmpty()
+    val rawCitations = if (isActive && liveCitations.isNotEmpty()) liveCitations else storedCitations
+    val citations = rawCitations.filter { it.sourceType != "memory" }
     return ResolvedTurnDetails(
         turnId = selectedMsg.id,
         plan = plan,
         reasoning = reasoning,
+        citations = citations,
         isLive = isLive,
         runningTool = runningTool,
     )

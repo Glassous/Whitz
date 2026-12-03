@@ -48,8 +48,10 @@ import com.glassous.whitz.feature.settings.DevicesSettingsScreen
 import com.glassous.whitz.feature.settings.FeedbackSettingsScreen
 import com.glassous.whitz.feature.settings.GithubSkillInstallScreen
 import com.glassous.whitz.feature.settings.LibrarySettingsScreen
+import com.glassous.whitz.feature.settings.McpServersSettingsScreen
 import com.glassous.whitz.feature.settings.MembershipSettingsScreen
 import com.glassous.whitz.feature.settings.MemorySettingsScreen
+import com.glassous.whitz.feature.settings.ModelSelectionSettingsScreen
 import com.glassous.whitz.feature.settings.OneHandedSettingsScreen
 import com.glassous.whitz.feature.settings.PasswordSettingsScreen
 import com.glassous.whitz.feature.settings.PersonaSettingsScreen
@@ -62,11 +64,14 @@ import com.glassous.whitz.ui.theme.WhitzTheme
 import com.glassous.whitz.ui.theme.isWhitzDarkTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var appContainer: AppContainer
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
         val container = (application as WhitzApplication).container
+        appContainer = container
 
         setContent {
             val themePref by container.themePreference.collectAsState()
@@ -92,6 +97,13 @@ class MainActivity : ComponentActivity() {
             ) {
                 WhitzRoot(container = container)
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::appContainer.isInitialized) {
+            appContainer.authManager.refreshIfNeededOnForeground()
         }
     }
 }
@@ -181,6 +193,7 @@ private fun WhitzRoot(container: AppContainer) {
             ChatScreen(
                 vm = chatVm,
                 onOpenSettings = { navController.navigate(SettingsRoutes.GRAPH) },
+                onOpenSettingsRoute = { route -> navController.navigate(route) },
                 onOpenLibrary = { navController.navigate("library") },
                 onOpenSchedules = { navController.navigate("schedules") },
                 onOpenPosts = { navController.navigate("posts") },
@@ -403,6 +416,23 @@ private fun WhitzRoot(container: AppContainer) {
             composable(SettingsRoutes.MEMBERSHIP) { entry ->
                 rememberSharedSettingsVm(navController, entry, factory)?.let { vm ->
                     MembershipSettingsScreen(
+                        vm = vm,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+            }
+            composable(SettingsRoutes.MODELS) { entry ->
+                rememberSharedSettingsVm(navController, entry, factory)?.let { vm ->
+                    ModelSelectionSettingsScreen(
+                        vm = vm,
+                        onOpenMembership = { navController.navigate(SettingsRoutes.MEMBERSHIP) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+            }
+            composable(SettingsRoutes.MCP) { entry ->
+                rememberSharedSettingsVm(navController, entry, factory)?.let { vm ->
+                    McpServersSettingsScreen(
                         vm = vm,
                         onBack = { navController.popBackStack() },
                     )

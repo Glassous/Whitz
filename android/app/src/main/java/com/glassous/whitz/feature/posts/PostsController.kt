@@ -33,6 +33,7 @@ data class PostsUiState(
     val quota: PostQuotaSummary? = null,
     val nextCursor: String? = null,
     val filter: PostFeedFilter = PostFeedFilter.ALL,
+    val selectedCollectionId: String? = null,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val togglingEnable: Boolean = false,
@@ -92,6 +93,7 @@ class PostsController(
                         else -> null
                     },
                     bookmarkedOnly = filter == PostFeedFilter.BOOKMARKED,
+                    collectionId = _ui.value.selectedCollectionId,
                     cursor = cursor,
                     limit = 20,
                 )
@@ -125,6 +127,12 @@ class PostsController(
     fun setFilter(next: PostFeedFilter) {
         if (_ui.value.filter == next) return
         _ui.update { it.copy(filter = next) }
+        loadFeed(reset = true)
+    }
+
+    fun setCollectionFilter(collectionId: String?) {
+        if (_ui.value.selectedCollectionId == collectionId) return
+        _ui.update { it.copy(selectedCollectionId = collectionId) }
         loadFeed(reset = true)
     }
 
