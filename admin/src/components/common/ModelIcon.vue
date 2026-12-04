@@ -6,19 +6,26 @@ const rawModules = import.meta.glob("../../../../shared/model-icons/*.svg", {
 }) as Record<string, string>;
 
 const ICON_LABELS: Record<string, string> = {
+  chinatelecom: "中国电信",
   claude: "Claude",
   deepseek: "DeepSeek",
   doubao: "豆包",
   gemini: "Gemini",
   grok: "Grok",
+  huawei: "华为",
   hunyuan: "混元",
   kimi: "Kimi",
+  ling: "Ling 蚂蚁百灵",
+  longcat: "LongCat",
   meta: "Meta",
   minimax: "MiniMax",
   mistral: "Mistral",
   openai: "OpenAI",
   qwen: "Qwen",
   stepfun: "阶跃星辰",
+  upstage: "Upstage",
+  wenxin: "文心一言",
+  xiaohongshu: "小红书",
   xiaomi: "小米",
   zai: "智谱 Z.ai",
 };
