@@ -106,6 +106,12 @@ class AdminModelProbeIn(BaseModel):
     model_id: uuid.UUID | None = None
 
 
+class AdminModelSortNormalizeIn(BaseModel):
+    """按给定顺序把排序权重规整为 10 的整数倍；不传则使用当前排序。"""
+
+    ordered_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+
+
 @router.get("")
 async def list_admin_models(db: AsyncSession = Depends(get_db)) -> dict:
     rows = list(
@@ -131,6 +137,68 @@ async def list_admin_models(db: AsyncSession = Depends(get_db)) -> dict:
                     "min_tier": item["min_tier"],
                 }
     return {"items": items, "roles": role_map}
+
+
+@router.post("/normalize-sort")
+async def normalize_model_sort_order(
+    body: AdminModelSortNormalizeIn,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """按当前展示顺序把 sort_order 规整为 10、20、30…，便于后续手工插入。"""
+    rows = list(
+        (
+            await db.execute(
+                select(LlmModel).order_by(LlmModel.sort_order.asc(), LlmModel.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    pending = {row.id: row for row in rows}
+    ordered: list[LlmModel] = []
+    for model_id in body.ordered_ids:
+        row = pending.pop(model_id, None)
+        if row is not None:
+            ordered.append(row)
+    # 未出现在 ordered_ids 里的模型保持原有相对顺序，排在最后
+    ordered.extend(row for row in rows if row.id in pending)
+
+    before: dict[str, int] = {}
+    after: dict[str, int] = {}
+    changed = 0
+    for index, row in enumerate(ordered, start=1):
+        target = index * 10
+        current = int(row.sort_order or 0)
+        before[str(row.id)] = current
+        after[str(row.id)] = target
+        if current != target:
+            row.sort_order = target
+            changed += 1
+    # 顺序本身发生变化（例如前端按当前展示顺序提交）时也要落库
+    order_changed = [row.id for row in ordered] != [row.id for row in rows]
+    if changed or order_changed:
+        await db.commit()
+        await model_registry.bump_version()
+        await audit.record(
+            "admin.model_sort_normalize",
+            actor=admin,
+            target_type="llm_model",
+            target_id="bulk",
+            request=request,
+            metadata={"total": len(ordered), "changed": changed},
+            diff={"before": before, "after": after},
+        )
+    return {
+        "ok": True,
+        "total": len(ordered),
+        "changed": changed,
+        "items": [
+            {"id": str(row.id), "slug": row.slug, "sort_order": int(row.sort_order or 0)}
+            for row in ordered
+        ],
+    }
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

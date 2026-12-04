@@ -56,6 +56,7 @@ const statusMessage = ref<string | null>(null);
 const modalOpen = ref(false);
 const editingItem = ref<AdminModelItem | null>(null);
 const saving = ref(false);
+const normalizingSort = ref(false);
 const formError = ref<string | null>(null);
 const showApiKey = ref(false);
 
@@ -244,6 +245,27 @@ async function loadModels() {
   }
 }
 
+async function normalizeSortOrder() {
+  if (items.value.length === 0) return;
+  normalizingSort.value = true;
+  error.value = null;
+  statusMessage.value = null;
+  try {
+    const res = await api.post<{ ok: boolean; total: number; changed: number }>(
+      "/admin/models/normalize-sort",
+      { ordered_ids: items.value.map((m) => m.id) },
+    );
+    await loadModels();
+    statusMessage.value = res.changed
+      ? `排序权重已按当前顺序规整为 10 的整数倍：共 ${res.total} 个模型，调整 ${res.changed} 个。`
+      : `当前顺序的排序权重已是 10 的整数倍（共 ${res.total} 个模型），无需调整。`;
+  } catch (e: unknown) {
+    error.value = readableError(e);
+  } finally {
+    normalizingSort.value = false;
+  }
+}
+
 function buildPayload(): AdminModelPayload {
   const mult = Number(form.credit_multiplier);
   const inUsd = Number(form.input_usd_per_1m);
@@ -416,7 +438,18 @@ onMounted(() => {
           动态托管上游 LLM 模型、API 密钥、自定义积分倍率、会员等级门槛（Free / Plus / Pro）与系统角色绑定，立即热生效。
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :loading="normalizingSort"
+          :disabled="loading || items.length === 0"
+          title="按当前展示顺序把排序权重改为 10、20、30…，方便之后再手工插值"
+          @click="normalizeSortOrder"
+        >
+          <Icon name="layers" :size="15" />
+          规整排序权重
+        </BaseButton>
         <BaseButton variant="secondary" size="sm" :loading="loading" @click="loadModels">
           <Icon name="refresh" :size="15" />
           刷新
