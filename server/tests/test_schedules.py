@@ -339,9 +339,19 @@ async def test_scheduled_run_omits_history_and_summary_but_keeps_memory(register
         async def aclose(self) -> None:
             pass
 
+    from app.services import limits
+
+    async def _fake_acquire_run(_user_id, _limit):
+        return "test-slot"
+
+    async def _fake_release_run(_slot):
+        return None
+
     monkeypatch.setattr(scheduler_service, "AgentClient", FakeRunClient)
     monkeypatch.setattr(chat_stream, "SessionLocal", session_factory)
     monkeypatch.setattr(chat_stream.run_supervisor, "start_supervised_run", lambda **kwargs: (None, None))
+    monkeypatch.setattr(limits, "acquire_run", _fake_acquire_run)
+    monkeypatch.setattr(limits, "release_run", _fake_release_run)
 
     db.add(
         MemoryEntry(
@@ -512,9 +522,19 @@ async def test_scheduled_run_defaults_to_cheapest_model_and_respects_explicit_mo
         async def aclose(self) -> None:
             pass
 
+    from app.services import limits
+
+    async def _fake_acquire_run(_user_id, _limit):
+        return "test-slot"
+
+    async def _fake_release_run(_slot):
+        return None
+
     monkeypatch.setattr(scheduler_service, "AgentClient", FakeRunClient)
     monkeypatch.setattr(chat_stream, "SessionLocal", session_factory)
     monkeypatch.setattr(chat_stream.run_supervisor, "start_supervised_run", lambda **kwargs: (None, None))
+    monkeypatch.setattr(limits, "acquire_run", _fake_acquire_run)
+    monkeypatch.setattr(limits, "release_run", _fake_release_run)
 
     # Seed models: expensive default (free), cheap (free), pro_cheapest (pro, inaccessible to free user)
     expensive = LlmModel(
@@ -553,7 +573,7 @@ async def test_scheduled_run_defaults_to_cheapest_model_and_respects_explicit_mo
     )
     db.add_all([expensive, cheap, pro_cheap])
     await db.commit()
-    await model_registry.invalidate_model_cache()
+    await model_registry.bump_version()
 
     past_due = datetime.now(timezone.utc) - timedelta(minutes=1)
     auto_task = ScheduledTask(
