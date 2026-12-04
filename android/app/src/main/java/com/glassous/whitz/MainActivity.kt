@@ -90,7 +90,10 @@ import com.glassous.whitz.feature.settings.SettingsRoutes
 import com.glassous.whitz.feature.settings.SettingsViewModel
 import com.glassous.whitz.feature.settings.SkillsSettingsScreen
 import com.glassous.whitz.ui.theme.AppMotion
+import com.glassous.whitz.ui.theme.FloatingBottomSheetHost
+import com.glassous.whitz.ui.theme.LocalFloatingBottomSheetHost
 import com.glassous.whitz.ui.theme.LocalSecondaryActiveOriginsState
+import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetHostState
 import com.glassous.whitz.ui.theme.LocalSecondaryHostDepth
 import com.glassous.whitz.ui.theme.LocalSecondaryPageNavigator
 import com.glassous.whitz.ui.theme.LocalSharedTransitionScope
@@ -173,6 +176,7 @@ private fun WhitzRoot(container: AppContainer) {
     val navController = rememberNavController()
     val factory = ContainerVmFactory(container)
     val startDestination = remember { if (user != null) "main" else "login" }
+    val bottomSheetHostState = rememberFloatingBottomSheetHostState()
 
     LaunchedEffect(user) {
         val currentRoute = navController.currentBackStackEntry?.destination?.route
@@ -187,67 +191,72 @@ private fun WhitzRoot(container: AppContainer) {
         }
     }
 
-    NavHost(
-        navController = navController,
-        startDestination = startDestination,
-        enterTransition = {
-            fadeIn(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
-        },
-        exitTransition = {
-            fadeOut(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
-        },
-        popEnterTransition = {
-            fadeIn(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
-        },
-        popExitTransition = {
-            fadeOut(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
-        },
-    ) {
-        composable("login") {
-            val authVm: AuthViewModel = viewModel(factory = factory)
-            LoginScreen(
-                vm = authVm,
-                onLoginSuccess = {
-                    navController.navigate("main") {
-                        popUpTo(0) { inclusive = true }
-                    }
+    CompositionLocalProvider(LocalFloatingBottomSheetHost provides bottomSheetHostState) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+                enterTransition = {
+                    fadeIn(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
                 },
-                onNavigateRegister = { navController.navigate("register") },
-                onNavigateForgot = { navController.navigate("forgot") },
-            )
-        }
-        composable("register") {
-            val authVm: AuthViewModel = viewModel(factory = factory)
-            RegisterScreen(
-                vm = authVm,
-                onRegisterSuccess = {
-                    navController.navigate("main") {
-                        popUpTo(0) { inclusive = true }
-                    }
+                exitTransition = {
+                    fadeOut(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
                 },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable("forgot") {
-            val authVm: AuthViewModel = viewModel(factory = factory)
-            ForgotPasswordScreen(
-                vm = authVm,
-                onResetSuccess = { navController.popBackStack() },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable("main") { entry ->
-            val chatVm: ChatViewModel = viewModel(entry, factory = factory)
-            val settingsVm: SettingsViewModel = viewModel(entry, factory = factory)
-            WhitzMainWithSecondaryHost(
-                chatVm = chatVm,
-                settingsVm = settingsVm,
-                onLoggedOut = {
-                    navController.navigate("login") {
-                        popUpTo(0) { inclusive = true }
-                    }
+                popEnterTransition = {
+                    fadeIn(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
                 },
-            )
+                popExitTransition = {
+                    fadeOut(animationSpec = tween(AppMotion.SmoothMillis, easing = LinearEasing))
+                },
+            ) {
+                composable("login") {
+                    val authVm: AuthViewModel = viewModel(factory = factory)
+                    LoginScreen(
+                        vm = authVm,
+                        onLoginSuccess = {
+                            navController.navigate("main") {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        },
+                        onNavigateRegister = { navController.navigate("register") },
+                        onNavigateForgot = { navController.navigate("forgot") },
+                    )
+                }
+                composable("register") {
+                    val authVm: AuthViewModel = viewModel(factory = factory)
+                    RegisterScreen(
+                        vm = authVm,
+                        onRegisterSuccess = {
+                            navController.navigate("main") {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable("forgot") {
+                    val authVm: AuthViewModel = viewModel(factory = factory)
+                    ForgotPasswordScreen(
+                        vm = authVm,
+                        onResetSuccess = { navController.popBackStack() },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable("main") { entry ->
+                    val chatVm: ChatViewModel = viewModel(entry, factory = factory)
+                    val settingsVm: SettingsViewModel = viewModel(entry, factory = factory)
+                    WhitzMainWithSecondaryHost(
+                        chatVm = chatVm,
+                        settingsVm = settingsVm,
+                        onLoggedOut = {
+                            navController.navigate("login") {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+            }
+            FloatingBottomSheetHost(hostState = bottomSheetHostState)
         }
     }
 }

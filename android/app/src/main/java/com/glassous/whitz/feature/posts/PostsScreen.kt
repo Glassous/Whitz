@@ -66,7 +66,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -74,7 +73,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.glassous.whitz.ui.theme.FloatingBottomSheet
+import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1151,12 +1151,12 @@ private fun PostComposerSheet(
     onPublish: (title: String, content: String, tags: List<String>) -> Unit,
 ) {
     val colors = LocalWhitzColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberFloatingBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var tagsRaw by remember { mutableStateOf("") }
 
-    ModalBottomSheet(
+    FloatingBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.canvas,
@@ -1164,9 +1164,7 @@ private fun PostComposerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(top = handleTopInset, start = 20.dp, end = 20.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("发布私人动态", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.fg)

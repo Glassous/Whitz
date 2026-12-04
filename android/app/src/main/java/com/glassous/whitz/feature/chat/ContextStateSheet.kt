@@ -33,11 +33,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.glassous.whitz.ui.theme.FloatingBottomSheet
+import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,9 +77,9 @@ fun ContextStateSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberFloatingBottomSheetState(skipPartiallyExpanded = false)
 
-    ModalBottomSheet(
+    FloatingBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.canvas,
@@ -88,8 +88,7 @@ fun ContextStateSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
+                .padding(top = handleTopInset, start = 16.dp, end = 16.dp),
         ) {
             // Header
             Row(

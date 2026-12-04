@@ -1,13 +1,18 @@
 package com.glassous.whitz.feature.chat
 
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -20,6 +25,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -28,7 +34,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +76,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import com.glassous.whitz.ui.theme.NoteAdd
 import androidx.compose.material.icons.filled.Add
 import com.glassous.whitz.ui.theme.AttachFile
@@ -82,7 +93,6 @@ import com.glassous.whitz.ui.theme.FolderOpen
 import com.glassous.whitz.ui.theme.Image
 import com.glassous.whitz.ui.theme.MyLocation
 import com.glassous.whitz.ui.theme.OpenInFull
-import com.glassous.whitz.ui.theme.Psychology
 import com.glassous.whitz.ui.theme.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import com.glassous.whitz.ui.theme.Schedule
@@ -93,9 +103,8 @@ import com.glassous.whitz.ui.theme.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -104,6 +113,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -137,9 +147,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -179,6 +191,8 @@ import com.glassous.whitz.core.model.Conversation
 import com.glassous.whitz.core.model.ConversationFile
 import com.glassous.whitz.core.model.Message
 import com.glassous.whitz.core.model.OneHandedSide
+import com.glassous.whitz.core.model.PublicModelItem
+import com.glassous.whitz.core.model.SkillItem
 import com.glassous.whitz.core.model.UploadTaskStatus
 import com.glassous.whitz.core.model.User
 import com.glassous.whitz.core.model.displaySideTitle
@@ -186,12 +200,17 @@ import com.glassous.whitz.core.model.isScheduledSide
 import com.glassous.whitz.core.model.quotaPercentLabel
 import com.glassous.whitz.core.model.resolvedAssistantName
 import com.glassous.whitz.core.util.DateTimeUtils
+import com.glassous.whitz.ui.theme.AppMotion
+import com.glassous.whitz.ui.theme.FloatingBottomSheet
+import com.glassous.whitz.ui.theme.FloatingSheetSectionPosition
 import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
+import com.glassous.whitz.ui.theme.ModelProviderIcon
 import com.glassous.whitz.ui.theme.SecondarySharedOrigin
 import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzBrandMark
 import com.glassous.whitz.ui.theme.pressClickable
+import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
 import com.glassous.whitz.ui.theme.WhitzGlassCircleButton
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzLogoMark
@@ -204,6 +223,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.time.ZonedDateTime
@@ -398,15 +418,11 @@ fun ChatScreen(
     var composerExpanded by remember { mutableStateOf(false) }
     var plusMenuExpanded by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
-    var showContextState by remember { mutableStateOf(false) }
-    var showSkillPicker by remember { mutableStateOf(false) }
-    var showModelPicker by remember { mutableStateOf(false) }
     var showLibraryPicker by remember { mutableStateOf(false) }
     var showCreateFile by remember { mutableStateOf(false) }
     var fileRenameTarget by remember { mutableStateOf<ConversationFile?>(null) }
     var desktopSidebarCollapsed by rememberSaveable { mutableStateOf(false) }
     var mainPanelOpen by rememberSaveable { mutableStateOf(false) }
-    var showAttachMenu by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<Message?>(null) }
     var savedDraftBeforeEdit by remember { mutableStateOf<String?>(null) }
     var selectingTextMessageId by remember { mutableStateOf<String?>(null) }
@@ -453,16 +469,7 @@ fun ChatScreen(
     var stageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var chatAreaCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var composerRowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var plusButtonCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var plusAnchorBounds by remember { mutableStateOf<Rect?>(null) }
 
-    val refreshPlusAnchor = {
-        val stage = stageCoords
-        val btn = plusButtonCoords
-        if (stage != null && btn != null && stage.isAttached && btn.isAttached) {
-            plusAnchorBounds = stage.localBoundingBoxOf(btn, clipBounds = false)
-        }
-    }
     val refreshBottomBlurHeight = {
         val chat = chatAreaCoords
         val row = composerRowCoords
@@ -473,7 +480,6 @@ fun ChatScreen(
         }
     }
     val dismissPlusMenu = {
-        showAttachMenu = false
         plusMenuExpanded = false
     }
 
@@ -697,11 +703,7 @@ fun ChatScreen(
     BackHandler(enabled = selectingTextMessageId != null) { selectingTextMessageId = null }
     BackHandler(enabled = editingMessage != null) { cancelEdit() }
     BackHandler(enabled = showSearch) { showSearch = false }
-    BackHandler(enabled = showContextState) { showContextState = false }
-    BackHandler(enabled = showSkillPicker) { showSkillPicker = false }
-    BackHandler(enabled = showModelPicker) { showModelPicker = false }
     BackHandler(enabled = showLibraryPicker) { showLibraryPicker = false }
-    BackHandler(enabled = plusMenuExpanded) { dismissPlusMenu() }
     BackHandler(enabled = mainPanelOpen) { mainPanelOpen = false }
     BackHandler(enabled = composerExpanded) { composerExpanded = false }
     BackHandler(enabled = drawerState.isOpen) {
@@ -717,7 +719,6 @@ fun ChatScreen(
                     .fillMaxSize()
                     .onGloballyPositioned { coords ->
                         stageCoords = coords
-                        refreshPlusAnchor()
                     },
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -800,7 +801,17 @@ fun ChatScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(headerHazeState),
+                            .hazeSource(headerHazeState)
+                            .pointerInput(isInputFocused) {
+                                if (!isInputFocused) return@pointerInput
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                    if (up != null) {
+                                        focusManager.clearFocus()
+                                    }
+                                }
+                            },
                     ) {
                         if (ui.switchingConversation && visibleMessages.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize())
@@ -808,12 +819,6 @@ fun ChatScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) {
-                                        if (isInputFocused) focusManager.clearFocus()
-                                    }
                                     .padding(
                                         start = 24.dp,
                                         end = 24.dp,
@@ -1132,23 +1137,6 @@ fun ChatScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (!ui.currentConvId.isNullOrBlank()) {
-                                    WhitzGlassCircleButton(
-                                        hazeState = headerHazeState,
-                                        showBorder = true,
-                                        onClick = {
-                                            vm.loadContextState()
-                                            showContextState = true
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Psychology,
-                                            contentDescription = "上下文状态",
-                                            tint = colors.fgMuted,
-                                            modifier = Modifier.size(19.dp),
-                                        )
-                                    }
-                                }
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = visibleMessages.isNotEmpty(),
                                     enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
@@ -1193,23 +1181,6 @@ fun ChatScreen(
                         bottomOffset = oneHandedChatBottom,
                         applyImePadding = false,
                     ) {
-                        if (!ui.currentConvId.isNullOrBlank()) {
-                            WhitzOneHandedActionButton(
-                                hazeState = headerHazeState,
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    vm.loadContextState()
-                                    showContextState = true
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Psychology,
-                                    contentDescription = "上下文状态",
-                                    tint = colors.fgMuted,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                        }
                         if (ui.isMainChat || visibleMessages.isNotEmpty()) {
                             WhitzOneHandedActionButton(
                                 hazeState = headerHazeState,
@@ -1539,20 +1510,18 @@ fun ChatScreen(
                             }
 
                             // Standalone circular '+' button + borderless, shadowless input capsule
-                            // (plus menu overlay lives in a separate layer above mainStage so it never shifts layout)
                             val plusOnRight = oneHanded.enabled && oneHanded.side == OneHandedSide.RIGHT
                             val plusButtonContent: @Composable () -> Unit = {
-                                Box(
-                                    modifier = Modifier.onGloballyPositioned { coords ->
-                                        plusButtonCoords = coords
-                                        refreshPlusAnchor()
-                                    },
-                                ) {
+                                Box {
                                     Surface(
                                         onClick = {
+                                            focusManager.clearFocus()
                                             if (plusMenuExpanded) {
                                                 dismissPlusMenu()
                                             } else {
+                                                if (ui.availableModels.isEmpty() && !ui.modelsLoading) {
+                                                    vm.fetchModels()
+                                                }
                                                 plusMenuExpanded = true
                                             }
                                         },
@@ -1898,7 +1867,7 @@ fun ChatScreen(
                                                         val placeholderText = when {
                                                             ui.agentStatus?.ready == false -> "助理正在初始化，请稍候…"
                                                             hasActiveUploads -> "文件上传中，可点发送排队…"
-                                                            else -> "给 $assistantName 发送消息（支持 @ 引用文件）"
+                                                            else -> "向 $assistantName 发送消息"
                                                         }
                                                         Text(
                                                             text = placeholderText,
@@ -2125,47 +2094,37 @@ fun ChatScreen(
                 }
             }
 
-                val selectedModelLabel = remember(ui.availableModels, ui.selectedModelId) {
-                    ui.availableModels.firstOrNull { it.id == ui.selectedModelId }?.displayName
+                val selectedModel = remember(ui.availableModels, ui.selectedModelId) {
+                    ui.availableModels.firstOrNull { it.id == ui.selectedModelId }
                 }
-                ComposerPlusMenuOverlay(
-                    visible = plusMenuExpanded,
-                    anchorBounds = { plusAnchorBounds },
-                    alignEnd = oneHanded.enabled && oneHanded.side == OneHandedSide.RIGHT,
-                    selectedSkillCount = ui.selectedSkillNames.size,
-                    selectedModelLabel = selectedModelLabel,
-                    showAttachMenu = showAttachMenu,
-                    onDismiss = dismissPlusMenu,
-                    onOpenAttachMenu = {
-                        showAttachMenu = true
-                    },
-                    onDismissAttachMenu = { showAttachMenu = false },
-                    onUploadLocalFile = {
-                        dismissPlusMenu()
-                        filePickerLauncher.launch(arrayOf("*/*"))
-                    },
-                    onCreateWorkspaceFile = {
-                        dismissPlusMenu()
-                        showCreateFile = true
-                    },
-                    onPickFromLibrary = {
-                        dismissPlusMenu()
-                        showLibraryPicker = true
-                    },
-                    onOpenSkillPicker = {
-                        dismissPlusMenu()
-                        showSkillPicker = true
-                    },
-                    onOpenModelPicker = {
-                        dismissPlusMenu()
-                        if (ui.isMainChat) {
-                            onOpenSettingsRoute("settings/models")
-                        } else {
-                            vm.fetchModels()
-                            showModelPicker = true
-                        }
-                    },
-                )
+                if (plusMenuExpanded) {
+                    ComposerPlusBottomSheet(
+                        selectedSkillCount = ui.selectedSkillNames.size,
+                        selectedModel = selectedModel,
+                        skills = ui.enabledSkills,
+                        selectedSkillNames = ui.selectedSkillNames,
+                        models = ui.availableModels,
+                        selectedModelId = ui.selectedModelId,
+                        currentTier = ui.modelsTier,
+                        modelsLoading = ui.modelsLoading,
+                        onDismiss = dismissPlusMenu,
+                        onUploadLocalFile = {
+                            filePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onCreateWorkspaceFile = {
+                            showCreateFile = true
+                        },
+                        onPickFromLibrary = {
+                            showLibraryPicker = true
+                        },
+                        onToggleSkill = { vm.toggleSkillSelection(it) },
+                        onClearSkills = { vm.clearSelectedSkills() },
+                        onOpenSkillManage = { onOpenSettingsRoute("settings/skills") },
+                        onRequestModels = { vm.fetchModels() },
+                        onSelectModel = { vm.selectModel(it) },
+                        onOpenMembership = { onOpenSettingsRoute("settings/membership") },
+                    )
+                }
 
                 val latestMenuMessage = messageMenuTarget?.let { target ->
                     ui.messages.firstOrNull { it.id == target.message.id } ?: target.message
@@ -2306,51 +2265,6 @@ fun ChatScreen(
                 onOpenSettingsRoute("settings/memory")
             },
             onDismiss = { showSearch = false },
-        )
-    }
-
-    if (showContextState) {
-        ContextStateSheet(
-            state = ui.contextState,
-            loading = ui.contextStateLoading,
-            saving = ui.contextStateSaving,
-            archiving = ui.contextStateArchiving,
-            error = ui.contextStateError,
-            onRefresh = { vm.loadContextState() },
-            onUpdateWorkingState = { vm.updateWorkingState(it) },
-            onArchiveNow = { vm.archiveEpisodeNow() },
-            onLocateMessage = { msgId ->
-                showContextState = false
-                vm.focusMessageInCurrentConversation(msgId)
-            },
-            onOpenMemorySettings = {
-                showContextState = false
-                onOpenSettingsRoute("settings/memory")
-            },
-            onDismiss = { showContextState = false },
-        )
-    }
-
-    if (showSkillPicker) {
-        SkillPickerDialog(
-            skills = ui.enabledSkills,
-            selectedNames = ui.selectedSkillNames,
-            onToggle = { vm.toggleSkillSelection(it) },
-            onClear = { vm.clearSelectedSkills() },
-            onOpenManage = { onOpenSettingsRoute("settings/skills") },
-            onDismiss = { showSkillPicker = false },
-        )
-    }
-
-    if (showModelPicker) {
-        ModelPickerDialog(
-            models = ui.availableModels,
-            selectedModelId = ui.selectedModelId,
-            currentTier = ui.modelsTier,
-            loading = ui.modelsLoading,
-            onSelect = { vm.selectModel(it) },
-            onOpenSettings = { onOpenSettingsRoute("settings/membership") },
-            onDismiss = { showModelPicker = false },
         )
     }
 
@@ -3638,132 +3552,707 @@ private fun ComposerPureImageChip(
     }
 }
 
+private enum class PlusSheetPage {
+    Main,
+    Files,
+    Skills,
+    Models,
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ComposerPlusMenuOverlay(
-    visible: Boolean,
-    anchorBounds: () -> Rect?,
-    alignEnd: Boolean = false,
+private fun ComposerPlusBottomSheet(
     selectedSkillCount: Int,
-    selectedModelLabel: String? = null,
-    showAttachMenu: Boolean,
+    selectedModel: PublicModelItem?,
+    skills: List<SkillItem>,
+    selectedSkillNames: List<String>,
+    models: List<PublicModelItem>,
+    selectedModelId: String?,
+    currentTier: String,
+    modelsLoading: Boolean,
     onDismiss: () -> Unit,
-    onOpenAttachMenu: () -> Unit,
-    onDismissAttachMenu: () -> Unit,
     onUploadLocalFile: () -> Unit,
     onCreateWorkspaceFile: () -> Unit,
     onPickFromLibrary: () -> Unit,
-    onOpenSkillPicker: () -> Unit,
-    onOpenModelPicker: () -> Unit,
+    onToggleSkill: (String) -> Unit,
+    onClearSkills: () -> Unit,
+    onOpenSkillManage: () -> Unit,
+    onRequestModels: () -> Unit,
+    onSelectModel: (String?) -> Unit,
+    onOpenMembership: () -> Unit,
 ) {
-    val origin = if (alignEnd) TransformOrigin(1f, 1f) else TransformOrigin(0f, 1f)
-    // Scrim outside the card: tapping any other area dismisses the card
-    if (visible) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
+    val colors = LocalWhitzColors.current
+    val sheetState = rememberFloatingBottomSheetState(skipPartiallyExpanded = false)
+    var currentPage by remember { mutableStateOf(PlusSheetPage.Main) }
+    var skillSearchQuery by remember { mutableStateOf("") }
+    var upgradeHint by remember { mutableStateOf<String?>(null) }
+    val subPageBackProgress = remember { Animatable(0f) }
+    var subPageSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    var committedViaPredictiveBack by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentPage) {
+        if (currentPage != PlusSheetPage.Main) {
+            subPageBackProgress.snapTo(0f)
+            committedViaPredictiveBack = false
+        }
     }
 
-    // Separated full-stage overlay pass so opening the card never shifts the composer or message list
-    Layout(
-        modifier = Modifier.fillMaxSize(),
-        content = {
-            AnimatedVisibility(
-                visible = visible && anchorBounds() != null,
-                enter = scaleIn(
-                    initialScale = 0.62f,
-                    transformOrigin = origin,
-                    animationSpec = tween(durationMillis = 260, easing = FloatingMenuEnterCurve),
-                ) + slideInVertically(
-                    animationSpec = tween(durationMillis = 260, easing = FloatingMenuEnterCurve),
-                ) { (it * 0.24f).roundToInt() } +
-                    fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-                exit = scaleOut(
-                    targetScale = 0.72f,
-                    transformOrigin = origin,
-                    animationSpec = tween(durationMillis = 180, easing = FloatingMenuExitCurve),
-                ) + slideOutVertically(
-                    animationSpec = tween(durationMillis = 180, easing = FloatingMenuExitCurve),
-                ) { (it * 0.18f).roundToInt() } +
-                    fadeOut(animationSpec = tween(durationMillis = 140, easing = FloatingMenuExitCurve)),
-            ) {
-                WhitzFloatingMenuCard {
-                    Column(
-                        modifier = Modifier
-                            .width(184.dp)
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box {
-                            WhitzFloatingMenuItem(
-                                icon = Icons.Default.AttachFile,
-                                label = "文件上传",
-                                onClick = onOpenAttachMenu,
+    FloatingBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.canvas,
+        contentColor = colors.fg,
+    ) {
+        PredictiveBackHandler(enabled = currentPage != PlusSheetPage.Main) { progressFlow ->
+            try {
+                progressFlow.collect { backEvent ->
+                    subPageSwipeEdge = backEvent.swipeEdge
+                    subPageBackProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                }
+                committedViaPredictiveBack = true
+                currentPage = PlusSheetPage.Main
+            } catch (_: CancellationException) {
+                subPageBackProgress.animateTo(0f, AppMotion.springSnappy)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = handleTopInset, start = 16.dp, end = 16.dp),
+        ) {
+            AnimatedContent(
+                targetState = currentPage,
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val swipeDir = if (subPageSwipeEdge == BackEventCompat.EDGE_LEFT) 1 else -1
+                    val contentTransform = when {
+                        committedViaPredictiveBack && !forward -> {
+                            (slideInHorizontally(
+                                animationSpec = tween(durationMillis = 220, easing = AppMotion.EmphasizedDecelerate),
+                            ) { (-swipeDir * it * 0.14f).roundToInt() } +
+                                fadeIn(tween(durationMillis = 180, easing = AppMotion.EmphasizedDecelerate)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(durationMillis = 180, easing = AppMotion.EmphasizedAccelerate),
+                                    ) { (swipeDir * it * 0.16f).roundToInt() } +
+                                        fadeOut(tween(durationMillis = 160, easing = AppMotion.EmphasizedAccelerate)),
+                                )
+                        }
+                        forward -> {
+                            (slideInHorizontally(
+                                animationSpec = tween(durationMillis = 180, easing = AppMotion.EmphasizedDecelerate),
+                            ) { (it * 0.18f).roundToInt() } +
+                                fadeIn(tween(durationMillis = 150)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(durationMillis = 120, easing = AppMotion.EmphasizedAccelerate),
+                                    ) { -(it * 0.12f).roundToInt() } +
+                                        fadeOut(tween(durationMillis = 100)),
+                                )
+                        }
+                        else -> {
+                            (slideInHorizontally(
+                                animationSpec = tween(durationMillis = 180, easing = AppMotion.EmphasizedDecelerate),
+                            ) { -(it * 0.18f).roundToInt() } +
+                                fadeIn(tween(durationMillis = 150)))
+                                .togetherWith(
+                                    slideOutHorizontally(
+                                        animationSpec = tween(durationMillis = 120, easing = AppMotion.EmphasizedAccelerate),
+                                    ) { (it * 0.12f).roundToInt() } +
+                                        fadeOut(tween(durationMillis = 100)),
+                                )
+                        }
+                    }
+                    contentTransform using SizeTransform(clip = false) { _, _ ->
+                        tween(durationMillis = 300, easing = AppMotion.EmphasizedDecelerate)
+                    }
+                },
+                label = "plusSheetPage",
+            ) { page ->
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        val p = if (page != PlusSheetPage.Main) subPageBackProgress.value else 0f
+                        val edgeDir = if (subPageSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                        translationX = edgeDir * 32.dp.toPx() * p
+                        alpha = (1f - 0.45f * p).coerceIn(0f, 1f)
+                    },
+                ) {
+                    when (page) {
+                    PlusSheetPage.Main -> {
+                        Column(
+                            modifier = Modifier.padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PlusSheetMenuRow(
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.AttachFile,
+                                        contentDescription = null,
+                                        tint = colors.fg,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                title = "文件上传",
+                                subtitle = "上传本地文件、新建或从资料库引用",
+                                shape = sheetMetrics.concentricCardShape(FloatingSheetSectionPosition.Top),
+                                onClick = { currentPage = PlusSheetPage.Files },
                             )
-                            DropdownMenu(
-                                expanded = showAttachMenu,
-                                onDismissRequest = onDismissAttachMenu,
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("上传本地文件") },
-                                    leadingIcon = { Icon(Icons.Default.UploadFile, contentDescription = null) },
-                                    onClick = onUploadLocalFile,
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("新建工作区文件") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, contentDescription = null) },
-                                    onClick = onCreateWorkspaceFile,
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("从资料库选择") },
-                                    leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                                    onClick = onPickFromLibrary,
-                                )
+                            PlusSheetMenuRow(
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = if (selectedSkillCount > 0) MaterialTheme.colorScheme.primary else colors.fg,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                title = if (selectedSkillCount > 0) "技能 ($selectedSkillCount)" else "技能",
+                                subtitle = if (selectedSkillCount > 0) "已附加 $selectedSkillCount 个本轮技能" else "为本轮对话附加启用技能",
+                                highlighted = selectedSkillCount > 0,
+                                shape = sheetMetrics.concentricCardShape(FloatingSheetSectionPosition.Middle),
+                                onClick = { currentPage = PlusSheetPage.Skills },
+                            )
+                            PlusSheetMenuRow(
+                                icon = {
+                                    if (selectedModel != null) {
+                                        ModelProviderIcon(
+                                            iconName = selectedModel.icon,
+                                            fallbackText = selectedModel.providerName.ifBlank { selectedModel.displayName },
+                                            size = 20.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                },
+                                title = if (selectedModel != null) "模型：${selectedModel.displayName}" else "模型：Auto",
+                                subtitle = selectedModel?.providerName?.takeIf { it.isNotBlank() } ?: "在当前可用模型内自动选择",
+                                highlighted = selectedModel != null,
+                                shape = sheetMetrics.concentricCardShape(FloatingSheetSectionPosition.Bottom),
+                                onClick = {
+                                    if (models.isEmpty() && !modelsLoading) {
+                                        onRequestModels()
+                                    }
+                                    currentPage = PlusSheetPage.Models
+                                },
+                            )
+                        }
+                    }
+
+                    PlusSheetPage.Files -> {
+                        Column(
+                            modifier = Modifier.padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PlusSheetSubPageHeader(
+                                title = "文件上传",
+                                onBack = { currentPage = PlusSheetPage.Main },
+                            )
+                            PlusSheetMenuRow(
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.UploadFile,
+                                        contentDescription = null,
+                                        tint = colors.fg,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                title = "上传本地文件",
+                                subtitle = "从设备选择文档、图片或其他文件",
+                                showArrow = false,
+                                shape = sheetMetrics.concentricCardShape(FloatingSheetSectionPosition.Top),
+                                onClick = {
+                                    dismiss()
+                                    onUploadLocalFile()
+                                },
+                            )
+                            PlusSheetMenuRow(
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.NoteAdd,
+                                        contentDescription = null,
+                                        tint = colors.fg,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                title = "新建工作区文件",
+                                subtitle = "创建文本或代码文件并附加到对话",
+                                showArrow = false,
+                                shape = sheetMetrics.concentricCardShape(FloatingSheetSectionPosition.Middle),
+                                onClick = {
+                                    dismiss()
+                                    onCreateWorkspaceFile()
+                                },
+                            )
+                            PlusSheetMenuRow(
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.FolderOpen,
+                                        contentDescription = null,
+                                        tint = colors.fg,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                title = "从资料库选择",
+                                subtitle = "引用全局资料库中已有的文件",
+                                showArrow = false,
+                                shape = sheetMetrics.concentricCardShape(FloatingSheetSectionPosition.Bottom),
+                                onClick = {
+                                    dismiss()
+                                    onPickFromLibrary()
+                                },
+                            )
+                        }
+                    }
+
+                    PlusSheetPage.Skills -> {
+                        val filteredSkills = remember(skills, skillSearchQuery) {
+                            val q = skillSearchQuery.trim().lowercase()
+                            if (q.isEmpty()) {
+                                skills
+                            } else {
+                                skills.filter {
+                                    it.name.lowercase().contains(q) ||
+                                        (it.title?.lowercase()?.contains(q) == true) ||
+                                        it.description.lowercase().contains(q)
+                                }
                             }
                         }
-
-                        WhitzFloatingMenuItem(
-                            icon = Icons.Default.AutoAwesome,
-                            label = if (selectedSkillCount > 0) "技能 ($selectedSkillCount)" else "技能",
-                            highlighted = selectedSkillCount > 0,
-                            onClick = onOpenSkillPicker,
-                        )
-
-                        WhitzFloatingMenuItem(
-                            icon = Icons.Default.Psychology,
-                            label = if (!selectedModelLabel.isNullOrBlank()) "模型：$selectedModelLabel" else "模型：Auto",
-                            highlighted = !selectedModelLabel.isNullOrBlank(),
-                            onClick = onOpenModelPicker,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PlusSheetSubPageHeader(
+                                title = "选择本轮附加技能",
+                                onBack = { currentPage = PlusSheetPage.Main },
+                                trailing = {
+                                    Text(
+                                        text = "${selectedSkillNames.size} / 10",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (selectedSkillNames.size >= 10) colors.warning else colors.fgMuted,
+                                    )
+                                },
+                            )
+                            if (skills.isEmpty()) {
+                                Text(
+                                    text = "暂无可用技能，请在设置 -> 技能管理中启用或创建技能。",
+                                    fontSize = 13.sp,
+                                    color = colors.fgMuted,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            } else {
+                                WhitzTextField(
+                                    value = skillSearchQuery,
+                                    onValueChange = { skillSearchQuery = it },
+                                    placeholder = "搜索已启用的技能…",
+                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.fgMuted) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (filteredSkills.isEmpty()) {
+                                    Text(
+                                        text = "没有匹配的技能",
+                                        fontSize = 13.sp,
+                                        color = colors.fgFaint,
+                                        modifier = Modifier.padding(vertical = 12.dp),
+                                    )
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f, fill = false),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        items(filteredSkills, key = { it.name }) { sk ->
+                                            val checked = sk.name in selectedSkillNames
+                                            val limitReached = !checked && selectedSkillNames.size >= 10
+                                            val sourceLabel = when (sk.source?.lowercase()) {
+                                                "builtin" -> "内置"
+                                                "github" -> "GitHub"
+                                                "ai", "agent" -> "AI"
+                                                else -> "自定义"
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable(enabled = !limitReached) { onToggleSkill(sk.name) }
+                                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Checkbox(
+                                                    checked = checked,
+                                                    enabled = !limitReached,
+                                                    onCheckedChange = { if (!limitReached) onToggleSkill(sk.name) },
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = sk.title ?: sk.name,
+                                                            fontWeight = FontWeight.Medium,
+                                                            fontSize = 14.sp,
+                                                            color = if (limitReached) colors.fgFaint else colors.fg,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false),
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = colors.surface,
+                                                        ) {
+                                                            Text(
+                                                                text = sourceLabel,
+                                                                fontSize = 10.sp,
+                                                                color = colors.fgMuted,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    if (sk.description.isNotBlank()) {
+                                                        Text(
+                                                            text = sk.description,
+                                                            fontSize = 12.sp,
+                                                            color = colors.fgMuted,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        dismiss()
+                                        onOpenSkillManage()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                ) {
+                                    Text("管理 / GitHub 安装", fontSize = 12.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (selectedSkillNames.isNotEmpty()) {
+                                        TextButton(onClick = onClearSkills, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                            Text("清空", fontSize = 12.sp, color = colors.danger)
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { currentPage = PlusSheetPage.Main },
+                                        shapes = ButtonDefaults.shapesFor(36.dp),
+                                    ) {
+                                        Text("完成")
+                                    }
+                                }
+                            }
+                        }
                     }
+
+                    PlusSheetPage.Models -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PlusSheetSubPageHeader(
+                                title = "切换对话模型",
+                                onBack = { currentPage = PlusSheetPage.Main },
+                                trailing = {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.surface,
+                                    ) {
+                                        Text(
+                                            text = currentTier.uppercase(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.fgMuted,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                },
+                            )
+                            upgradeHint?.let { hint ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.warningWeak,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = hint,
+                                            fontSize = 12.sp,
+                                            color = colors.fg,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                dismiss()
+                                                onOpenMembership()
+                                            },
+                                        ) {
+                                            Text("升级会员", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            if (modelsLoading && models.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    WhitzLoadingIndicator(size = 24.dp)
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = false),
+                                    contentPadding = PaddingValues(bottom = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    item(key = "__auto__") {
+                                        val selected = selectedModelId == null
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (selected) colors.hover else Color.Transparent,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    upgradeHint = null
+                                                    onSelectModel(null)
+                                                    currentPage = PlusSheetPage.Main
+                                                },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.size(18.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (selected) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = colors.fg,
+                                                            modifier = Modifier.size(17.dp),
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "Auto 自动",
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    fontSize = 14.5.sp,
+                                                    color = colors.fg,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    items(models, key = { it.id }) { m ->
+                                        val selected = selectedModelId == m.id
+                                        val multText = "${((m.creditMultiplier * 100).toInt() / 100.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }}x"
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (selected) colors.hover else Color.Transparent,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    if (m.accessible) {
+                                                        upgradeHint = null
+                                                        onSelectModel(m.id)
+                                                        currentPage = PlusSheetPage.Main
+                                                    } else {
+                                                        upgradeHint = m.lockedReason ?: "「${m.displayName}」需要 ${m.minTier.uppercase()} 及以上会员"
+                                                    }
+                                                },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.size(18.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (selected) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = colors.fg,
+                                                            modifier = Modifier.size(17.dp),
+                                                        )
+                                                    }
+                                                }
+                                                ModelProviderIcon(
+                                                    iconName = m.icon,
+                                                    fallbackText = m.providerName.ifBlank { m.displayName },
+                                                    size = 20.dp,
+                                                )
+                                                Text(
+                                                    text = m.displayName,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    fontSize = 14.5.sp,
+                                                    color = if (m.accessible) colors.fg else colors.fgMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (!m.accessible) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(7.dp),
+                                                        color = colors.dangerWeak,
+                                                    ) {
+                                                        Text(
+                                                            text = m.minTier.uppercase(),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = colors.danger,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(7.dp),
+                                                    color = if (selected) colors.active else colors.surface,
+                                                ) {
+                                                    Text(
+                                                        text = multText,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = colors.fgMuted,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
-        },
-    ) { measurables, constraints ->
-        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            val bounds = anchorBounds()
-            if (bounds != null) {
-                placeables.forEach { placeable ->
-                    val rawX = if (alignEnd) {
-                        bounds.right.roundToInt() - placeable.width
-                    } else {
-                        bounds.left.roundToInt()
-                    }
-                    val x = rawX.coerceIn(
-                        0,
-                        (constraints.maxWidth - placeable.width).coerceAtLeast(0),
+        }
+    }
+}
+
+@Composable
+private fun PlusSheetSubPageHeader(
+    title: String,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val colors = LocalWhitzColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                tint = colors.fg,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun PlusSheetMenuRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String? = null,
+    highlighted: Boolean = false,
+    showArrow: Boolean = true,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+) {
+    val colors = LocalWhitzColors.current
+    Surface(
+        shape = shape,
+        color = if (highlighted) colors.active else colors.surface,
+        border = BorderStroke(0.5.dp, if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else colors.line),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .pressClickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon()
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.sp,
+                        color = colors.fgMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    // Align bottom corner of card with '+' button so it expands upward in place
-                    val y = (bounds.bottom.roundToInt() - placeable.height).coerceAtLeast(0)
-                    placeable.place(x, y)
                 }
+            }
+            if (showArrow) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.fgFaint,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

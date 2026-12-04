@@ -47,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -55,7 +54,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.glassous.whitz.ui.theme.FloatingBottomSheet
+import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -383,9 +383,9 @@ fun SchedulesScreen(
 
     // Execution History Bottom Sheet
     historyTask?.let { target ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetState = rememberFloatingBottomSheetState(skipPartiallyExpanded = false)
         val runs = state.runsByTask[target.id] ?: target.runs
-        ModalBottomSheet(
+        FloatingBottomSheet(
             onDismissRequest = { historyTask = null },
             sheetState = sheetState,
             containerColor = colors.surface,
@@ -393,8 +393,7 @@ fun SchedulesScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = navBottom + 24.dp),
+                    .padding(top = handleTopInset, start = 18.dp, end = 18.dp),
             ) {
                 Text(
                     text = "${target.name} · 执行历史",
@@ -431,7 +430,8 @@ fun SchedulesScreen(
         }
         LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(bottom = 18.dp),
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     ) {
                         items(runs, key = { it.id }) { run ->
                             RunHistoryItem(

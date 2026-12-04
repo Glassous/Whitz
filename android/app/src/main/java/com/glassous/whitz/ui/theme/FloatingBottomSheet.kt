@@ -1,0 +1,1115 @@
+package com.glassous.whitz.ui.theme
+
+import android.os.Build
+import android.view.RoundedCorner
+import android.view.WindowManager
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.contentColorFor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.exp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * 悬浮 BottomSheet 的可停靠状态。
+ */
+enum class FloatingSheetValue {
+    /** 隐藏态（位于视口下方）。 */
+    Hidden,
+
+    /** 半展开态（内容较高且未设置 `skipPartiallyExpanded` 时使用）。 */
+    PartiallyExpanded,
+
+    /** 完全展开态（按内容自适应高度或触及顶部安全上限）。 */
+    Expanded,
+}
+
+/**
+ * 内部组件在悬浮卡片中所处的垂直区位，用于按同心圆角规则自动派生上下不对称圆角。
+ */
+enum class FloatingSheetSectionPosition {
+    /** 靠近卡片顶部圆角。 */
+    Top,
+
+    /** 位于卡片中部（远离上下外圆角，保持统一基准圆角）。 */
+    Middle,
+
+    /** 靠近卡片底部圆角（贴近底部大弧度的操作区或末张卡片）。 */
+    Bottom,
+
+    /** 同时跨越顶底（单卡片内容）。 */
+    Full,
+}
+
+/**
+ * 当前悬浮面板的外层圆角与同心计算上下文。
+ *
+ * 遵循同心公式：`R_inner = max(R_min, R_outer - padding)`，
+ * 避免内部卡片在高曲率外框下出现“内圆外紧”的视觉冲突。
+ */
+@Immutable
+data class FloatingSheetConcentricMetrics(
+    val outerTopRadius: Dp = FloatingBottomSheetDefaults.TopCornerRadius,
+    val outerBottomRadius: Dp = FloatingBottomSheetDefaults.FallbackBottomCornerRadius,
+) {
+    /** 计算靠近顶部外圆角的内层半径。 */
+    fun concentricTopRadius(insetPadding: Dp = 18.dp, minRadius: Dp = 16.dp): Dp =
+        (outerTopRadius - insetPadding).coerceAtLeast(minRadius)
+
+    /** 计算靠近底部外圆角的内层半径。 */
+    fun concentricBottomRadius(insetPadding: Dp = 18.dp, minRadius: Dp = 18.dp): Dp =
+        (outerBottomRadius - insetPadding).coerceAtLeast(minRadius)
+
+    /** 根据内部组件所在区位与边距生成同心 [RoundedCornerShape]。 */
+    fun concentricCardShape(
+        position: FloatingSheetSectionPosition,
+        insetPadding: Dp = 18.dp,
+        minRadius: Dp = 16.dp,
+    ): RoundedCornerShape {
+        val topCorner = concentricTopRadius(insetPadding = insetPadding, minRadius = minRadius)
+        val bottomCorner = concentricBottomRadius(
+            insetPadding = insetPadding,
+            minRadius = maxOf(minRadius, 18.dp),
+        )
+        return when (position) {
+            FloatingSheetSectionPosition.Top -> RoundedCornerShape(
+                topStart = topCorner,
+                topEnd = topCorner,
+                bottomStart = minRadius,
+                bottomEnd = minRadius,
+            )
+            FloatingSheetSectionPosition.Middle -> RoundedCornerShape(minRadius)
+            FloatingSheetSectionPosition.Bottom -> RoundedCornerShape(
+                topStart = minRadius,
+                topEnd = minRadius,
+                bottomStart = bottomCorner,
+                bottomEnd = bottomCorner,
+            )
+            FloatingSheetSectionPosition.Full -> RoundedCornerShape(
+                topStart = topCorner,
+                topEnd = topCorner,
+                bottomStart = bottomCorner,
+                bottomEnd = bottomCorner,
+            )
+        }
+    }
+}
+
+val LocalFloatingSheetMetrics = compositionLocalOf { FloatingSheetConcentricMetrics() }
+
+private val LocalFloatingSheetDragging = compositionLocalOf { false }
+
+@Stable
+internal class FloatingSheetEntry(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier,
+    sheetState: FloatingBottomSheetState,
+    sheetMaxWidth: Dp,
+    shape: Shape?,
+    containerColor: Color,
+    contentColor: Color,
+    scrimColor: Color,
+    dragHandle: (@Composable () -> Unit)?,
+    properties: FloatingBottomSheetProperties,
+    content: @Composable FloatingBottomSheetScope.() -> Unit,
+) {
+    val id: Any = Any()
+    var onDismissRequest by mutableStateOf(onDismissRequest)
+    var modifier by mutableStateOf(modifier)
+    var sheetState by mutableStateOf(sheetState)
+    var sheetMaxWidth by mutableStateOf(sheetMaxWidth)
+    var shape by mutableStateOf(shape)
+    var containerColor by mutableStateOf(containerColor)
+    var contentColor by mutableStateOf(contentColor)
+    var scrimColor by mutableStateOf(scrimColor)
+    var dragHandle by mutableStateOf(dragHandle)
+    var properties by mutableStateOf(properties)
+    var content by mutableStateOf(content)
+
+    fun update(
+        onDismissRequest: () -> Unit,
+        modifier: Modifier,
+        sheetState: FloatingBottomSheetState,
+        sheetMaxWidth: Dp,
+        shape: Shape?,
+        containerColor: Color,
+        contentColor: Color,
+        scrimColor: Color,
+        dragHandle: (@Composable () -> Unit)?,
+        properties: FloatingBottomSheetProperties,
+        content: @Composable FloatingBottomSheetScope.() -> Unit,
+    ) {
+        this.onDismissRequest = onDismissRequest
+        this.modifier = modifier
+        this.sheetState = sheetState
+        this.sheetMaxWidth = sheetMaxWidth
+        this.shape = shape
+        this.containerColor = containerColor
+        this.contentColor = contentColor
+        this.scrimColor = scrimColor
+        this.dragHandle = dragHandle
+        this.properties = properties
+        this.content = content
+    }
+}
+
+/**
+ * 同窗口内悬浮 BottomSheet 宿主状态。
+ */
+@Stable
+class FloatingBottomSheetHostState {
+    internal val entries = mutableStateListOf<FloatingSheetEntry>()
+
+    internal fun attach(entry: FloatingSheetEntry) {
+        if (entries.none { it.id == entry.id }) {
+            entries.add(entry)
+        }
+    }
+
+    internal fun detach(entry: FloatingSheetEntry) {
+        entries.removeAll { it.id == entry.id }
+    }
+}
+
+@Composable
+fun rememberFloatingBottomSheetHostState(): FloatingBottomSheetHostState =
+    remember { FloatingBottomSheetHostState() }
+
+val LocalFloatingBottomSheetHost = compositionLocalOf<FloatingBottomSheetHostState?> { null }
+
+/**
+ * 放置在根布局最顶层的悬浮 BottomSheet 宿主容器。
+ */
+@Composable
+fun FloatingBottomSheetHost(
+    hostState: FloatingBottomSheetHostState,
+    modifier: Modifier = Modifier,
+) {
+    if (hostState.entries.isEmpty()) return
+    Box(modifier = modifier.fillMaxSize().zIndex(100f)) {
+        hostState.entries.forEach { entry ->
+            key(entry.id) {
+                FloatingBottomSheetOverlay(
+                    onDismissRequest = entry.onDismissRequest,
+                    modifier = entry.modifier,
+                    sheetState = entry.sheetState,
+                    sheetMaxWidth = entry.sheetMaxWidth,
+                    shape = entry.shape,
+                    containerColor = entry.containerColor,
+                    contentColor = entry.contentColor,
+                    scrimColor = entry.scrimColor,
+                    dragHandle = entry.dragHandle,
+                    properties = entry.properties,
+                    dialogWindow = null,
+                    content = entry.content,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 控制 [FloatingBottomSheet] 的展开/收起状态。
+ */
+@Stable
+class FloatingBottomSheetState(
+    val skipPartiallyExpanded: Boolean = false,
+    initialValue: FloatingSheetValue = FloatingSheetValue.Hidden,
+    internal val confirmValueChange: (FloatingSheetValue) -> Boolean = { true },
+) {
+    var currentValue: FloatingSheetValue by mutableStateOf(initialValue)
+        internal set
+
+    var targetValue: FloatingSheetValue by mutableStateOf(initialValue)
+        internal set
+
+    val isVisible: Boolean
+        get() = currentValue != FloatingSheetValue.Hidden || targetValue != FloatingSheetValue.Hidden
+
+    internal var onRequestShow: (suspend () -> Unit)? = null
+    internal var onRequestHide: (suspend () -> Unit)? = null
+    internal var onRequestExpand: (suspend () -> Unit)? = null
+    internal var onRequestPartialExpand: (suspend () -> Unit)? = null
+
+    /** 展开到初始目标档位（半展开或全展开）。 */
+    suspend fun show() {
+        onRequestShow?.invoke()
+    }
+
+    /** 播放退场动画并收起面板。 */
+    suspend fun hide() {
+        onRequestHide?.invoke()
+    }
+
+    /** 展开至全高档位。 */
+    suspend fun expand() {
+        onRequestExpand?.invoke()
+    }
+
+    /** 停靠至半展开档位（当 `skipPartiallyExpanded == false` 且高度允许时有效）。 */
+    suspend fun partialExpand() {
+        onRequestPartialExpand?.invoke()
+    }
+}
+
+@Composable
+fun rememberFloatingBottomSheetState(
+    skipPartiallyExpanded: Boolean = false,
+    confirmValueChange: (FloatingSheetValue) -> Boolean = { true },
+): FloatingBottomSheetState = remember(skipPartiallyExpanded) {
+    FloatingBottomSheetState(
+        skipPartiallyExpanded = skipPartiallyExpanded,
+        confirmValueChange = confirmValueChange,
+    )
+}
+
+/**
+ * [FloatingBottomSheet] 内容作用域：提供同心圆角指标与平滑关闭入口。
+ */
+@Stable
+class FloatingBottomSheetScope internal constructor(
+    val sheetMetrics: FloatingSheetConcentricMetrics,
+    val handleTopInset: Dp,
+    private val onDismissWithAnimation: () -> Unit,
+) {
+    /** 触发平滑退场动画并在完成后执行 `onDismissRequest`。 */
+    fun dismiss() {
+        onDismissWithAnimation()
+    }
+}
+
+/** 当前悬浮面板顶部拖拽把手预留高度。 */
+val LocalFloatingSheetTopInset = compositionLocalOf { 0.dp }
+
+/**
+ * 自定义悬浮卡片 Bottom Sheet 配置参数。
+ */
+@Immutable
+data class FloatingBottomSheetProperties(
+    val dismissOnBackPress: Boolean = true,
+    val dismissOnClickOutside: Boolean = true,
+    val isAppearanceLightStatusBars: Boolean? = null,
+    val isAppearanceLightNavigationBars: Boolean? = null,
+)
+
+/**
+ * 悬浮卡片 Bottom Sheet 默认尺寸、圆角与 MD3E 把手。
+ */
+object FloatingBottomSheetDefaults {
+    /** 顶部固定圆角。 */
+    val TopCornerRadius = 26.dp
+
+    /** 无法读取硬件屏幕底角时的标准底角基准。 */
+    val FallbackScreenCornerRadius = 48.dp
+
+    /** 回落默认底部圆角。 */
+    val FallbackBottomCornerRadius = 38.dp
+
+    /** 平板居中或三键导航远离底角时的收敛底部圆角。 */
+    val DetachedBottomCornerRadius = 28.dp
+
+    /** 手机端水平外边距，使卡片四边悬浮不贴屏。 */
+    val HorizontalMargin = 12.dp
+
+    /** 手机端距屏幕底部的最小悬浮外边距。 */
+    val MinBottomMargin = 26.dp
+
+    /** 卡片底边在系统导航栏之上的额外悬浮留白。 */
+    val BottomMarginAboveNavBar = 6.dp
+
+    /** 顶部避让状态栏后的额外留白。 */
+    val TopMarginExtra = 8.dp
+
+    /** 宽屏 / 平板最大卡片宽度。 */
+    val SheetMaxWidth = 560.dp
+
+    /** 悬浮投影高度。 */
+    val ShadowElevation = 18.dp
+
+    /** 拖拽把手高度。 */
+    val DragHandleHeight = 34.dp
+
+    /** 默认容器底色。 */
+    val containerColor: Color
+        @Composable get() = if (LocalWhitzColors.current.isDark) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
+
+    /** 默认背景遮罩色。 */
+    val scrimColor: Color
+        @Composable get() = MaterialTheme.colorScheme.scrim.copy(alpha = 0.34f)
+
+    /**
+     * MD3E 交互式拖拽把手：静止 `32dp × 4dp`，按压或拖拽时以弹性曲线舒展至 `44dp × 5dp`。
+     */
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    fun DragHandle(
+        modifier: Modifier = Modifier,
+        isDraggedOrPressed: Boolean = false,
+        color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+        onClick: (() -> Unit)? = null,
+    ) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val dragged by interactionSource.collectIsDraggedAsState()
+        val sheetDragging = LocalFloatingSheetDragging.current
+        val active = isDraggedOrPressed || sheetDragging || pressed || dragged
+
+        val width by animateDpAsState(
+            targetValue = if (active) 44.dp else 32.dp,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "dragHandleWidth",
+        )
+        val height by animateDpAsState(
+            targetValue = if (active) 5.dp else 4.dp,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "dragHandleHeight",
+        )
+        val alpha by animateFloatAsState(
+            targetValue = if (active) 0.72f else 0.38f,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "dragHandleAlpha",
+        )
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(DragHandleHeight)
+                .semantics {
+                    contentDescription = "拖动把手"
+                    if (onClick != null) role = Role.Button
+                }
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = width, height = height)
+                    .background(color = color.copy(alpha = alpha), shape = CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun isFloatingSheetTablet(): Boolean =
+    LocalConfiguration.current.smallestScreenWidthDp >= 600
+
+/**
+ * 自定义悬浮卡片式 Modal Bottom Sheet（替代自带 `ModalBottomSheet`，无液态玻璃）。
+ */
+@Composable
+fun FloatingBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    sheetState: FloatingBottomSheetState = rememberFloatingBottomSheetState(),
+    sheetMaxWidth: Dp = FloatingBottomSheetDefaults.SheetMaxWidth,
+    shape: Shape? = null,
+    containerColor: Color = FloatingBottomSheetDefaults.containerColor,
+    contentColor: Color = contentColorFor(containerColor),
+    scrimColor: Color = FloatingBottomSheetDefaults.scrimColor,
+    dragHandle: @Composable (() -> Unit)? = { FloatingBottomSheetDefaults.DragHandle() },
+    properties: FloatingBottomSheetProperties = FloatingBottomSheetProperties(),
+    content: @Composable FloatingBottomSheetScope.() -> Unit,
+) {
+    val hostState = LocalFloatingBottomSheetHost.current
+
+    if (hostState != null) {
+        val entry = remember {
+            FloatingSheetEntry(
+                onDismissRequest = onDismissRequest,
+                modifier = modifier,
+                sheetState = sheetState,
+                sheetMaxWidth = sheetMaxWidth,
+                shape = shape,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                scrimColor = scrimColor,
+                dragHandle = dragHandle,
+                properties = properties,
+                content = content,
+            )
+        }
+        SideEffect {
+            entry.update(
+                onDismissRequest = onDismissRequest,
+                modifier = modifier,
+                sheetState = sheetState,
+                sheetMaxWidth = sheetMaxWidth,
+                shape = shape,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                scrimColor = scrimColor,
+                dragHandle = dragHandle,
+                properties = properties,
+                content = content,
+            )
+        }
+        DisposableEffect(hostState, entry) {
+            hostState.attach(entry)
+            onDispose {
+                hostState.detach(entry)
+            }
+        }
+    } else {
+        Dialog(
+            onDismissRequest = { /* 由内部动画与 PredictiveBackHandler 接管 */ },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+        ) {
+            val view = LocalView.current
+            val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+            FloatingBottomSheetOverlay(
+                onDismissRequest = onDismissRequest,
+                modifier = modifier,
+                sheetState = sheetState,
+                sheetMaxWidth = sheetMaxWidth,
+                shape = shape,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                scrimColor = scrimColor,
+                dragHandle = dragHandle,
+                properties = properties,
+                dialogWindow = dialogWindow,
+                content = content,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FloatingBottomSheetOverlay(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier,
+    sheetState: FloatingBottomSheetState,
+    sheetMaxWidth: Dp,
+    shape: Shape?,
+    containerColor: Color,
+    contentColor: Color,
+    scrimColor: Color,
+    dragHandle: (@Composable () -> Unit)?,
+    properties: FloatingBottomSheetProperties,
+    dialogWindow: android.view.Window?,
+    content: @Composable FloatingBottomSheetScope.() -> Unit,
+) {
+    val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val isDark = LocalWhitzColors.current.isDark
+    val isTablet = isFloatingSheetTablet()
+    val view = LocalView.current
+
+    // 探测真机屏幕物理底部圆角（API 31+）
+    var detectedScreenBottomCornerDp by remember { mutableStateOf<Dp?>(null) }
+    SideEffect {
+        dialogWindow?.let { win ->
+            win.setDimAmount(0f)
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            @Suppress("DEPRECATION")
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            WindowCompat.getInsetsController(win, view).apply {
+                isAppearanceLightStatusBars = properties.isAppearanceLightStatusBars ?: !isDark
+                isAppearanceLightNavigationBars = properties.isAppearanceLightNavigationBars ?: !isDark
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val rootInsets = view.rootWindowInsets
+            val bl = rootInsets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
+            val br = rootInsets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0
+            val maxRadiusPx = maxOf(bl, br)
+            if (maxRadiusPx > 0) {
+                detectedScreenBottomCornerDp = with(density) { maxRadiusPx.toDp() }
+            }
+        }
+    }
+
+    // 计算安全区与悬浮边距
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topMargin = maxOf(12.dp, maxOf(statusBarTop, cutoutTop) + FloatingBottomSheetDefaults.TopMarginExtra)
+
+    val navInsets = WindowInsets.navigationBars.asPaddingValues()
+    val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
+    val startSafe = maxOf(navInsets.calculateStartPadding(layoutDirection), cutoutInsets.calculateStartPadding(layoutDirection))
+    val endSafe = maxOf(navInsets.calculateEndPadding(layoutDirection), cutoutInsets.calculateEndPadding(layoutDirection))
+    val navBarBottom = navInsets.calculateBottomPadding()
+    val hasTallNavBar = navBarBottom >= 40.dp
+
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val isImeVisible = imeBottomDp > 12.dp
+    val baseBottomMargin = maxOf(
+        FloatingBottomSheetDefaults.MinBottomMargin,
+        navBarBottom + FloatingBottomSheetDefaults.BottomMarginAboveNavBar,
+    )
+    val effectiveBottomMargin = maxOf(baseBottomMargin, imeBottomDp + 12.dp)
+    val horizontalMargin = FloatingBottomSheetDefaults.HorizontalMargin
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val availableWidth = maxWidth - startSafe - endSafe
+        val maxCardHeight = (maxHeight - topMargin - effectiveBottomMargin).coerceAtLeast(160.dp)
+        val partialCardHeight = (maxCardHeight * 0.70f).coerceAtLeast(180.dp)
+
+        val isFullWidthFloating = !isTablet && availableWidth <= sheetMaxWidth + horizontalMargin * 2 + 16.dp
+        val useConcentricBottom = isFullWidthFloating && !hasTallNavBar && !isImeVisible
+
+        val targetBottomCorner = if (useConcentricBottom) {
+            val baseScreenRadius = detectedScreenBottomCornerDp ?: FloatingBottomSheetDefaults.FallbackScreenCornerRadius
+            (baseScreenRadius - horizontalMargin - 2.dp).coerceIn(34.dp, 44.dp)
+        } else {
+            FloatingBottomSheetDefaults.DetachedBottomCornerRadius
+        }
+
+        val animatedBottomCorner by animateDpAsState(
+            targetValue = targetBottomCorner,
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            label = "sheetBottomCorner",
+        )
+        val topCorner = FloatingBottomSheetDefaults.TopCornerRadius
+        val resolvedShape = shape ?: RoundedCornerShape(
+            topStart = topCorner,
+            topEnd = topCorner,
+            bottomStart = animatedBottomCorner,
+            bottomEnd = animatedBottomCorner,
+        )
+        val sheetMetrics = remember(topCorner, animatedBottomCorner) {
+            FloatingSheetConcentricMetrics(
+                outerTopRadius = topCorner,
+                outerBottomRadius = animatedBottomCorner,
+            )
+        }
+
+        // 布局测量与动画状态
+        var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+        var entranceStarted by remember { mutableStateOf(false) }
+        var isDismissing by remember { mutableStateOf(false) }
+        var isDraggingSheet by remember { mutableStateOf(false) }
+
+        val initialExpandFraction = if (sheetState.skipPartiallyExpanded) 1f else 0f
+        val expandAnimatable = remember { Animatable(initialExpandFraction) }
+        val dismissOffsetAnimatable = remember { Animatable(0f) }
+        val overdragAnimatable = remember { Animatable(0f) }
+        val scrimAnimatable = remember { Animatable(0f) }
+        val backProgress = remember { Animatable(0f) }
+        var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+        val spatialSpec: AnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
+        val expandSpec: AnimationSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 440f)
+        val effectsSpec: AnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
+
+        val bottomMarginPx = with(density) { effectiveBottomMargin.toPx() }
+        val partialCardHeightPx = with(density) { partialCardHeight.toPx() }
+        val maxCardHeightPx = with(density) { maxCardHeight.toPx() }
+        val expandSpanPx = (maxCardHeightPx - partialCardHeightPx).coerceAtLeast(1f)
+        val hasPartialDetent = !sheetState.skipPartiallyExpanded &&
+            (sheetHeightPx >= partialCardHeightPx - 2f || expandAnimatable.value > 0.01f) &&
+            expandSpanPx > with(density) { 48.dp.toPx() }
+
+        val currentMaxCardHeight = if (sheetState.skipPartiallyExpanded) {
+            maxCardHeight
+        } else {
+            lerp(partialCardHeight, maxCardHeight, expandAnimatable.value.coerceIn(0f, 1f))
+        }
+
+        val hiddenOffsetPx = (sheetHeightPx + bottomMarginPx + with(density) { 28.dp.toPx() }).coerceAtLeast(1f)
+
+        suspend fun performDismiss(initialVelocity: Float = 0f) {
+            if (isDismissing) return
+            if (!sheetState.confirmValueChange(FloatingSheetValue.Hidden)) {
+                dismissOffsetAnimatable.animateTo(0f, spatialSpec)
+                return
+            }
+            isDismissing = true
+            sheetState.targetValue = FloatingSheetValue.Hidden
+            val dismissTarget = (sheetHeightPx + bottomMarginPx + with(density) { 28.dp.toPx() }).coerceAtLeast(900f)
+            coroutineScope {
+                launch {
+                    scrimAnimatable.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 210, easing = AppMotion.EmphasizedAccelerate),
+                    )
+                }
+                launch {
+                    dismissOffsetAnimatable.animateTo(
+                        targetValue = dismissTarget,
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 480f),
+                        initialVelocity = initialVelocity.coerceAtLeast(0f),
+                    )
+                }
+            }
+            sheetState.currentValue = FloatingSheetValue.Hidden
+            latestOnDismiss()
+        }
+
+        suspend fun settleAfterDrag(velocityY: Float) {
+            val curDismissOffset = dismissOffsetAnimatable.value
+            val curExpand = expandAnimatable.value
+            val dismissFlingThreshold = with(density) { 500.dp.toPx() }
+            val expandFlingThreshold = with(density) { (-440).dp.toPx() }
+            val dismissDistanceThreshold = minOf(sheetHeightPx * 0.30f, with(density) { 128.dp.toPx() })
+
+            when {
+                (velocityY > dismissFlingThreshold && curDismissOffset > with(density) { 20.dp.toPx() }) ||
+                    curDismissOffset > dismissDistanceThreshold -> {
+                    performDismiss(initialVelocity = velocityY)
+                }
+                velocityY < expandFlingThreshold -> {
+                    if (sheetState.confirmValueChange(FloatingSheetValue.Expanded)) {
+                        sheetState.targetValue = FloatingSheetValue.Expanded
+                        coroutineScope {
+                            launch { dismissOffsetAnimatable.animateTo(0f, spatialSpec, initialVelocity = velocityY) }
+                            if (hasPartialDetent) {
+                                launch {
+                                    expandAnimatable.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = expandSpec,
+                                        initialVelocity = (-velocityY / expandSpanPx).coerceAtLeast(0f),
+                                    )
+                                }
+                            }
+                        }
+                        sheetState.currentValue = FloatingSheetValue.Expanded
+                    }
+                }
+                hasPartialDetent && curDismissOffset <= 0.5f -> {
+                    val targetExpand = if (curExpand >= 0.45f) 1f else 0f
+                    val targetValue = if (targetExpand >= 0.5f) {
+                        FloatingSheetValue.Expanded
+                    } else {
+                        FloatingSheetValue.PartiallyExpanded
+                    }
+                    if (sheetState.confirmValueChange(targetValue)) {
+                        sheetState.targetValue = targetValue
+                        expandAnimatable.animateTo(
+                            targetValue = targetExpand,
+                            animationSpec = expandSpec,
+                            initialVelocity = -velocityY / expandSpanPx,
+                        )
+                        sheetState.currentValue = targetValue
+                    }
+                }
+                else -> {
+                    val restValue = if (hasPartialDetent && curExpand < 0.5f) {
+                        FloatingSheetValue.PartiallyExpanded
+                    } else {
+                        FloatingSheetValue.Expanded
+                    }
+                    sheetState.targetValue = restValue
+                    dismissOffsetAnimatable.animateTo(0f, spatialSpec, initialVelocity = velocityY)
+                    sheetState.currentValue = restValue
+                }
+            }
+        }
+
+        suspend fun applyVerticalDragDelta(deltaY: Float) {
+            var remaining = deltaY
+            if (remaining < 0f) {
+                if (dismissOffsetAnimatable.value > 0f) {
+                    val consume = minOf(-remaining, dismissOffsetAnimatable.value)
+                    dismissOffsetAnimatable.snapTo((dismissOffsetAnimatable.value - consume).coerceAtLeast(0f))
+                    remaining += consume
+                }
+                if (remaining < 0f && hasPartialDetent && expandAnimatable.value < 1f) {
+                    val deltaExpand = (-remaining / expandSpanPx).coerceAtMost(1f - expandAnimatable.value)
+                    expandAnimatable.snapTo((expandAnimatable.value + deltaExpand).coerceIn(0f, 1f))
+                    remaining += deltaExpand * expandSpanPx
+                }
+                if (remaining < 0f) {
+                    overdragAnimatable.snapTo((overdragAnimatable.value - remaining).coerceAtLeast(0f))
+                }
+            } else if (remaining > 0f) {
+                if (overdragAnimatable.value > 0f) {
+                    val consume = minOf(remaining, overdragAnimatable.value)
+                    overdragAnimatable.snapTo((overdragAnimatable.value - consume).coerceAtLeast(0f))
+                    remaining -= consume
+                }
+                if (remaining > 0f && hasPartialDetent && expandAnimatable.value > 0f) {
+                    val deltaExpand = (remaining / expandSpanPx).coerceAtMost(expandAnimatable.value)
+                    expandAnimatable.snapTo((expandAnimatable.value - deltaExpand).coerceIn(0f, 1f))
+                    remaining -= deltaExpand * expandSpanPx
+                }
+                if (remaining > 0f) {
+                    dismissOffsetAnimatable.snapTo((dismissOffsetAnimatable.value + remaining).coerceAtLeast(0f))
+                }
+            }
+        }
+
+        SideEffect {
+            sheetState.onRequestShow = {
+                val targetVal = if (hasPartialDetent) FloatingSheetValue.PartiallyExpanded else FloatingSheetValue.Expanded
+                sheetState.targetValue = targetVal
+                coroutineScope {
+                    launch { scrimAnimatable.animateTo(1f, effectsSpec) }
+                    launch { dismissOffsetAnimatable.animateTo(0f, spatialSpec) }
+                    if (hasPartialDetent) {
+                        launch { expandAnimatable.animateTo(0f, spatialSpec) }
+                    }
+                }
+                sheetState.currentValue = targetVal
+            }
+            sheetState.onRequestHide = { performDismiss() }
+            sheetState.onRequestExpand = {
+                if (sheetState.confirmValueChange(FloatingSheetValue.Expanded)) {
+                    sheetState.targetValue = FloatingSheetValue.Expanded
+                    coroutineScope {
+                        launch { dismissOffsetAnimatable.animateTo(0f, spatialSpec) }
+                        launch { expandAnimatable.animateTo(1f, spatialSpec) }
+                    }
+                    sheetState.currentValue = FloatingSheetValue.Expanded
+                }
+            }
+            sheetState.onRequestPartialExpand = {
+                if (hasPartialDetent && sheetState.confirmValueChange(FloatingSheetValue.PartiallyExpanded)) {
+                    sheetState.targetValue = FloatingSheetValue.PartiallyExpanded
+                    coroutineScope {
+                        launch { dismissOffsetAnimatable.animateTo(0f, spatialSpec) }
+                        launch { expandAnimatable.animateTo(0f, spatialSpec) }
+                    }
+                    sheetState.currentValue = FloatingSheetValue.PartiallyExpanded
+                }
+            }
+        }
+
+        val hasMeasuredHeight = sheetHeightPx > 0f
+        LaunchedEffect(hasMeasuredHeight) {
+            if (!hasMeasuredHeight || entranceStarted) return@LaunchedEffect
+            val startHidden = sheetHeightPx + bottomMarginPx + with(density) { 28.dp.toPx() }
+            dismissOffsetAnimatable.snapTo(startHidden)
+            scrimAnimatable.snapTo(0f)
+            entranceStarted = true
+            val initialTarget = if (hasPartialDetent) FloatingSheetValue.PartiallyExpanded else FloatingSheetValue.Expanded
+            sheetState.targetValue = initialTarget
+            coroutineScope {
+                launch { scrimAnimatable.animateTo(1f, effectsSpec) }
+                launch { dismissOffsetAnimatable.animateTo(0f, spatialSpec) }
+            }
+            sheetState.currentValue = initialTarget
+        }
+
+        PredictiveBackHandler(enabled = properties.dismissOnBackPress && !isDismissing) { progressFlow ->
+            try {
+                progressFlow.collect { backEvent ->
+                    backSwipeEdge = backEvent.swipeEdge
+                    backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+                }
+                performDismiss()
+            } catch (_: CancellationException) {
+                backProgress.animateTo(0f, AppMotion.springSnappy)
+            }
+        }
+
+        BackHandler(enabled = !properties.dismissOnBackPress) {}
+
+        val nestedScrollConnection = remember(density, hasPartialDetent, expandSpanPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (isDismissing) return Offset.Zero
+                    val deltaY = available.y
+                    if (deltaY < 0f && (dismissOffsetAnimatable.value > 0f || (hasPartialDetent && expandAnimatable.value < 1f))) {
+                        var remaining = -deltaY
+                        var consumed = 0f
+                        if (dismissOffsetAnimatable.value > 0f) {
+                            val take = minOf(remaining, dismissOffsetAnimatable.value)
+                            coroutineScope.launch {
+                                dismissOffsetAnimatable.snapTo((dismissOffsetAnimatable.value - take).coerceAtLeast(0f))
+                            }
+                            remaining -= take
+                            consumed += take
+                        }
+                        if (remaining > 0f && hasPartialDetent && expandAnimatable.value < 1f) {
+                            val maxExpandPx = (1f - expandAnimatable.value) * expandSpanPx
+                            val take = minOf(remaining, maxExpandPx)
+                            coroutineScope.launch {
+                                expandAnimatable.snapTo((expandAnimatable.value + take / expandSpanPx).coerceIn(0f, 1f))
+                            }
+                            consumed += take
+                        }
+                        return Offset(0f, -consumed)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (isDismissing || source != NestedScrollSource.UserInput) return Offset.Zero
+                    val deltaY = available.y
+                    return if (deltaY > 0f) {
+                        isDraggingSheet = true
+                        coroutineScope.launch { applyVerticalDragDelta(deltaY) }
+                        Offset(0f, deltaY)
+                    } else {
+                        Offset.Zero
+                    }
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (isDismissing) return Velocity.Zero
+                    val midExpand = hasPartialDetent && expandAnimatable.value in 0.01f..0.99f
+                    if (dismissOffsetAnimatable.value > 0.5f || midExpand) {
+                        isDraggingSheet = false
+                        settleAfterDrag(available.y)
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    if (isDismissing) return Velocity.Zero
+                    val midExpand = hasPartialDetent && expandAnimatable.value in 0.01f..0.99f
+                    if (isDraggingSheet || dismissOffsetAnimatable.value > 0.5f || midExpand) {
+                        isDraggingSheet = false
+                        settleAfterDrag(available.y)
+                        return available
+                    }
+                    if (overdragAnimatable.value > 0f) {
+                        overdragAnimatable.animateTo(0f, AppMotion.springSnappy)
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
+        val draggableState = rememberDraggableState { delta ->
+            if (isDismissing) return@rememberDraggableState
+            coroutineScope.launch { applyVerticalDragDelta(delta) }
+        }
+
+        val dragFadeFactor = if (hiddenOffsetPx > 1f) {
+            (1f - (dismissOffsetAnimatable.value / hiddenOffsetPx).coerceIn(0f, 1f))
+        } else {
+            1f
+        }
+        val backFadeFactor = 1f - 0.45f * backProgress.value
+        val effectiveScrimAlpha = (scrimAnimatable.value * dragFadeFactor * backFadeFactor).coerceIn(0f, 1f)
+
+        val maxOverdragPx = with(density) { 22.dp.toPx() }
+        val rawOverdrag = overdragAnimatable.value.coerceAtLeast(0f)
+        val dampedOverdragPx = if (rawOverdrag > 0f) {
+            maxOverdragPx * (1f - exp(-rawOverdrag / (maxOverdragPx * 2.4f)))
+        } else {
+            0f
+        }
+
+        val outlineColor = MaterialTheme.colorScheme.outlineVariant.copy(
+            alpha = if (isDark) 0.52f else 0.36f,
+        )
+        val shadowPx = with(density) { FloatingBottomSheetDefaults.ShadowElevation.toPx() }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // 背景遮罩
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor.copy(alpha = scrimColor.alpha * effectiveScrimAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = properties.dismissOnClickOutside && entranceStarted && !isDismissing,
+                    ) {
+                        coroutineScope.launch { performDismiss() }
+                    },
+            )
+
+            // 悬浮卡片容器（四边外边距 + 居中限宽 + 避让键盘）
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = startSafe + horizontalMargin,
+                        end = endSafe + horizontalMargin,
+                        top = topMargin,
+                        bottom = effectiveBottomMargin,
+                    )
+                    .widthIn(max = sheetMaxWidth)
+                    .fillMaxWidth()
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                    .graphicsLayer {
+                        alpha = if (entranceStarted) 1f else 0f
+                        val p = backProgress.value
+                        val dragRatio = if (hiddenOffsetPx > 1f) {
+                            (dismissOffsetAnimatable.value / hiddenOffsetPx).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val backScale = 1f - 0.10f * p
+                        val dragScale = 1f - 0.025f * dragRatio
+                        val overdragScaleY = 1f + (dampedOverdragPx / (maxOverdragPx * 18f))
+                        scaleX = backScale * dragScale
+                        scaleY = backScale * dragScale * overdragScaleY
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+
+                        val edgeDir = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                        translationX = edgeDir * with(density) { 14.dp.toPx() } * p
+                        translationY = dismissOffsetAnimatable.value - dampedOverdragPx +
+                            with(density) { 26.dp.toPx() } * p
+                        shadowElevation = if (entranceStarted) shadowPx * (1f - 0.4f * p) else 0f
+                        this.shape = resolvedShape
+                        clip = true
+                    }
+                    .draggable(
+                        state = draggableState,
+                        orientation = Orientation.Vertical,
+                        onDragStarted = { isDraggingSheet = true },
+                        onDragStopped = { velocity ->
+                            isDraggingSheet = false
+                            coroutineScope.launch {
+                                if (overdragAnimatable.value > 0f) {
+                                    overdragAnimatable.animateTo(0f, AppMotion.springSnappy)
+                                }
+                                val midExpand = hasPartialDetent && expandAnimatable.value in 0.01f..0.99f
+                                if (dismissOffsetAnimatable.value > 0.5f || midExpand || velocity != 0f) {
+                                    settleAfterDrag(velocity)
+                                }
+                            }
+                        },
+                    )
+                    .nestedScroll(nestedScrollConnection),
+            ) {
+                Surface(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .heightIn(max = currentMaxCardHeight),
+                    shape = resolvedShape,
+                    color = containerColor,
+                    contentColor = contentColor,
+                    border = BorderStroke(0.5.dp, outlineColor),
+                ) {
+                    val handleTopInset = if (dragHandle != null) FloatingBottomSheetDefaults.DragHandleHeight else 0.dp
+                    CompositionLocalProvider(
+                        LocalFloatingSheetMetrics provides sheetMetrics,
+                        LocalFloatingSheetDragging provides isDraggingSheet,
+                        LocalFloatingSheetTopInset provides handleTopInset,
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            val scope = remember(sheetMetrics, handleTopInset) {
+                                FloatingBottomSheetScope(
+                                    sheetMetrics = sheetMetrics,
+                                    handleTopInset = handleTopInset,
+                                    onDismissWithAnimation = {
+                                        coroutineScope.launch { performDismiss() }
+                                    },
+                                )
+                            }
+                            scope.content()
+                            if (dragHandle != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.TopCenter),
+                                ) {
+                                    dragHandle()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
