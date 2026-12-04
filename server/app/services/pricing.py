@@ -211,6 +211,126 @@ def calculate_cost_with_currency(
     return cost, currency
 
 
+def build_runtime_model_map(runtime_models: list[Any] | None) -> dict[str, Any]:
+    """Index runtime LlmModel entries by lowercased upstream_model and slug."""
+    model_map: dict[str, Any] = {}
+    for m in runtime_models or []:
+        up = str(getattr(m, "upstream_model", "") or "").strip().lower()
+        sl = str(getattr(m, "slug", "") or "").strip().lower()
+        if up:
+            model_map[up] = m
+        if sl:
+            model_map[sl] = m
+    return model_map
+
+
+def resolve_model_pricing_profile(
+    model_name: str | None,
+    model_route: str | None,
+    *,
+    custom_rates: list[dict[str, Any]] | None = None,
+    runtime_model_map: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve effective rate config and display metadata for a telemetry model_name."""
+    cleaned = (model_name or "").strip().lower()
+    rm = (runtime_model_map or {}).get(cleaned) if cleaned else None
+    if rm is not None and (
+        float(getattr(rm, "input_usd_per_1m", 0.0) or 0.0) > 0.0
+        or float(getattr(rm, "output_usd_per_1m", 0.0) or 0.0) > 0.0
+        or float(getattr(rm, "cached_input_usd_per_1m", 0.0) or 0.0) > 0.0
+    ):
+        return {
+            "in_rate": float(rm.input_usd_per_1m),
+            "out_rate": float(rm.output_usd_per_1m),
+            "cached_in_rate": float(getattr(rm, "cached_input_usd_per_1m", 0.0) or 0.0),
+            "currency": _normalize_currency(getattr(rm, "currency", None)),
+            "pricing_mode": _normalize_pricing_mode(getattr(rm, "pricing_mode", None)),
+            "offpeak_discount_ratio": float(getattr(rm, "offpeak_discount_ratio", 1.0) or 1.0),
+            "display_name": str(getattr(rm, "display_name", "") or model_name or ""),
+            "provider_name": str(getattr(rm, "provider_name", "") or ""),
+            "icon": str(getattr(rm, "icon", "") or ""),
+        }
+    in_r, out_r, cached_r, cur, mode, ratio = match_rate_config(model_name, model_route, custom_rates)
+    display = str(getattr(rm, "display_name", "") or "") if rm is not None else ""
+    provider = str(getattr(rm, "provider_name", "") or "") if rm is not None else ""
+    icon = str(getattr(rm, "icon", "") or "") if rm is not None else ""
+    if not display and cleaned:
+        for item in [*(custom_rates or []), *DEFAULT_MODEL_RATES]:
+            pat = str(item.get("model_pattern") or "").strip().lower()
+            if pat and (cleaned == pat or pat in cleaned):
+                display = str(item.get("display_name") or "")
+                break
+    return {
+        "in_rate": in_r,
+        "out_rate": out_r,
+        "cached_in_rate": cached_r,
+        "currency": cur,
+        "pricing_mode": mode,
+        "offpeak_discount_ratio": ratio,
+        "display_name": display or str(model_name or model_route or "unknown"),
+        "provider_name": provider,
+        "icon": icon,
+    }
+
+
+def compute_row_billing_breakdown(
+    *,
+    model_name: str | None,
+    model_route: str | None,
+    prompt_tokens: int,
+    cached_tokens: int,
+    completion_tokens: int,
+    stored_cost: float | None,
+    stored_currency: str | None,
+    occurred_at: datetime | None,
+    custom_rates: list[dict[str, Any]] | None = None,
+    runtime_model_map: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute effective cost, currency, off-peak flag, and off-peak savings for a RunTelemetry row."""
+    profile = resolve_model_pricing_profile(
+        model_name,
+        model_route,
+        custom_rates=custom_rates,
+        runtime_model_map=runtime_model_map,
+    )
+    cost = float(stored_cost or 0.0)
+    has_tokens = (max(0, int(prompt_tokens)) + max(0, int(completion_tokens))) > 0
+    if cost <= 0.0 and has_tokens:
+        cost = _compute_three_part_cost(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cached_tokens=cached_tokens,
+            in_rate=profile["in_rate"],
+            out_rate=profile["out_rate"],
+            cached_in_rate=profile["cached_in_rate"],
+            pricing_mode=profile["pricing_mode"],
+            offpeak_discount_ratio=profile["offpeak_discount_ratio"],
+            occurred_at=occurred_at,
+        )
+        currency = profile["currency"]
+    else:
+        currency = _normalize_currency(stored_currency) if stored_cost and float(stored_cost) > 0 else profile["currency"]
+
+    mode = profile["pricing_mode"]
+    time_factor = _effective_time_factor(mode, profile["offpeak_discount_ratio"], occurred_at)
+    is_offpeak = mode == "offpeak" or (mode == "auto_offpeak" and is_deepseek_offpeak_utc(occurred_at))
+    offpeak_savings = 0.0
+    if is_offpeak and 0.0 < time_factor < 1.0 and cost > 0.0:
+        offpeak_savings = round((cost / time_factor) - cost, 6)
+
+    return {
+        "cost": cost,
+        "currency": currency,
+        "pricing_mode": mode,
+        "offpeak_discount_ratio": profile["offpeak_discount_ratio"],
+        "is_offpeak": is_offpeak,
+        "offpeak_savings": offpeak_savings,
+        "display_name": profile["display_name"],
+        "provider_name": profile["provider_name"],
+        "icon": profile["icon"],
+    }
+
+
 def calculate_cost_usd(
     *,
     model_name: str | None,

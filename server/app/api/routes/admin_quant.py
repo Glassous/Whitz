@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -25,7 +26,7 @@ from app.db.models import (
     UserFeedback,
 )
 from app.db.session import get_db
-from app.services import audit, pricing, reactions
+from app.services import audit, model_registry, pricing, reactions
 
 router = APIRouter(prefix="/api/admin/quant", tags=["admin-quant"], dependencies=[Depends(require_admin)])
 
@@ -43,6 +44,30 @@ def _round_opt(val: Any, digits: int = 1) -> float | None:
     if val is None:
         return None
     return round(float(val), digits)
+
+
+def _percentile_opt(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return round(ordered[0], 1)
+    pos = (len(ordered) - 1) * max(0.0, min(1.0, q))
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    if lo == hi:
+        return round(ordered[lo], 1)
+    frac = pos - lo
+    return round(ordered[lo] * (1.0 - frac) + ordered[hi] * frac, 1)
+
+
+async def _load_pricing_context(db: AsyncSession) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    custom_rates = await pricing.list_custom_rates(db)
+    try:
+        runtime_models = await model_registry.list_runtime_models(db, include_disabled=True)
+    except Exception:
+        runtime_models = []
+    return custom_rates, pricing.build_runtime_model_map(runtime_models)
 
 
 class EvalReportIn(BaseModel):
@@ -125,42 +150,86 @@ async def quant_summary(
     tool_calls_total = int(agg[15] or 0)
     tool_errors_total = int(agg[16] or 0)
 
-    custom_rates = await pricing.list_custom_rates(db)
-    # If stored cost is zero on legacy rows with tokens, compute display cost cleanly
-    if total_cost_usd == 0.0 and total_cost_cny == 0.0 and total_tokens > 0:
-        tel_rows = (
-            await db.execute(
-                select(
-                    RunTelemetry.model_name,
-                    RunTelemetry.model_route,
-                    RunTelemetry.prompt_tokens,
-                    RunTelemetry.cached_tokens,
-                    RunTelemetry.completion_tokens,
-                    RunTelemetry.estimated_cost,
-                    RunTelemetry.cost_currency,
-                ).where(RunTelemetry.created_at >= window_start)
-            )
-        ).all()
-        computed_usd = 0.0
-        computed_cny = 0.0
-        for mname, mroute, pt, cached_t, ct, stored_c, stored_cur in tel_rows:
-            c = float(stored_c or 0.0)
-            cur = (stored_cur or "USD").upper()
-            if c <= 0.0 and (int(pt or 0) + int(ct or 0)) > 0:
-                c, cur = pricing.calculate_cost_with_currency(
-                    model_name=mname,
-                    model_route=mroute,
-                    prompt_tokens=int(pt or 0),
-                    cached_tokens=int(cached_t or 0),
-                    completion_tokens=int(ct or 0),
-                    custom_rates=custom_rates,
-                )
+    custom_rates, runtime_model_map = await _load_pricing_context(db)
+    tel_rows = (
+        await db.execute(
+            select(
+                RunTelemetry.model_name,
+                RunTelemetry.model_route,
+                RunTelemetry.prompt_tokens,
+                RunTelemetry.cached_tokens,
+                RunTelemetry.completion_tokens,
+                RunTelemetry.total_tokens,
+                RunTelemetry.estimated_cost,
+                RunTelemetry.cost_currency,
+                RunTelemetry.created_at,
+            ).where(RunTelemetry.created_at >= window_start)
+        )
+    ).all()
+
+    use_fallback_totals = total_cost_usd == 0.0 and total_cost_cny == 0.0 and total_tokens > 0
+    computed_usd = 0.0
+    computed_cny = 0.0
+    computed_usd_runs = 0
+    computed_cny_runs = 0
+    offpeak_runs = 0
+    peak_runs = 0
+    offpeak_tokens = 0
+    peak_tokens = 0
+    offpeak_cost_usd = 0.0
+    offpeak_cost_cny = 0.0
+    offpeak_savings_usd = 0.0
+    offpeak_savings_cny = 0.0
+    daily_fallback_cost: dict[date, dict[str, float]] = {}
+
+    for mname, mroute, pt, cached_t, ct, tt, stored_c, stored_cur, created_at in tel_rows:
+        bd = pricing.compute_row_billing_breakdown(
+            model_name=mname,
+            model_route=mroute,
+            prompt_tokens=int(pt or 0),
+            cached_tokens=int(cached_t or 0),
+            completion_tokens=int(ct or 0),
+            stored_cost=stored_c,
+            stored_currency=stored_cur,
+            occurred_at=created_at,
+            custom_rates=custom_rates,
+            runtime_model_map=runtime_model_map,
+        )
+        c = float(bd["cost"])
+        cur = str(bd["currency"])
+        row_tokens = int(tt or 0)
+        if use_fallback_totals:
             if cur == "CNY":
                 computed_cny += c
+                computed_cny_runs += 1
             else:
                 computed_usd += c
+                computed_usd_runs += 1
+            if created_at is not None:
+                day_key = created_at.astimezone(timezone.utc).date() if created_at.tzinfo else created_at.date()
+                dfb = daily_fallback_cost.setdefault(day_key, {"usd": 0.0, "cny": 0.0})
+                if cur == "CNY":
+                    dfb["cny"] += c
+                else:
+                    dfb["usd"] += c
+        if bd["is_offpeak"]:
+            offpeak_runs += 1
+            offpeak_tokens += row_tokens
+            if cur == "CNY":
+                offpeak_cost_cny += c
+                offpeak_savings_cny += float(bd["offpeak_savings"])
+            else:
+                offpeak_cost_usd += c
+                offpeak_savings_usd += float(bd["offpeak_savings"])
+        else:
+            peak_runs += 1
+            peak_tokens += row_tokens
+
+    if use_fallback_totals:
         total_cost_usd = round(computed_usd, 4)
         total_cost_cny = round(computed_cny, 4)
+        usd_runs = computed_usd_runs
+        cny_runs = computed_cny_runs
 
     baseline_reasoning_cost_usd = round(
         pricing.calculate_reasoning_baseline_cost_usd(
@@ -203,7 +272,10 @@ async def quant_summary(
                 "percentile_cont(0.50) WITHIN GROUP (ORDER BY duration_ms) AS p50_ms, "
                 "percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms, "
                 "coalesce(sum(case when cost_currency = 'USD' then estimated_cost else 0 end), 0) AS cost_usd, "
-                "coalesce(sum(case when cost_currency = 'CNY' then estimated_cost else 0 end), 0) AS cost_cny "
+                "coalesce(sum(case when cost_currency = 'CNY' then estimated_cost else 0 end), 0) AS cost_cny, "
+                "coalesce(sum(prompt_tokens), 0) AS prompt_tokens, "
+                "coalesce(sum(cached_tokens), 0) AS cached_tokens, "
+                "coalesce(sum(completion_tokens), 0) AS completion_tokens "
                 "FROM run_telemetry WHERE created_at >= :since "
                 "GROUP BY 1 ORDER BY 1"
             ),
@@ -216,6 +288,12 @@ async def quant_summary(
     for offset in range(days):
         d = start_day + timedelta(days=offset)
         row = by_day.get(d)
+        fb_day = daily_fallback_cost.get(d, {})
+        day_cost_usd = round(float(row[7] or 0.0), 4) if row else 0.0
+        day_cost_cny = round(float(row[8] or 0.0), 4) if row else 0.0
+        if use_fallback_totals and day_cost_usd == 0.0 and day_cost_cny == 0.0:
+            day_cost_usd = round(float(fb_day.get("usd", 0.0)), 4)
+            day_cost_cny = round(float(fb_day.get("cny", 0.0)), 4)
         daily_latency.append(
             {
                 "day": d.isoformat(),
@@ -223,10 +301,13 @@ async def quant_summary(
                 "completed": int(row[2] or 0) if row else 0,
                 "failed": int(row[3] or 0) if row else 0,
                 "tokens": int(row[4] or 0) if row else 0,
+                "prompt_tokens": int(row[9] or 0) if row else 0,
+                "cached_tokens": int(row[10] or 0) if row else 0,
+                "completion_tokens": int(row[11] or 0) if row else 0,
                 "p50_ms": _round_opt(row[5], 1) if row else None,
                 "p95_ms": _round_opt(row[6], 1) if row else None,
-                "cost_usd": round(float(row[7] or 0.0), 4) if row else 0.0,
-                "cost_cny": round(float(row[8] or 0.0), 4) if row else 0.0,
+                "cost_usd": day_cost_usd,
+                "cost_cny": day_cost_cny,
             }
         )
 
@@ -290,6 +371,15 @@ async def quant_summary(
             "avg_cost_per_run_cny": round(total_cost_cny / max(1, cny_runs), 5) if cny_runs > 0 else 0.0,
             "usd_runs": usd_runs,
             "cny_runs": cny_runs,
+            "offpeak_runs": offpeak_runs,
+            "peak_runs": peak_runs,
+            "offpeak_share_pct": round((offpeak_runs / total_runs) * 100, 1) if total_runs > 0 else 0.0,
+            "offpeak_tokens": offpeak_tokens,
+            "peak_tokens": peak_tokens,
+            "offpeak_cost_usd": round(offpeak_cost_usd, 4),
+            "offpeak_cost_cny": round(offpeak_cost_cny, 4),
+            "offpeak_savings_usd": round(offpeak_savings_usd, 4),
+            "offpeak_savings_cny": round(offpeak_savings_cny, 4),
             "baseline_reasoning_cost_usd": baseline_reasoning_cost_usd,
             "routing_savings_usd": routing_savings_usd,
             "routing_savings_pct": routing_savings_pct,
@@ -352,33 +442,226 @@ async def quant_models_tools(
         for r in route_rows
     ]
 
-    model_rows = (
+    custom_rates, runtime_model_map = await _load_pricing_context(db)
+    tel_model_rows = (
         await db.execute(
             select(
                 RunTelemetry.model_name,
-                func.count(RunTelemetry.id),
-                func.coalesce(func.sum(RunTelemetry.total_tokens), 0),
-                func.avg(RunTelemetry.duration_ms),
-                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "USD", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
-                func.coalesce(func.sum(case((RunTelemetry.cost_currency == "CNY", RunTelemetry.estimated_cost), else_=0.0)), 0.0),
-            )
-            .where(RunTelemetry.created_at >= since, RunTelemetry.model_name != "")
-            .group_by(RunTelemetry.model_name)
-            .order_by(func.count(RunTelemetry.id).desc())
-            .limit(10)
+                RunTelemetry.model_route,
+                RunTelemetry.status,
+                RunTelemetry.prompt_tokens,
+                RunTelemetry.cached_tokens,
+                RunTelemetry.completion_tokens,
+                RunTelemetry.total_tokens,
+                RunTelemetry.duration_ms,
+                RunTelemetry.estimated_cost,
+                RunTelemetry.cost_currency,
+                RunTelemetry.created_at,
+            ).where(RunTelemetry.created_at >= since)
         )
     ).all()
+
+    model_buckets: dict[str, dict[str, Any]] = {}
+    daily_model_tokens: dict[str, dict[str, dict[str, Any]]] = {}
+    total_all_model_tokens = 0
+
+    for (
+        mname,
+        mroute,
+        mstatus,
+        pt,
+        cached_t,
+        ct,
+        tt,
+        dur_ms,
+        stored_c,
+        stored_cur,
+        created_at,
+    ) in tel_model_rows:
+        model_key = (mname or "").strip() or f"route:{(mroute or 'auto').strip() or 'auto'}"
+        bd = pricing.compute_row_billing_breakdown(
+            model_name=mname,
+            model_route=mroute,
+            prompt_tokens=int(pt or 0),
+            cached_tokens=int(cached_t or 0),
+            completion_tokens=int(ct or 0),
+            stored_cost=stored_c,
+            stored_currency=stored_cur,
+            occurred_at=created_at,
+            custom_rates=custom_rates,
+            runtime_model_map=runtime_model_map,
+        )
+        bucket = model_buckets.get(model_key)
+        if bucket is None:
+            bucket = {
+                "model": model_key,
+                "display_name": bd["display_name"],
+                "provider_name": bd["provider_name"],
+                "icon": bd["icon"],
+                "currency": bd["currency"],
+                "pricing_mode": bd["pricing_mode"],
+                "offpeak_discount_ratio": bd["offpeak_discount_ratio"],
+                "runs": 0,
+                "completed": 0,
+                "failed": 0,
+                "prompt_tokens": 0,
+                "cached_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "durations": [],
+                "cost_usd": 0.0,
+                "cost_cny": 0.0,
+                "usd_runs": 0,
+                "cny_runs": 0,
+                "peak_runs": 0,
+                "offpeak_runs": 0,
+                "peak_tokens": 0,
+                "offpeak_tokens": 0,
+                "peak_cost_usd": 0.0,
+                "peak_cost_cny": 0.0,
+                "offpeak_cost_usd": 0.0,
+                "offpeak_cost_cny": 0.0,
+                "offpeak_savings_usd": 0.0,
+                "offpeak_savings_cny": 0.0,
+            }
+            model_buckets[model_key] = bucket
+
+        row_pt = max(0, int(pt or 0))
+        row_cached = min(row_pt, max(0, int(cached_t or 0)))
+        row_ct = max(0, int(ct or 0))
+        row_tt = max(0, int(tt or 0)) or (row_pt + row_ct)
+        c = float(bd["cost"])
+        cur = str(bd["currency"])
+        is_offpeak = bool(bd["is_offpeak"])
+        savings = float(bd["offpeak_savings"])
+
+        bucket["runs"] += 1
+        if mstatus == "completed":
+            bucket["completed"] += 1
+        elif mstatus == "failed":
+            bucket["failed"] += 1
+        bucket["prompt_tokens"] += row_pt
+        bucket["cached_tokens"] += row_cached
+        bucket["completion_tokens"] += row_ct
+        bucket["total_tokens"] += row_tt
+        total_all_model_tokens += row_tt
+        if dur_ms is not None:
+            bucket["durations"].append(float(dur_ms))
+
+        if cur == "CNY":
+            bucket["cost_cny"] += c
+            bucket["cny_runs"] += 1
+            if is_offpeak:
+                bucket["offpeak_cost_cny"] += c
+                bucket["offpeak_savings_cny"] += savings
+            else:
+                bucket["peak_cost_cny"] += c
+        else:
+            bucket["cost_usd"] += c
+            bucket["usd_runs"] += 1
+            if is_offpeak:
+                bucket["offpeak_cost_usd"] += c
+                bucket["offpeak_savings_usd"] += savings
+            else:
+                bucket["peak_cost_usd"] += c
+
+        if is_offpeak:
+            bucket["offpeak_runs"] += 1
+            bucket["offpeak_tokens"] += row_tt
+        else:
+            bucket["peak_runs"] += 1
+            bucket["peak_tokens"] += row_tt
+
+        if created_at is not None:
+            day_iso = (created_at.astimezone(timezone.utc).date() if created_at.tzinfo else created_at.date()).isoformat()
+            d_entry = daily_model_tokens.setdefault(day_iso, {}).setdefault(
+                model_key, {"tokens": 0, "cost_usd": 0.0, "cost_cny": 0.0}
+            )
+            d_entry["tokens"] += row_tt
+            if cur == "CNY":
+                d_entry["cost_cny"] += c
+            else:
+                d_entry["cost_usd"] += c
+
+    sorted_buckets = sorted(
+        model_buckets.values(),
+        key=lambda b: (-b["total_tokens"], -b["runs"], b["model"]),
+    )[:30]
+
     models = [
         {
-            "model": str(r[0]),
-            "runs": int(r[1] or 0),
-            "total_tokens": int(r[2] or 0),
-            "avg_ms": _round_opt(r[3], 1),
-            "cost_usd": round(float(r[4] or 0.0), 4),
-            "cost_cny": round(float(r[5] or 0.0), 4),
+            "model": b["model"],
+            "display_name": b["display_name"],
+            "provider_name": b["provider_name"],
+            "icon": b["icon"],
+            "currency": b["currency"],
+            "pricing_mode": b["pricing_mode"],
+            "offpeak_discount_ratio": b["offpeak_discount_ratio"],
+            "runs": b["runs"],
+            "completed": b["completed"],
+            "failed": b["failed"],
+            "success_rate_pct": round((b["completed"] / max(1, b["runs"])) * 100, 1),
+            "prompt_tokens": b["prompt_tokens"],
+            "cached_tokens": b["cached_tokens"],
+            "completion_tokens": b["completion_tokens"],
+            "total_tokens": b["total_tokens"],
+            "token_share_pct": round((b["total_tokens"] / max(1, total_all_model_tokens)) * 100, 1)
+            if total_all_model_tokens > 0
+            else 0.0,
+            "cache_hit_rate_pct": round((b["cached_tokens"] / b["prompt_tokens"]) * 100, 1)
+            if b["prompt_tokens"] > 0
+            else 0.0,
+            "avg_tokens_per_run": round(b["total_tokens"] / max(1, b["runs"]), 1),
+            "avg_ms": round(sum(b["durations"]) / len(b["durations"]), 1) if b["durations"] else None,
+            "p95_ms": _percentile_opt(b["durations"], 0.95),
+            "cost_usd": round(b["cost_usd"], 4),
+            "cost_cny": round(b["cost_cny"], 4),
+            "avg_cost_per_run_usd": round(b["cost_usd"] / max(1, b["usd_runs"]), 5) if b["usd_runs"] > 0 else 0.0,
+            "avg_cost_per_run_cny": round(b["cost_cny"] / max(1, b["cny_runs"]), 5) if b["cny_runs"] > 0 else 0.0,
+            "peak_runs": b["peak_runs"],
+            "offpeak_runs": b["offpeak_runs"],
+            "peak_tokens": b["peak_tokens"],
+            "offpeak_tokens": b["offpeak_tokens"],
+            "peak_cost_usd": round(b["peak_cost_usd"], 4),
+            "peak_cost_cny": round(b["peak_cost_cny"], 4),
+            "offpeak_cost_usd": round(b["offpeak_cost_usd"], 4),
+            "offpeak_cost_cny": round(b["offpeak_cost_cny"], 4),
+            "offpeak_savings_usd": round(b["offpeak_savings_usd"], 4),
+            "offpeak_savings_cny": round(b["offpeak_savings_cny"], 4),
         }
-        for r in model_rows
+        for b in sorted_buckets
     ]
+
+    top_model_keys = [m["model"] for m in models[:5]]
+    daily_models: list[dict[str, Any]] = []
+    start_day = now.date() - timedelta(days=days - 1)
+    for offset in range(days):
+        day_iso = (start_day + timedelta(days=offset)).isoformat()
+        day_map = daily_model_tokens.get(day_iso, {})
+        by_model: dict[str, dict[str, Any]] = {}
+        other_tokens = 0
+        other_usd = 0.0
+        other_cny = 0.0
+        for mk, vals in day_map.items():
+            if mk in top_model_keys:
+                by_model[mk] = {
+                    "tokens": vals["tokens"],
+                    "cost_usd": round(vals["cost_usd"], 4),
+                    "cost_cny": round(vals["cost_cny"], 4),
+                }
+            else:
+                other_tokens += vals["tokens"]
+                other_usd += vals["cost_usd"]
+                other_cny += vals["cost_cny"]
+        daily_models.append(
+            {
+                "day": day_iso,
+                "by_model": by_model,
+                "other_tokens": other_tokens,
+                "other_cost_usd": round(other_usd, 4),
+                "other_cost_cny": round(other_cny, 4),
+            }
+        )
 
     tier_rows = (
         await db.execute(
@@ -455,6 +738,7 @@ async def quant_models_tools(
         "window_days": days,
         "routes": routes,
         "models": models,
+        "daily_models": daily_models,
         "tier_economics": tier_economics,
         "tools": tools,
         "skills": skills,
@@ -791,39 +1075,109 @@ async def recalculate_pricing(
 async def export_quant_csv(
     request: Request,
     days: int = Query(default=30, ge=1, le=90),
+    scope: Literal["daily", "models"] = Query(default="daily"),
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    summary_data = await quant_summary(days=days, db=db)
     await audit.record(
         "admin.quant_export",
         actor=admin,
         target_type="quant_report",
         request=request,
-        metadata={"days": days},
+        metadata={"days": days, "scope": scope},
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["day", "runs", "completed", "failed", "tokens", "p50_ms", "p95_ms", "cost_usd", "cost_cny"])
-    for row in summary_data["daily_latency"]:
+    if scope == "models":
+        mt_data = await quant_models_tools(days=days, db=db)
         writer.writerow(
             [
-                row["day"],
-                row["runs"],
-                row["completed"],
-                row["failed"],
-                row["tokens"],
-                row["p50_ms"] if row["p50_ms"] is not None else "",
-                row["p95_ms"] if row["p95_ms"] is not None else "",
-                row["cost_usd"],
-                row.get("cost_cny", 0.0),
+                "model",
+                "display_name",
+                "currency",
+                "pricing_mode",
+                "runs",
+                "success_rate_pct",
+                "prompt_tokens",
+                "cached_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "cache_hit_rate_pct",
+                "cost_usd",
+                "cost_cny",
+                "peak_runs",
+                "offpeak_runs",
+                "offpeak_savings_usd",
+                "offpeak_savings_cny",
+                "avg_ms",
+                "p95_ms",
             ]
         )
+        for m in mt_data["models"]:
+            writer.writerow(
+                [
+                    m["model"],
+                    m["display_name"],
+                    m["currency"],
+                    m["pricing_mode"],
+                    m["runs"],
+                    m["success_rate_pct"],
+                    m["prompt_tokens"],
+                    m["cached_tokens"],
+                    m["completion_tokens"],
+                    m["total_tokens"],
+                    m["cache_hit_rate_pct"],
+                    m["cost_usd"],
+                    m["cost_cny"],
+                    m["peak_runs"],
+                    m["offpeak_runs"],
+                    m["offpeak_savings_usd"],
+                    m["offpeak_savings_cny"],
+                    m["avg_ms"] if m["avg_ms"] is not None else "",
+                    m["p95_ms"] if m["p95_ms"] is not None else "",
+                ]
+            )
+    else:
+        summary_data = await quant_summary(days=days, db=db)
+        writer.writerow(
+            [
+                "day",
+                "runs",
+                "completed",
+                "failed",
+                "prompt_tokens",
+                "cached_tokens",
+                "completion_tokens",
+                "tokens",
+                "p50_ms",
+                "p95_ms",
+                "cost_usd",
+                "cost_cny",
+            ]
+        )
+        for row in summary_data["daily_latency"]:
+            writer.writerow(
+                [
+                    row["day"],
+                    row["runs"],
+                    row["completed"],
+                    row["failed"],
+                    row.get("prompt_tokens", 0),
+                    row.get("cached_tokens", 0),
+                    row.get("completion_tokens", 0),
+                    row["tokens"],
+                    row["p50_ms"] if row["p50_ms"] is not None else "",
+                    row["p95_ms"] if row["p95_ms"] is not None else "",
+                    row["cost_usd"],
+                    row.get("cost_cny", 0.0),
+                ]
+            )
     ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = "models" if scope == "models" else "quant"
     return StreamingResponse(
         iter([buf.getvalue().encode("utf-8-sig")]),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="whitz-quant-{days}d-{ts_tag}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="whitz-{suffix}-{days}d-{ts_tag}.csv"'},
     )
 
 

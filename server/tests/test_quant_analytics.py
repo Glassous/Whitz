@@ -95,3 +95,146 @@ async def test_quant_summary_models_retention_and_evals(admin, register, client,
     eval_list = await client.get("/api/admin/quant/evals", headers=headers)
     assert eval_list.status_code == 200
     assert len(eval_list.json()["items"]) == 1
+
+
+async def test_quant_multimodel_multicurrency_and_deepseek_offpeak(admin, register, client, db):
+    headers = auth_header(admin["access_token"])
+    # Use a deterministic weekday BJT peak (10:00 BJT = 02:00 UTC) and off-peak (22:00 BJT = 14:00 UTC)
+    # Pick a recent Wednesday within the 7-day window.
+    now = datetime.now(timezone.utc)
+    base_day = now.date()
+    while base_day.weekday() >= 5:
+        base_day -= timedelta(days=1)
+    peak_utc = datetime(base_day.year, base_day.month, base_day.day, 2, 0, tzinfo=timezone.utc)
+    offpeak_utc = datetime(base_day.year, base_day.month, base_day.day, 14, 0, tzinfo=timezone.utc)
+    if offpeak_utc > now:
+        base_day -= timedelta(days=1)
+        while base_day.weekday() >= 5:
+            base_day -= timedelta(days=1)
+        peak_utc = datetime(base_day.year, base_day.month, base_day.day, 2, 0, tzinfo=timezone.utc)
+        offpeak_utc = datetime(base_day.year, base_day.month, base_day.day, 14, 0, tzinfo=timezone.utc)
+
+    # Configure DeepSeek in CNY with auto_offpeak (0.5x)
+    put_resp = await client.put(
+        "/api/admin/quant/pricing",
+        headers=headers,
+        json={
+            "model_pattern": "deepseek-chat",
+            "display_name": "DeepSeek V3",
+            "currency": "CNY",
+            "input_usd_per_1m": 2.0,
+            "cached_input_usd_per_1m": 0.2,
+            "output_usd_per_1m": 8.0,
+            "pricing_mode": "auto_offpeak",
+            "offpeak_discount_ratio": 0.5,
+            "is_active": True,
+        },
+    )
+    assert put_resp.status_code == 200
+
+    u1 = await register(email="quant_multi@test.local")
+    u1_id = uuid.UUID(u1["user"]["id"])
+
+    # Peak DeepSeek CNY: 1M prompt (0.5M cached -> 0.5M*2 + 0.5M*0.2 = 1.1 CNY), 0.5M output (*8 = 4.0 CNY) => 5.1 CNY
+    # Offpeak DeepSeek CNY: same tokens * 0.5 => 2.55 CNY (savings = 2.55 CNY)
+    # Standard GPT-4o USD: 1M prompt (*2.5 = 2.5 USD), 0.5M output (*10 = 5.0 USD) => 7.5 USD
+    db.add_all(
+        [
+            RunTelemetry(
+                run_id=f"ds-peak-{uuid.uuid4().hex}",
+                user_id=u1_id,
+                model_route="default",
+                model_name="deepseek-chat",
+                status="completed",
+                duration_ms=900,
+                prompt_tokens=1_000_000,
+                cached_tokens=500_000,
+                completion_tokens=500_000,
+                total_tokens=1_500_000,
+                cost_currency="CNY",
+                estimated_cost=5.1,
+                estimated_cost_usd=0.0,
+                created_at=peak_utc,
+            ),
+            RunTelemetry(
+                run_id=f"ds-offpeak-{uuid.uuid4().hex}",
+                user_id=u1_id,
+                model_route="default",
+                model_name="deepseek-chat",
+                status="completed",
+                duration_ms=700,
+                prompt_tokens=1_000_000,
+                cached_tokens=500_000,
+                completion_tokens=500_000,
+                total_tokens=1_500_000,
+                cost_currency="CNY",
+                estimated_cost=2.55,
+                estimated_cost_usd=0.0,
+                created_at=offpeak_utc,
+            ),
+            RunTelemetry(
+                run_id=f"gpt4o-{uuid.uuid4().hex}",
+                user_id=u1_id,
+                model_route="reasoning",
+                model_name="gpt-4o",
+                status="completed",
+                duration_ms=1500,
+                prompt_tokens=1_000_000,
+                cached_tokens=0,
+                completion_tokens=500_000,
+                total_tokens=1_500_000,
+                cost_currency="USD",
+                estimated_cost=7.5,
+                estimated_cost_usd=7.5,
+                created_at=now,
+            ),
+        ]
+    )
+    await db.commit()
+
+    sum_resp = await client.get("/api/admin/quant/summary?days=7", headers=headers)
+    assert sum_resp.status_code == 200
+    fin = sum_resp.json()["finops"]
+    assert fin["total_cost_usd"] == 7.5
+    assert fin["total_cost_cny"] == 7.65
+    assert fin["offpeak_runs"] == 1
+    assert fin["peak_runs"] == 2
+    assert fin["offpeak_savings_cny"] == 2.55
+
+    mt_resp = await client.get("/api/admin/quant/models-tools?days=7", headers=headers)
+    assert mt_resp.status_code == 200
+    mt = mt_resp.json()
+    by_model = {m["model"]: m for m in mt["models"]}
+    ds = by_model["deepseek-chat"]
+    assert ds["currency"] == "CNY"
+    assert ds["pricing_mode"] == "auto_offpeak"
+    assert ds["prompt_tokens"] == 2_000_000
+    assert ds["cached_tokens"] == 1_000_000
+    assert ds["completion_tokens"] == 1_000_000
+    assert ds["cache_hit_rate_pct"] == 50.0
+    assert ds["cost_cny"] == 7.65
+    assert ds["peak_runs"] == 1
+    assert ds["offpeak_runs"] == 1
+    assert ds["offpeak_savings_cny"] == 2.55
+    assert by_model["gpt-4o"]["cost_usd"] == 7.5
+    assert len(mt["daily_models"]) == 7
+
+    export_resp = await client.get("/api/admin/quant/export?days=7&scope=models", headers=headers)
+    assert export_resp.status_code == 200
+    assert "deepseek-chat" in export_resp.text
+    assert "offpeak_savings_cny" in export_resp.text
+
+    ov_resp = await client.get("/api/admin/overview", headers=headers)
+    assert ov_resp.status_code == 200
+    assert ov_resp.json()["cost_today"]["total_cost_usd"] == 7.5
+
+    an_resp = await client.get("/api/admin/analytics?days=7", headers=headers)
+    assert an_resp.status_code == 200
+    an = an_resp.json()
+    assert an["summary"]["total_cost_usd"] == 7.5
+    assert an["summary"]["total_cost_cny"] == 7.65
+    assert len(an["model_breakdown"]) == 2
+
+    slo_resp = await client.get("/api/admin/ops/slo", headers=headers)
+    assert slo_resp.status_code == 200
+    assert slo_resp.json()["slo"]["cost_7d_cny"] == 7.65

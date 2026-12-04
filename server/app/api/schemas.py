@@ -987,6 +987,8 @@ class AdminAnalyticsDayOut(BaseModel):
     runs: int = 0
     new_users: int = 0
     active_users: int = 0
+    cost_usd: float = 0.0
+    cost_cny: float = 0.0
 
 
 class AdminAnalyticsTopUserOut(BaseModel):
@@ -1000,6 +1002,20 @@ class AdminAnalyticsTopUserOut(BaseModel):
     runs: int = 0
 
 
+class AdminAnalyticsModelOut(BaseModel):
+    model: str
+    display_name: str = ""
+    currency: str = "USD"
+    pricing_mode: str = "standard"
+    runs: int = 0
+    prompt_tokens: int = 0
+    cached_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_cny: float = 0.0
+
+
 class AdminAnalyticsOut(BaseModel):
     days: int = 30
     start_day: str
@@ -1007,6 +1023,7 @@ class AdminAnalyticsOut(BaseModel):
     tokens_per_credit: int = 5000
     daily: list[AdminAnalyticsDayOut] = Field(default_factory=list)
     top_users: list[AdminAnalyticsTopUserOut] = Field(default_factory=list)
+    model_breakdown: list[AdminAnalyticsModelOut] = Field(default_factory=list)
     membership_distribution: dict[str, int] = Field(default_factory=dict)
     file_stats: dict[str, int] = Field(default_factory=dict)
     summary: dict[str, int | float] = Field(default_factory=dict)

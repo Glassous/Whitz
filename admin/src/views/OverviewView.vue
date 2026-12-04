@@ -14,7 +14,7 @@ import BaseButton from "../components/ui/BaseButton.vue";
 import BaseModal from "../components/ui/BaseModal.vue";
 import Icon from "../components/ui/Icon.vue";
 
-type ChartTab = "tokens" | "messages" | "users";
+type ChartTab = "tokens" | "cost" | "messages" | "users";
 type DayWindow = 7 | 14 | 30;
 
 const CHART_W = 720;
@@ -53,16 +53,19 @@ let analyticsSeq = 0;
 const stats = computed(() => {
   const o = data.value;
   if (!o) return [];
+  const ct = o.cost_today;
   return [
-    { label: "用户总数", value: o.users.total, hint: `活跃 ${o.users.active}` },
-    { label: "今日消息", value: o.usage_today.messages, hint: `运行 ${o.usage_today.runs} 次` },
-    { label: "今日 Token", value: o.usage_today.tokens, hint: `≈ ${o.credits_today.used} 积分` },
-    { label: "今日积分消耗", value: o.credits_today.used, hint: `1 积分 = ${numberFormat.format(o.credits_today.tokens_per_credit)} tokens` },
-    { label: "付费会员", value: o.membership.plus + o.membership.pro, hint: `Free ${o.membership.free}` },
-    { label: "活跃任务", value: o.conversations.active_runs, hint: `会话 ${o.conversations.total}` },
-    { label: "今日新增用户", value: o.users.new_today, hint: `管理员 ${o.users.admins}` },
-    { label: "近 24h 失败操作", value: o.audit_24h.failures, hint: "审计日志" },
-    { label: "近 24h 严重事件", value: o.audit_24h.critical, hint: "审计日志" },
+    { label: "用户总数", value: o.users.total, display: null as string | null, hint: `活跃 ${o.users.active}` },
+    { label: "今日消息", value: o.usage_today.messages, display: null as string | null, hint: `运行 ${o.usage_today.runs} 次` },
+    { label: "今日 Token", value: o.usage_today.tokens, display: null as string | null, hint: `≈ ${o.credits_today.used} 积分 · 缓存命中 ${ct?.cache_hit_rate_pct ?? 0}%` },
+    { label: "今日美元总价", value: ct?.total_cost_usd ?? 0, display: `$${(ct?.total_cost_usd ?? 0).toFixed(4)}`, hint: `USD 调用 ${ct?.usd_runs ?? 0} 次` },
+    { label: "今日人民币总价", value: ct?.total_cost_cny ?? 0, display: `¥${(ct?.total_cost_cny ?? 0).toFixed(4)}`, hint: `CNY 调用 ${ct?.cny_runs ?? 0} 次` },
+    { label: "今日积分消耗", value: o.credits_today.used, display: null as string | null, hint: `1 积分 = ${numberFormat.format(o.credits_today.tokens_per_credit)} tokens` },
+    { label: "付费会员", value: o.membership.plus + o.membership.pro, display: null as string | null, hint: `Free ${o.membership.free}` },
+    { label: "活跃任务", value: o.conversations.active_runs, display: null as string | null, hint: `会话 ${o.conversations.total}` },
+    { label: "今日新增用户", value: o.users.new_today, display: null as string | null, hint: `管理员 ${o.users.admins}` },
+    { label: "近 24h 失败操作", value: o.audit_24h.failures, display: null as string | null, hint: "审计日志" },
+    { label: "近 24h 严重事件", value: o.audit_24h.critical, display: null as string | null, hint: "审计日志" },
   ];
 });
 
@@ -96,7 +99,8 @@ function formatAxis(val: number): string {
   if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (val >= 10_000) return `${(val / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
   if (Number.isInteger(val)) return numberFormat.format(val);
-  return val.toFixed(1).replace(/\.0$/, "");
+  if (val > 0 && val < 1) return val.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  return val.toFixed(2).replace(/\.?0+$/, "");
 }
 
 function formatDecimal(val: number): string {
@@ -116,6 +120,19 @@ const chartMeta = computed(() => {
       mode: "bar-line" as const,
       primaryColor: "var(--accent)",
       secondaryColor: "#7C6BF0",
+      days,
+    };
+  }
+  if (chartTab.value === "cost") {
+    return {
+      primaryLabel: "美元总价 ($)",
+      secondaryLabel: "人民币总价 (¥)",
+      primaryKey: "cost_usd" as const,
+      secondaryKey: "cost_cny" as const,
+      dualAxis: true,
+      mode: "dual-line" as const,
+      primaryColor: "var(--accent)",
+      secondaryColor: "var(--success)",
       days,
     };
   }
@@ -410,7 +427,7 @@ onMounted(load);
         <div v-for="s in stats" :key="s.label" class="rounded-2xl border border-line bg-canvas p-4">
           <p class="text-[12px] text-fg-muted">{{ s.label }}</p>
           <p class="mt-2 text-[26px] font-semibold leading-none tabular-nums tracking-tight text-fg">
-            {{ fmt(s.value) }}
+            {{ s.display ?? fmt(s.value) }}
           </p>
           <p class="mt-2 text-[11px] text-fg-faint">{{ s.hint }}</p>
         </div>
@@ -428,6 +445,8 @@ onMounted(load);
             </div>
             <div v-if="analytics" class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] tabular-nums text-fg-muted">
               <span>Token <strong class="font-medium text-fg">{{ fmt(analytics.summary.total_tokens ?? 0) }}</strong></span>
+              <span>美元 <strong class="font-medium text-fg">${{ Number(analytics.summary.total_cost_usd ?? 0).toFixed(4) }}</strong></span>
+              <span>人民币 <strong class="font-medium text-fg">¥{{ Number(analytics.summary.total_cost_cny ?? 0).toFixed(4) }}</strong></span>
               <span>积分 <strong class="font-medium text-fg">{{ formatDecimal(analytics.summary.total_credits ?? 0) }}</strong></span>
               <span>消息 <strong class="font-medium text-fg">{{ fmt(analytics.summary.total_messages ?? 0) }}</strong></span>
               <span>运行 <strong class="font-medium text-fg">{{ fmt(analytics.summary.total_runs ?? 0) }}</strong></span>
@@ -441,6 +460,7 @@ onMounted(load);
               <button
                 v-for="tab in ([
                   { key: 'tokens', label: 'Token / 积分' },
+                  { key: 'cost', label: '费用 (USD/CNY)' },
                   { key: 'messages', label: '消息 / 运行' },
                   { key: 'users', label: '新增 / 活跃用户' },
                 ] as const)"
@@ -669,7 +689,13 @@ onMounted(load);
                     <span class="h-1.5 w-1.5 rounded-full" :style="{ backgroundColor: chartMeta.primaryColor }" />
                     {{ chartMeta.primaryLabel }}
                   </span>
-                  <span class="font-medium text-fg">{{ fmt(hoveredPoint.primary) }}</span>
+                  <span class="font-medium text-fg">
+                    {{
+                      chartMeta.primaryKey === "cost_usd"
+                        ? `$${hoveredPoint.primary.toFixed(4)}`
+                        : fmt(hoveredPoint.primary)
+                    }}
+                  </span>
                 </div>
                 <div class="flex items-center justify-between gap-3">
                   <span class="flex items-center gap-1.5 text-fg-muted">
@@ -677,12 +703,73 @@ onMounted(load);
                     {{ chartMeta.secondaryLabel }}
                   </span>
                   <span class="font-medium text-fg">
-                    {{ chartMeta.secondaryKey === "credits" ? formatDecimal(hoveredPoint.secondary) : fmt(hoveredPoint.secondary) }}
+                    {{
+                      chartMeta.secondaryKey === "cost_cny"
+                        ? `¥${hoveredPoint.secondary.toFixed(4)}`
+                        : chartMeta.secondaryKey === "credits"
+                          ? formatDecimal(hoveredPoint.secondary)
+                          : fmt(hoveredPoint.secondary)
+                    }}
                   </span>
                 </div>
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- Per-Model Token & Billing Summary -->
+      <section v-if="analytics?.model_breakdown?.length" class="mt-4 overflow-hidden rounded-2xl border border-line bg-canvas">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <div>
+            <h2 class="text-[13.5px] font-medium text-fg">分模型 Token 与计费概览（近 {{ analytics.days }} 天）</h2>
+            <p class="text-[11.5px] text-fg-faint">含 USD / CNY 双币种独立汇总与缓存命中情况</p>
+          </div>
+          <router-link :to="{ name: 'quant' }" class="text-[12px] font-medium text-accent hover:underline">
+            在量化看板查看完整分模型与分时段明细 →
+          </router-link>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[680px] text-sm">
+            <thead class="bg-surface text-left text-[11px] uppercase tracking-wide text-fg-faint">
+              <tr>
+                <th class="px-4 py-2.5 font-medium">模型</th>
+                <th class="px-4 py-2.5 text-right font-medium">调用</th>
+                <th class="px-4 py-2.5 text-right font-medium">输入 (缓存)</th>
+                <th class="px-4 py-2.5 text-right font-medium">输出</th>
+                <th class="px-4 py-2.5 text-right font-medium">总 Token</th>
+                <th class="px-4 py-2.5 text-right font-medium">美元 ($)</th>
+                <th class="px-4 py-2.5 text-right font-medium">人民币 (¥)</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              <tr v-for="m in analytics.model_breakdown" :key="m.model" class="hover:bg-surface/60">
+                <td class="px-4 py-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium text-fg">{{ m.display_name || m.model }}</span>
+                    <BaseBadge :tone="m.currency === 'CNY' ? 'amber' : 'blue'">{{ m.currency }}</BaseBadge>
+                    <BaseBadge v-if="m.pricing_mode && m.pricing_mode !== 'standard'" tone="green">
+                      {{ m.pricing_mode === "auto_offpeak" ? "自动分时" : "空闲优惠" }}
+                    </BaseBadge>
+                  </div>
+                  <p class="font-mono text-[11px] text-fg-faint">{{ m.model }}</p>
+                </td>
+                <td class="px-4 py-2.5 text-right text-[12px] tabular-nums text-fg-muted">{{ fmt(m.runs) }}</td>
+                <td class="px-4 py-2.5 text-right text-[12px] tabular-nums text-fg-muted">
+                  {{ fmt(m.prompt_tokens) }}
+                  <span v-if="m.cached_tokens > 0" class="text-[11px] text-fg-faint">({{ fmt(m.cached_tokens) }})</span>
+                </td>
+                <td class="px-4 py-2.5 text-right text-[12px] tabular-nums text-fg-muted">{{ fmt(m.completion_tokens) }}</td>
+                <td class="px-4 py-2.5 text-right text-[12px] font-medium tabular-nums text-fg">{{ fmt(m.total_tokens) }}</td>
+                <td class="px-4 py-2.5 text-right text-[12px] tabular-nums" :class="m.cost_usd > 0 ? 'font-medium text-fg' : 'text-fg-faint'">
+                  {{ m.cost_usd > 0 ? `$${m.cost_usd.toFixed(4)}` : "—" }}
+                </td>
+                <td class="px-4 py-2.5 text-right text-[12px] tabular-nums" :class="m.cost_cny > 0 ? 'font-medium text-fg' : 'text-fg-faint'">
+                  {{ m.cost_cny > 0 ? `¥${m.cost_cny.toFixed(4)}` : "—" }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 

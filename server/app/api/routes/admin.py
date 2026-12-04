@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_admin
 from app.api.schemas import (
     AdminAnalyticsDayOut,
+    AdminAnalyticsModelOut,
     AdminAnalyticsOut,
     AdminAnalyticsTopUserOut,
     AdminLedgerItemOut,
@@ -36,11 +37,12 @@ from app.db.models import (
     MemoryEntry,
     Message,
     RefreshToken,
+    RunTelemetry,
     UsageDaily,
     User,
 )
 from app.db.session import detect_pgvector, get_db
-from app.services import audit, membership
+from app.services import audit, membership, model_registry, pricing
 from app.services.agent_client import AgentClient
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -180,6 +182,95 @@ async def overview(db: AsyncSession = Depends(get_db)) -> dict:
             CreditLedger.created_at >= day_start, CreditLedger.kind == "consume"
         )
     )
+
+    custom_rates = await pricing.list_custom_rates(db)
+    try:
+        runtime_models = await model_registry.list_runtime_models(db, include_disabled=True)
+    except Exception:
+        runtime_models = []
+    runtime_model_map = pricing.build_runtime_model_map(runtime_models)
+
+    today_tel = (
+        await db.execute(
+            select(
+                RunTelemetry.model_name,
+                RunTelemetry.model_route,
+                RunTelemetry.prompt_tokens,
+                RunTelemetry.cached_tokens,
+                RunTelemetry.completion_tokens,
+                RunTelemetry.total_tokens,
+                RunTelemetry.estimated_cost,
+                RunTelemetry.cost_currency,
+                RunTelemetry.created_at,
+            ).where(RunTelemetry.created_at >= day_start)
+        )
+    ).all()
+
+    today_usd = 0.0
+    today_cny = 0.0
+    today_usd_runs = 0
+    today_cny_runs = 0
+    today_pt = 0
+    today_cached = 0
+    today_ct = 0
+    today_models: dict[str, dict] = {}
+    for mname, mroute, pt, cached_t, ct, tt, stored_c, stored_cur, created_at in today_tel:
+        bd = pricing.compute_row_billing_breakdown(
+            model_name=mname,
+            model_route=mroute,
+            prompt_tokens=int(pt or 0),
+            cached_tokens=int(cached_t or 0),
+            completion_tokens=int(ct or 0),
+            stored_cost=stored_c,
+            stored_currency=stored_cur,
+            occurred_at=created_at,
+            custom_rates=custom_rates,
+            runtime_model_map=runtime_model_map,
+        )
+        c = float(bd["cost"])
+        cur = str(bd["currency"])
+        r_pt = max(0, int(pt or 0))
+        r_cached = min(r_pt, max(0, int(cached_t or 0)))
+        r_ct = max(0, int(ct or 0))
+        r_tt = max(0, int(tt or 0)) or (r_pt + r_ct)
+        today_pt += r_pt
+        today_cached += r_cached
+        today_ct += r_ct
+        if cur == "CNY":
+            today_cny += c
+            today_cny_runs += 1
+        else:
+            today_usd += c
+            today_usd_runs += 1
+
+        mkey = (mname or "").strip() or f"route:{(mroute or 'auto').strip() or 'auto'}"
+        mb = today_models.setdefault(
+            mkey,
+            {
+                "model": mkey,
+                "display_name": bd["display_name"],
+                "runs": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+                "cost_cny": 0.0,
+            },
+        )
+        mb["runs"] += 1
+        mb["total_tokens"] += r_tt
+        if cur == "CNY":
+            mb["cost_cny"] += c
+        else:
+            mb["cost_usd"] += c
+
+    top_models_today = [
+        {
+            **item,
+            "cost_usd": round(item["cost_usd"], 4),
+            "cost_cny": round(item["cost_cny"], 4),
+        }
+        for item in sorted(today_models.values(), key=lambda x: (-x["total_tokens"], -x["runs"]))[:5]
+    ]
+
     settings = get_settings()
     return {
         "users": {
@@ -194,6 +285,17 @@ async def overview(db: AsyncSession = Depends(get_db)) -> dict:
             "tokens": int(usage_row[1] or 0),
             "runs": int(usage_row[2] or 0),
         },
+        "cost_today": {
+            "total_cost_usd": round(today_usd, 4),
+            "total_cost_cny": round(today_cny, 4),
+            "usd_runs": today_usd_runs,
+            "cny_runs": today_cny_runs,
+            "prompt_tokens": today_pt,
+            "cached_tokens": today_cached,
+            "completion_tokens": today_ct,
+            "cache_hit_rate_pct": round((today_cached / today_pt) * 100, 1) if today_pt > 0 else 0.0,
+        },
+        "top_models_today": top_models_today,
         "conversations": {
             "total": await count(select(Conversation)),
             "active_runs": await count(select(Conversation).where(Conversation.active_run_id.is_not(None))),
@@ -275,6 +377,85 @@ async def _query_analytics_daily(
     )
     consumed_by_day = {day: int(tokens or 0) for day, tokens in credit_rows}
 
+    custom_rates = await pricing.list_custom_rates(db)
+    try:
+        runtime_models = await model_registry.list_runtime_models(db, include_disabled=True)
+    except Exception:
+        runtime_models = []
+    runtime_model_map = pricing.build_runtime_model_map(runtime_models)
+
+    tel_rows = (
+        await db.execute(
+            select(
+                RunTelemetry.model_name,
+                RunTelemetry.model_route,
+                RunTelemetry.prompt_tokens,
+                RunTelemetry.cached_tokens,
+                RunTelemetry.completion_tokens,
+                RunTelemetry.total_tokens,
+                RunTelemetry.estimated_cost,
+                RunTelemetry.cost_currency,
+                RunTelemetry.created_at,
+            ).where(RunTelemetry.created_at >= window_start, RunTelemetry.created_at < window_end)
+        )
+    ).all()
+
+    cost_by_day: dict[Any, dict[str, float]] = {}
+    model_buckets: dict[str, dict] = {}
+    for mname, mroute, pt, cached_t, ct, tt, stored_c, stored_cur, created_at in tel_rows:
+        bd = pricing.compute_row_billing_breakdown(
+            model_name=mname,
+            model_route=mroute,
+            prompt_tokens=int(pt or 0),
+            cached_tokens=int(cached_t or 0),
+            completion_tokens=int(ct or 0),
+            stored_cost=stored_c,
+            stored_currency=stored_cur,
+            occurred_at=created_at,
+            custom_rates=custom_rates,
+            runtime_model_map=runtime_model_map,
+        )
+        c = float(bd["cost"])
+        cur = str(bd["currency"])
+        if created_at is not None:
+            d_key = created_at.astimezone(timezone.utc).date() if created_at.tzinfo else created_at.date()
+            dc = cost_by_day.setdefault(d_key, {"usd": 0.0, "cny": 0.0})
+            if cur == "CNY":
+                dc["cny"] += c
+            else:
+                dc["usd"] += c
+
+        mkey = (mname or "").strip() or f"route:{(mroute or 'auto').strip() or 'auto'}"
+        mb = model_buckets.setdefault(
+            mkey,
+            {
+                "model": mkey,
+                "display_name": bd["display_name"],
+                "currency": cur,
+                "pricing_mode": bd["pricing_mode"],
+                "runs": 0,
+                "prompt_tokens": 0,
+                "cached_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+                "cost_cny": 0.0,
+            },
+        )
+        r_pt = max(0, int(pt or 0))
+        r_cached = min(r_pt, max(0, int(cached_t or 0)))
+        r_ct = max(0, int(ct or 0))
+        r_tt = max(0, int(tt or 0)) or (r_pt + r_ct)
+        mb["runs"] += 1
+        mb["prompt_tokens"] += r_pt
+        mb["cached_tokens"] += r_cached
+        mb["completion_tokens"] += r_ct
+        mb["total_tokens"] += r_tt
+        if cur == "CNY":
+            mb["cost_cny"] += c
+        else:
+            mb["cost_usd"] += c
+
     daily: list[AdminAnalyticsDayOut] = []
     total_consumed_tokens = 0
     for offset in range(days):
@@ -282,6 +463,7 @@ async def _query_analytics_daily(
         msgs, tokens, runs, active = usage_by_day.get(day, (0, 0, 0, 0))
         consumed_tokens = consumed_by_day.get(day, 0)
         total_consumed_tokens += consumed_tokens
+        dc = cost_by_day.get(day, {})
         daily.append(
             AdminAnalyticsDayOut(
                 day=day.isoformat(),
@@ -291,8 +473,27 @@ async def _query_analytics_daily(
                 runs=runs,
                 new_users=new_users_by_day.get(day, 0),
                 active_users=active,
+                cost_usd=round(float(dc.get("usd", 0.0)), 4),
+                cost_cny=round(float(dc.get("cny", 0.0)), 4),
             )
         )
+
+    model_breakdown = [
+        AdminAnalyticsModelOut(
+            model=b["model"],
+            display_name=b["display_name"],
+            currency=b["currency"],
+            pricing_mode=b["pricing_mode"],
+            runs=b["runs"],
+            prompt_tokens=b["prompt_tokens"],
+            cached_tokens=b["cached_tokens"],
+            completion_tokens=b["completion_tokens"],
+            total_tokens=b["total_tokens"],
+            cost_usd=round(b["cost_usd"], 4),
+            cost_cny=round(b["cost_cny"], 4),
+        )
+        for b in sorted(model_buckets.values(), key=lambda x: (-x["total_tokens"], -x["runs"]))[:10]
+    ]
 
     window_active_users = int(
         await db.scalar(
@@ -304,7 +505,7 @@ async def _query_analytics_daily(
         )
         or 0
     )
-    return daily, total_consumed_tokens, window_active_users
+    return daily, total_consumed_tokens, window_active_users, model_breakdown
 
 
 async def _query_top_users(
@@ -421,7 +622,7 @@ async def analytics(
     tpc = max(1, int(get_settings().tokens_per_credit))
 
     membership_distribution = await _membership_distribution(db)
-    daily, total_consumed_tokens, window_active_users = await _query_analytics_daily(
+    daily, total_consumed_tokens, window_active_users, model_breakdown = await _query_analytics_daily(
         db, start_day, end_day, days, tpc
     )
     top_users = await _query_top_users(db, start_day, end_day, tpc)
@@ -434,6 +635,8 @@ async def analytics(
         "total_runs": sum(item.runs for item in daily),
         "total_new_users": sum(item.new_users for item in daily),
         "active_users": window_active_users,
+        "total_cost_usd": round(sum(item.cost_usd for item in daily), 4),
+        "total_cost_cny": round(sum(item.cost_cny for item in daily), 4),
     }
 
     return AdminAnalyticsOut(
@@ -443,6 +646,7 @@ async def analytics(
         tokens_per_credit=tpc,
         daily=daily,
         top_users=top_users,
+        model_breakdown=model_breakdown,
         membership_distribution=membership_distribution,
         file_stats=file_stats,
         summary=summary,

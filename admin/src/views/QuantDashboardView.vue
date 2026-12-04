@@ -15,10 +15,15 @@ import BaseButton from "../components/ui/BaseButton.vue";
 import BaseInput from "../components/ui/BaseInput.vue";
 import BaseModal from "../components/ui/BaseModal.vue";
 import Icon from "../components/ui/Icon.vue";
+import ModelIcon from "../components/common/ModelIcon.vue";
 
 type DayWindow = 7 | 14 | 30;
+type QuantChartMode = "latency" | "cost" | "tokens";
+type ModelSortKey = "tokens" | "cost" | "runs";
 
 const days = ref<DayWindow>(14);
+const chartMode = ref<QuantChartMode>("latency");
+const modelSort = ref<ModelSortKey>("tokens");
 const summary = ref<QuantSummary | null>(null);
 const modelsTools = ref<QuantModelsTools | null>(null);
 const retention = ref<QuantRetention | null>(null);
@@ -102,11 +107,12 @@ async function triggerEval(dataset: "baseline" | "golden") {
   }
 }
 
-async function exportCsv() {
+async function exportCsv(scope: "daily" | "models" = "daily") {
   exporting.value = true;
   try {
-    await api.download(`/admin/quant/export?days=${days.value}`, `whitz-quant-${days.value}d.csv`);
-    showToast("量化日报 CSV 已导出");
+    const filename = scope === "models" ? `whitz-models-${days.value}d.csv` : `whitz-quant-${days.value}d.csv`;
+    await api.download(`/admin/quant/export?days=${days.value}&scope=${scope}`, filename);
+    showToast(scope === "models" ? "分模型 Token 与计费 CSV 已导出" : "量化日报 CSV 已导出");
   } catch (err) {
     error.value = readableError(err);
   } finally {
@@ -217,6 +223,75 @@ const latencyChart = computed(() => {
   return { rows, p50Points, p95Points, ticks, xFor, yFor };
 });
 
+const costChart = computed(() => {
+  const rows = summary.value?.daily_latency ?? [];
+  const maxUsd = Math.max(0.01, ...rows.map((r) => Number(r.cost_usd || 0)));
+  const maxCny = Math.max(0.01, ...rows.map((r) => Number(r.cost_cny || 0)));
+  const n = Math.max(1, rows.length);
+  const xFor = (i: number) => (n === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (i / (n - 1)) * PLOT_W);
+  const yUsd = (v: number) => PAD_T + PLOT_H - (v / maxUsd) * PLOT_H;
+  const yCny = (v: number) => PAD_T + PLOT_H - (v / maxCny) * PLOT_H;
+
+  const usdPoints = rows.map((r, i) => `${xFor(i).toFixed(1)},${yUsd(Number(r.cost_usd || 0)).toFixed(1)}`).join(" ");
+  const cnyPoints = rows.map((r, i) => `${xFor(i).toFixed(1)},${yCny(Number(r.cost_cny || 0)).toFixed(1)}`).join(" ");
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+    y: PAD_T + PLOT_H * (1 - t),
+    usdLabel: `$${(maxUsd * t).toFixed(2)}`,
+    cnyLabel: `¥${(maxCny * t).toFixed(2)}`,
+  }));
+
+  return { rows, usdPoints, cnyPoints, ticks, xFor, yUsd, yCny };
+});
+
+const tokenChart = computed(() => {
+  const rows = summary.value?.daily_latency ?? [];
+  const maxTok = Math.max(100, ...rows.map((r) => Number(r.tokens || 0)));
+  const n = Math.max(1, rows.length);
+  const xFor = (i: number) => (n === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (i / (n - 1)) * PLOT_W);
+  const yFor = (v: number) => PAD_T + PLOT_H - (v / maxTok) * PLOT_H;
+
+  const totalPoints = rows.map((r, i) => `${xFor(i).toFixed(1)},${yFor(Number(r.tokens || 0)).toFixed(1)}`).join(" ");
+  const cachedPoints = rows
+    .map((r, i) => `${xFor(i).toFixed(1)},${yFor(Number(r.cached_tokens || 0)).toFixed(1)}`)
+    .join(" ");
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+    y: PAD_T + PLOT_H * (1 - t),
+    label: formatCompactTokens(Math.round(maxTok * t)),
+  }));
+
+  return { rows, totalPoints, cachedPoints, ticks, xFor, yFor };
+});
+
+const sortedModels = computed(() => {
+  const list = [...(modelsTools.value?.models ?? [])];
+  if (modelSort.value === "cost") {
+    return list.sort((a, b) => {
+      const sa = Number(a.cost_usd || 0) * 7.2 + Number(a.cost_cny || 0);
+      const sb = Number(b.cost_usd || 0) * 7.2 + Number(b.cost_cny || 0);
+      return sb - sa || b.total_tokens - a.total_tokens;
+    });
+  }
+  if (modelSort.value === "runs") {
+    return list.sort((a, b) => b.runs - a.runs || b.total_tokens - a.total_tokens);
+  }
+  return list.sort((a, b) => b.total_tokens - a.total_tokens || b.runs - a.runs);
+});
+
+function formatCompactTokens(v: number | null | undefined): string {
+  const n = Number(v || 0);
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  return numberFormat.format(n);
+}
+
+function pricingModeLabel(mode: string | undefined): string {
+  if (mode === "auto_offpeak") return "DeepSeek 自动分时";
+  if (mode === "offpeak") return "强制空闲";
+  return "标准全天";
+}
+
 function fmtMs(v: number | null | undefined): string {
   if (v === null || v === undefined) return "—";
   return `${Math.round(v)} ms`;
@@ -274,7 +349,8 @@ onMounted(() => {
           </button>
         </div>
         <BaseButton variant="secondary" size="sm" @click="openPricingModal">模型单价</BaseButton>
-        <BaseButton variant="secondary" size="sm" :loading="exporting" @click="exportCsv">导出 CSV</BaseButton>
+        <BaseButton variant="secondary" size="sm" :loading="exporting" @click="exportCsv('daily')">导出日报 CSV</BaseButton>
+        <BaseButton variant="secondary" size="sm" :loading="exporting" @click="exportCsv('models')">导出分模型 CSV</BaseButton>
         <BaseButton variant="secondary" size="sm" :loading="loading" @click="loadAll">
           <Icon name="refresh" :size="14" />
           刷新
@@ -290,7 +366,7 @@ onMounted(() => {
     </div>
 
     <!-- 核心量化 & FinOps KPI -->
-    <div v-if="summary" class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+    <div v-if="summary" class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-9">
       <div class="rounded-2xl border border-line bg-surface p-4">
         <p class="text-[12px] text-fg-muted">P50 / TTFT</p>
         <p class="mt-1 text-lg font-semibold text-fg">{{ fmtMs(summary.latency.p50_ms) }}</p>
@@ -309,15 +385,30 @@ onMounted(() => {
         </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
-        <p class="text-[12px] text-fg-muted">窗口总成本（分账户）</p>
-        <p class="mt-1 text-base font-semibold text-fg tabular-nums">
+        <p class="text-[12px] text-fg-muted">美元总价 (USD)</p>
+        <p class="mt-1 text-lg font-semibold text-fg tabular-nums">
           {{ fmtUsd(summary.finops?.total_cost_usd, 3) }}
-          <span class="mx-1 text-fg-faint">·</span>
+        </p>
+        <p class="mt-0.5 text-[11px] text-fg-faint tabular-nums">
+          {{ summary.finops?.usd_runs ?? 0 }} 次 · 均 {{ fmtUsd(summary.finops?.avg_cost_per_run_usd, 4) }}
+        </p>
+      </div>
+      <div class="rounded-2xl border border-line bg-surface p-4">
+        <p class="text-[12px] text-fg-muted">人民币总价 (CNY)</p>
+        <p class="mt-1 text-lg font-semibold text-fg tabular-nums">
           {{ fmtCny(summary.finops?.total_cost_cny, 3) }}
         </p>
         <p class="mt-0.5 text-[11px] text-fg-faint tabular-nums">
-          USD {{ summary.finops?.usd_runs ?? 0 }}次 ({{ fmtUsd(summary.finops?.avg_cost_per_run_usd, 4) }}) ·
-          CNY {{ summary.finops?.cny_runs ?? 0 }}次 ({{ fmtCny(summary.finops?.avg_cost_per_run_cny, 4) }})
+          {{ summary.finops?.cny_runs ?? 0 }} 次 · 均 {{ fmtCny(summary.finops?.avg_cost_per_run_cny, 4) }}
+        </p>
+      </div>
+      <div class="rounded-2xl border border-line bg-surface p-4">
+        <p class="text-[12px] text-fg-muted">分时段节省 &amp; 缓存</p>
+        <p class="mt-1 text-base font-semibold text-success tabular-nums">
+          {{ fmtDualCost(summary.finops?.offpeak_savings_usd, summary.finops?.offpeak_savings_cny, 3) }}
+        </p>
+        <p class="mt-0.5 text-[11px] text-fg-faint tabular-nums">
+          空闲 {{ summary.finops?.offpeak_share_pct ?? 0 }}% · 缓存 {{ summary.runs.cache_hit_rate_pct ?? 0 }}%
         </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
@@ -339,11 +430,6 @@ onMounted(() => {
         </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
-        <p class="text-[12px] text-fg-muted">重生成率</p>
-        <p class="mt-1 text-lg font-semibold text-fg">{{ summary.quality?.regenerate_rate_pct ?? 0 }}%</p>
-        <p class="mt-0.5 text-[11px] text-fg-faint">工具误率 {{ summary.quality?.tool_error_rate_pct ?? 0 }}%</p>
-      </div>
-      <div class="rounded-2xl border border-line bg-surface p-4">
         <p class="text-[12px] text-fg-muted">DAU / MAU 粘性</p>
         <p class="mt-1 text-lg font-semibold text-fg">
           {{ retention?.stickiness ? `${retention.stickiness.dau_mau_pct}%` : "—" }}
@@ -354,17 +440,52 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- P50 / P95 延迟趋势图 + 路由分布 -->
+    <!-- 每日延迟 / 双币种费用 / Token 趋势图 + 路由分布 -->
     <div class="grid gap-4 lg:grid-cols-3">
       <div class="rounded-2xl border border-line bg-surface p-5 lg:col-span-2">
-        <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-[14px] font-semibold text-fg">每日响应延迟分位趋势 (P50 vs P95)</h2>
-          <div class="flex items-center gap-3 text-[11.5px] text-fg-muted">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-[14px] font-semibold text-fg">
+              {{
+                chartMode === "latency"
+                  ? "每日响应延迟分位趋势 (P50 vs P95)"
+                  : chartMode === "cost"
+                    ? "每日双币种费用趋势 (USD & CNY)"
+                    : "每日 Token 与缓存命中趋势"
+              }}
+            </h2>
+            <div class="inline-flex rounded-lg border border-line bg-canvas p-0.5 text-[11.5px]">
+              <button
+                v-for="tab in ([
+                  { key: 'latency', label: '延迟' },
+                  { key: 'cost', label: '双币种费用' },
+                  { key: 'tokens', label: 'Token' },
+                ] as const)"
+                :key="tab.key"
+                type="button"
+                class="rounded-md px-2 py-0.5 font-medium transition-colors"
+                :class="chartMode === tab.key ? 'bg-active text-fg' : 'text-fg-muted hover:text-fg'"
+                @click="chartMode = tab.key"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+          </div>
+          <div v-if="chartMode === 'latency'" class="flex items-center gap-3 text-[11.5px] text-fg-muted">
             <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-accent" /> P50</span>
             <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-[#7C6BF0]" /> P95</span>
           </div>
+          <div v-else-if="chartMode === 'cost'" class="flex items-center gap-3 text-[11.5px] text-fg-muted">
+            <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-accent" /> USD ($)</span>
+            <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-success" /> CNY (¥)</span>
+          </div>
+          <div v-else class="flex items-center gap-3 text-[11.5px] text-fg-muted">
+            <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-accent" /> 总 Token</span>
+            <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-success" /> 缓存命中</span>
+          </div>
         </div>
-        <svg :viewBox="`0 0 ${CHART_W} ${CHART_H}`" class="w-full overflow-visible">
+
+        <svg v-if="chartMode === 'latency'" :viewBox="`0 0 ${CHART_W} ${CHART_H}`" class="w-full overflow-visible">
           <g v-for="t in latencyChart.ticks" :key="t.label">
             <line :x1="PAD_L" :x2="CHART_W - PAD_R" :y1="t.y" :y2="t.y" stroke="currentColor" class="text-line" stroke-dasharray="3 3" />
             <text :x="PAD_L - 6" :y="t.y + 3" text-anchor="end" class="fill-fg-faint text-[10px]">{{ t.label }}</text>
@@ -420,11 +541,129 @@ onMounted(() => {
             </text>
           </g>
         </svg>
-        <div v-if="hoverIdx !== null && latencyChart.rows[hoverIdx]" class="mt-1 text-[12px] text-fg-muted">
+
+        <svg v-else-if="chartMode === 'cost'" :viewBox="`0 0 ${CHART_W} ${CHART_H}`" class="w-full overflow-visible">
+          <g v-for="t in costChart.ticks" :key="t.y">
+            <line :x1="PAD_L" :x2="CHART_W - PAD_R" :y1="t.y" :y2="t.y" stroke="currentColor" class="text-line" stroke-dasharray="3 3" />
+            <text :x="PAD_L - 6" :y="t.y + 3" text-anchor="end" class="fill-fg-faint text-[10px]">{{ t.usdLabel }}</text>
+            <text :x="CHART_W - PAD_R + 4" :y="t.y + 3" text-anchor="start" class="fill-fg-faint text-[10px]">{{ t.cnyLabel }}</text>
+          </g>
+          <polyline
+            v-if="costChart.usdPoints"
+            fill="none"
+            stroke="var(--accent)"
+            stroke-width="2"
+            stroke-linejoin="round"
+            :points="costChart.usdPoints"
+          />
+          <polyline
+            v-if="costChart.cnyPoints"
+            fill="none"
+            stroke="var(--success)"
+            stroke-width="2"
+            stroke-linejoin="round"
+            :points="costChart.cnyPoints"
+          />
+          <g v-for="(r, i) in costChart.rows" :key="r.day">
+            <rect
+              :x="costChart.xFor(i) - 10"
+              :y="PAD_T"
+              width="20"
+              :height="PLOT_H"
+              fill="transparent"
+              @mouseenter="hoverIdx = i"
+              @mouseleave="hoverIdx = null"
+            />
+            <circle
+              v-if="hoverIdx === i"
+              :cx="costChart.xFor(i)"
+              :cy="costChart.yUsd(Number(r.cost_usd || 0))"
+              r="3.5"
+              fill="var(--accent)"
+            />
+            <circle
+              v-if="hoverIdx === i"
+              :cx="costChart.xFor(i)"
+              :cy="costChart.yCny(Number(r.cost_cny || 0))"
+              r="3.5"
+              fill="var(--success)"
+            />
+            <text
+              v-if="i === 0 || i === costChart.rows.length - 1 || i % Math.ceil(costChart.rows.length / 5) === 0"
+              :x="costChart.xFor(i)"
+              :y="CHART_H - 6"
+              text-anchor="middle"
+              class="fill-fg-faint text-[10px]"
+            >
+              {{ r.day.slice(5) }}
+            </text>
+          </g>
+        </svg>
+
+        <svg v-else :viewBox="`0 0 ${CHART_W} ${CHART_H}`" class="w-full overflow-visible">
+          <g v-for="t in tokenChart.ticks" :key="t.label">
+            <line :x1="PAD_L" :x2="CHART_W - PAD_R" :y1="t.y" :y2="t.y" stroke="currentColor" class="text-line" stroke-dasharray="3 3" />
+            <text :x="PAD_L - 6" :y="t.y + 3" text-anchor="end" class="fill-fg-faint text-[10px]">{{ t.label }}</text>
+          </g>
+          <polyline
+            v-if="tokenChart.totalPoints"
+            fill="none"
+            stroke="var(--accent)"
+            stroke-width="2"
+            stroke-linejoin="round"
+            :points="tokenChart.totalPoints"
+          />
+          <polyline
+            v-if="tokenChart.cachedPoints"
+            fill="none"
+            stroke="var(--success)"
+            stroke-width="2"
+            stroke-dasharray="4 3"
+            stroke-linejoin="round"
+            :points="tokenChart.cachedPoints"
+          />
+          <g v-for="(r, i) in tokenChart.rows" :key="r.day">
+            <rect
+              :x="tokenChart.xFor(i) - 10"
+              :y="PAD_T"
+              width="20"
+              :height="PLOT_H"
+              fill="transparent"
+              @mouseenter="hoverIdx = i"
+              @mouseleave="hoverIdx = null"
+            />
+            <circle
+              v-if="hoverIdx === i"
+              :cx="tokenChart.xFor(i)"
+              :cy="tokenChart.yFor(Number(r.tokens || 0))"
+              r="3.5"
+              fill="var(--accent)"
+            />
+            <circle
+              v-if="hoverIdx === i"
+              :cx="tokenChart.xFor(i)"
+              :cy="tokenChart.yFor(Number(r.cached_tokens || 0))"
+              r="3.5"
+              fill="var(--success)"
+            />
+            <text
+              v-if="i === 0 || i === tokenChart.rows.length - 1 || i % Math.ceil(tokenChart.rows.length / 5) === 0"
+              :x="tokenChart.xFor(i)"
+              :y="CHART_H - 6"
+              text-anchor="middle"
+              class="fill-fg-faint text-[10px]"
+            >
+              {{ r.day.slice(5) }}
+            </text>
+          </g>
+        </svg>
+
+        <div v-if="hoverIdx !== null && latencyChart.rows[hoverIdx]" class="mt-1 text-[12px] text-fg-muted tabular-nums">
           {{ latencyChart.rows[hoverIdx].day }} · 运行 {{ latencyChart.rows[hoverIdx].runs }} 次 ·
-          P50: {{ fmtMs(latencyChart.rows[hoverIdx].p50_ms) }} ·
-          P95: {{ fmtMs(latencyChart.rows[hoverIdx].p95_ms) }} ·
-          成本: {{ fmtDualCost(latencyChart.rows[hoverIdx].cost_usd, latencyChart.rows[hoverIdx].cost_cny, 4) }}
+          Token {{ formatCompactTokens(latencyChart.rows[hoverIdx].tokens) }}
+          (缓存 {{ formatCompactTokens(latencyChart.rows[hoverIdx].cached_tokens) }}) ·
+          P50 {{ fmtMs(latencyChart.rows[hoverIdx].p50_ms) }} / P95 {{ fmtMs(latencyChart.rows[hoverIdx].p95_ms) }} ·
+          {{ fmtUsd(latencyChart.rows[hoverIdx].cost_usd, 4) }} / {{ fmtCny(latencyChart.rows[hoverIdx].cost_cny, 4) }}
         </div>
       </div>
 
@@ -461,6 +700,128 @@ onMounted(() => {
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- 分模型 Token 与多币种/分时段计费明细 -->
+    <div class="rounded-2xl border border-line bg-surface p-5">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-[14px] font-semibold text-fg">分模型 Token 与计费明细</h2>
+          <p class="text-[12px] text-fg-muted">
+            按模型拆分输入 / 缓存命中 / 输出 Token、USD 与 CNY 账单、以及 DeepSeek 分时段高低谷调用与折扣节省
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="inline-flex rounded-lg border border-line bg-canvas p-0.5 text-[11.5px]">
+            <button
+              v-for="sk in ([
+                { key: 'tokens', label: '按 Token' },
+                { key: 'cost', label: '按费用' },
+                { key: 'runs', label: '按次数' },
+              ] as const)"
+              :key="sk.key"
+              type="button"
+              class="rounded-md px-2 py-0.5 font-medium transition-colors"
+              :class="modelSort === sk.key ? 'bg-active text-fg' : 'text-fg-muted hover:text-fg'"
+              @click="modelSort = sk.key"
+            >
+              {{ sk.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="!sortedModels.length" class="py-8 text-center text-[13px] text-fg-faint">
+        当前时间窗口暂无模型调用遥测
+      </div>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full min-w-[920px] text-left text-[12.5px]">
+          <thead>
+            <tr class="border-b border-line text-fg-muted">
+              <th class="pb-2.5 font-medium">模型 / 计费机制</th>
+              <th class="pb-2.5 text-right font-medium">调用 / 成功率</th>
+              <th class="pb-2.5 text-right font-medium">输入 (含缓存)</th>
+              <th class="pb-2.5 text-right font-medium">输出</th>
+              <th class="pb-2.5 text-right font-medium">总 Token (占比)</th>
+              <th class="pb-2.5 text-right font-medium">美元计费</th>
+              <th class="pb-2.5 text-right font-medium">人民币计费</th>
+              <th class="pb-2.5 text-right font-medium">分时段 (高/低谷 · 节省)</th>
+              <th class="pb-2.5 text-right font-medium">延迟 (Avg/P95)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            <tr v-for="m in sortedModels" :key="m.model" class="hover:bg-canvas/50">
+              <td class="py-2.5 pr-3">
+                <div class="flex items-center gap-2.5">
+                  <ModelIcon :name="m.icon || m.model" :size="20" class="shrink-0" />
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="font-medium text-fg">{{ m.display_name || m.model }}</span>
+                      <BaseBadge :tone="m.currency === 'CNY' ? 'amber' : 'blue'">
+                        {{ m.currency || "USD" }}
+                      </BaseBadge>
+                      <BaseBadge v-if="m.pricing_mode && m.pricing_mode !== 'standard'" tone="green">
+                        {{ pricingModeLabel(m.pricing_mode) }}
+                      </BaseBadge>
+                    </div>
+                    <p class="truncate font-mono text-[11px] text-fg-faint">{{ m.model }}</p>
+                  </div>
+                </div>
+              </td>
+              <td class="py-2.5 text-right tabular-nums">
+                <span class="font-medium text-fg">{{ numberFormat.format(m.runs) }}</span>
+                <span class="block text-[11px] text-fg-faint">{{ m.success_rate_pct ?? 100 }}%</span>
+              </td>
+              <td class="py-2.5 text-right tabular-nums">
+                <span class="text-fg">{{ formatCompactTokens(m.prompt_tokens) }}</span>
+                <span class="block text-[11px] text-fg-faint">
+                  缓存 {{ formatCompactTokens(m.cached_tokens) }} ({{ m.cache_hit_rate_pct ?? 0 }}%)
+                </span>
+              </td>
+              <td class="py-2.5 text-right tabular-nums text-fg-muted">
+                {{ formatCompactTokens(m.completion_tokens) }}
+              </td>
+              <td class="py-2.5 text-right tabular-nums">
+                <span class="font-medium text-fg">{{ formatCompactTokens(m.total_tokens) }}</span>
+                <span class="ml-1 text-[11px] text-fg-faint">{{ m.token_share_pct ?? 0 }}%</span>
+                <div class="mt-1 ml-auto h-1 w-20 overflow-hidden rounded-full bg-hover">
+                  <div class="h-full rounded-full bg-accent" :style="{ width: `${Math.min(100, m.token_share_pct ?? 0)}%` }" />
+                </div>
+              </td>
+              <td class="py-2.5 text-right tabular-nums">
+                <span :class="(m.cost_usd ?? 0) > 0 ? 'font-medium text-fg' : 'text-fg-faint'">
+                  {{ (m.cost_usd ?? 0) > 0 ? fmtUsd(m.cost_usd, 4) : "—" }}
+                </span>
+                <span v-if="(m.avg_cost_per_run_usd ?? 0) > 0" class="block text-[11px] text-fg-faint">
+                  均 {{ fmtUsd(m.avg_cost_per_run_usd, 4) }}
+                </span>
+              </td>
+              <td class="py-2.5 text-right tabular-nums">
+                <span :class="(m.cost_cny ?? 0) > 0 ? 'font-medium text-fg' : 'text-fg-faint'">
+                  {{ (m.cost_cny ?? 0) > 0 ? fmtCny(m.cost_cny, 4) : "—" }}
+                </span>
+                <span v-if="(m.avg_cost_per_run_cny ?? 0) > 0" class="block text-[11px] text-fg-faint">
+                  均 {{ fmtCny(m.avg_cost_per_run_cny, 4) }}
+                </span>
+              </td>
+              <td class="py-2.5 text-right tabular-nums">
+                <span class="text-fg-muted">{{ m.peak_runs ?? 0 }} / {{ m.offpeak_runs ?? 0 }}</span>
+                <span
+                  v-if="(m.offpeak_savings_usd ?? 0) > 0 || (m.offpeak_savings_cny ?? 0) > 0"
+                  class="block text-[11px] text-success"
+                >
+                  省 {{ fmtDualCost(m.offpeak_savings_usd, m.offpeak_savings_cny, 4) }}
+                </span>
+                <span v-else class="block text-[11px] text-fg-faint">无分时折扣</span>
+              </td>
+              <td class="py-2.5 text-right tabular-nums text-fg-muted">
+                <span>{{ fmtMs(m.avg_ms) }}</span>
+                <span class="block text-[11px] text-fg-faint">P95 {{ fmtMs(m.p95_ms) }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
 

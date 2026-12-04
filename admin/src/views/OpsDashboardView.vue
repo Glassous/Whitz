@@ -535,8 +535,12 @@ onBeforeUnmount(() => {
           </div>
           <div class="rounded-xl border border-line bg-canvas p-3">
             <p class="text-[11px] text-fg-faint">1h / 24h 模型开销</p>
-            <p class="mt-1 text-lg font-semibold text-fg">${{ inspection.slo.cost_1h_usd.toFixed(3) }}</p>
-            <p class="text-[10.5px] text-fg-faint">24h: ${{ inspection.slo.cost_24h_usd.toFixed(3) }}</p>
+            <p class="mt-1 text-base font-semibold tabular-nums text-fg">
+              ${{ inspection.slo.cost_1h_usd.toFixed(3) }} · ¥{{ (inspection.slo.cost_1h_cny ?? 0).toFixed(3) }}
+            </p>
+            <p class="text-[10.5px] tabular-nums text-fg-faint">
+              24h: ${{ inspection.slo.cost_24h_usd.toFixed(3) }} · ¥{{ (inspection.slo.cost_24h_cny ?? 0).toFixed(3) }}
+            </p>
           </div>
         </div>
       </div>

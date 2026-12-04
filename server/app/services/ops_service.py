@@ -224,6 +224,10 @@ async def compute_slo_and_anomalies(db: AsyncSession) -> dict[str, Any]:
                     func.coalesce(func.sum(case((RunTelemetry.status == "failed", 1), else_=0)), 0),
                     func.coalesce(func.sum(RunTelemetry.estimated_cost_usd), 0.0),
                     func.coalesce(func.sum(RunTelemetry.total_tokens), 0),
+                    func.coalesce(
+                        func.sum(case((RunTelemetry.cost_currency == "CNY", RunTelemetry.estimated_cost), else_=0.0)),
+                        0.0,
+                    ),
                 ).where(RunTelemetry.created_at >= since)
             )
         ).one()
@@ -231,6 +235,7 @@ async def compute_slo_and_anomalies(db: AsyncSession) -> dict[str, Any]:
         failed = int(row[1] or 0)
         cost_usd = round(float(row[2] or 0.0), 4)
         tokens = int(row[3] or 0)
+        cost_cny = round(float(row[4] or 0.0), 4)
         err_rate = (failed / total) if total > 0 else 0.0
         pct = (
             await db.execute(
@@ -253,6 +258,7 @@ async def compute_slo_and_anomalies(db: AsyncSession) -> dict[str, Any]:
             "p95_ms": p95_ms,
             "ttft_p95_ms": ttft_p95_ms,
             "cost_usd": cost_usd,
+            "cost_cny": cost_cny,
             "tokens": tokens,
         }
 
@@ -349,6 +355,10 @@ async def compute_slo_and_anomalies(db: AsyncSession) -> dict[str, Any]:
             "burn_rate_24h": burn_rate_24h,
             "cost_1h_usd": w1h["cost_usd"],
             "cost_24h_usd": w24h["cost_usd"],
+            "cost_1h_cny": w1h["cost_cny"],
+            "cost_24h_cny": w24h["cost_cny"],
+            "cost_7d_usd": w7d["cost_usd"],
+            "cost_7d_cny": w7d["cost_cny"],
             "status": slo_status,
         },
         "anomalies": anomalies,

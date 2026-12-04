@@ -169,6 +169,24 @@ export interface AuditLogList {
 export interface Overview {
   users: { total: number; active: number; admins: number; new_today: number };
   usage_today: { day: string; messages: number; tokens: number; runs: number };
+  cost_today?: {
+    total_cost_usd: number;
+    total_cost_cny: number;
+    usd_runs: number;
+    cny_runs: number;
+    prompt_tokens: number;
+    cached_tokens: number;
+    completion_tokens: number;
+    cache_hit_rate_pct: number;
+  };
+  top_models_today?: Array<{
+    model: string;
+    display_name: string;
+    runs: number;
+    total_tokens: number;
+    cost_usd: number;
+    cost_cny: number;
+  }>;
   conversations: { total: number; active_runs: number };
   audit_24h: { failures: number; critical: number };
   membership: Record<MembershipTier, number>;
@@ -189,6 +207,22 @@ export interface AdminAnalyticsDay {
   runs: number;
   new_users: number;
   active_users: number;
+  cost_usd?: number;
+  cost_cny?: number;
+}
+
+export interface AdminAnalyticsModel {
+  model: string;
+  display_name: string;
+  currency: "USD" | "CNY" | string;
+  pricing_mode: PricingMode | string;
+  runs: number;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_cny: number;
 }
 
 export interface AdminAnalyticsTopUser {
@@ -227,6 +261,7 @@ export interface AdminAnalytics {
   tokens_per_credit: number;
   daily: AdminAnalyticsDay[];
   top_users: AdminAnalyticsTopUser[];
+  model_breakdown?: AdminAnalyticsModel[];
   membership_distribution: Record<string, number>;
   file_stats: AdminAnalyticsFileStats;
   summary: AdminAnalyticsSummary;
@@ -469,6 +504,10 @@ export interface OpsSlo {
   burn_rate_24h: number;
   cost_1h_usd: number;
   cost_24h_usd: number;
+  cost_1h_cny?: number;
+  cost_24h_cny?: number;
+  cost_7d_usd?: number;
+  cost_7d_cny?: number;
   status: "healthy" | "warning" | "critical";
 }
 
@@ -553,6 +592,15 @@ export interface QuantSummary {
     avg_cost_per_run_cny?: number;
     usd_runs?: number;
     cny_runs?: number;
+    offpeak_runs?: number;
+    peak_runs?: number;
+    offpeak_share_pct?: number;
+    offpeak_tokens?: number;
+    peak_tokens?: number;
+    offpeak_cost_usd?: number;
+    offpeak_cost_cny?: number;
+    offpeak_savings_usd?: number;
+    offpeak_savings_cny?: number;
     baseline_reasoning_cost_usd: number;
     routing_savings_usd: number;
     routing_savings_pct: number;
@@ -575,12 +623,52 @@ export interface QuantSummary {
     completed: number;
     failed: number;
     tokens: number;
+    prompt_tokens?: number;
+    cached_tokens?: number;
+    completion_tokens?: number;
     p50_ms: number | null;
     p95_ms: number | null;
     cost_usd?: number;
     cost_cny?: number;
   }>;
   generated_at: string;
+}
+
+export interface QuantModelBreakdownItem {
+  model: string;
+  display_name?: string;
+  provider_name?: string;
+  icon?: string;
+  currency?: "USD" | "CNY" | string;
+  pricing_mode?: PricingMode | string;
+  offpeak_discount_ratio?: number;
+  runs: number;
+  completed?: number;
+  failed?: number;
+  success_rate_pct?: number;
+  prompt_tokens?: number;
+  cached_tokens?: number;
+  completion_tokens?: number;
+  total_tokens: number;
+  token_share_pct?: number;
+  cache_hit_rate_pct?: number;
+  avg_tokens_per_run?: number;
+  avg_ms: number | null;
+  p95_ms?: number | null;
+  cost_usd?: number;
+  cost_cny?: number;
+  avg_cost_per_run_usd?: number;
+  avg_cost_per_run_cny?: number;
+  peak_runs?: number;
+  offpeak_runs?: number;
+  peak_tokens?: number;
+  offpeak_tokens?: number;
+  peak_cost_usd?: number;
+  peak_cost_cny?: number;
+  offpeak_cost_usd?: number;
+  offpeak_cost_cny?: number;
+  offpeak_savings_usd?: number;
+  offpeak_savings_cny?: number;
 }
 
 export interface QuantModelsTools {
@@ -596,13 +684,13 @@ export interface QuantModelsTools {
     cost_usd?: number;
     cost_cny?: number;
   }>;
-  models: Array<{
-    model: string;
-    runs: number;
-    total_tokens: number;
-    avg_ms: number | null;
-    cost_usd?: number;
-    cost_cny?: number;
+  models: QuantModelBreakdownItem[];
+  daily_models?: Array<{
+    day: string;
+    by_model: Record<string, { tokens: number; cost_usd: number; cost_cny: number }>;
+    other_tokens: number;
+    other_cost_usd: number;
+    other_cost_cny: number;
   }>;
   tier_economics?: Array<{
     tier: string;
