@@ -68,6 +68,11 @@ const hasChips = computed(
     (props.attachedFiles?.length ?? 0) > 0 ||
     (props.selectedSkills?.length ?? 0) > 0,
 );
+const activeMultiplierLabel = computed(() => {
+  const m = modelsStore.activeMultiplier;
+  if (m === null || m === undefined) return "";
+  return `${Math.round(m * 100) / 100}x`;
+});
 const hasAttachedOrUploading = computed(
   () =>
     (props.attachedFiles?.length ?? 0) > 0 ||
@@ -983,10 +988,10 @@ onBeforeUnmount(() => {
             />
             <span class="max-w-[112px] truncate sm:max-w-[150px]">{{ modelsStore.activeLabel }}</span>
             <span
-              v-if="modelsStore.activeMultiplier !== null && modelsStore.activeMultiplier !== 1"
+              v-if="activeMultiplierLabel"
               class="rounded bg-canvas px-1 py-0.5 text-[10px] font-semibold tabular-nums text-fg-faint"
             >
-              {{ modelsStore.activeMultiplier }}x
+              {{ activeMultiplierLabel }}
             </span>
             <AppIcon name="chevron-down" class="h-3.5 w-3.5 shrink-0 opacity-70" :stroke-width="2" />
           </button>

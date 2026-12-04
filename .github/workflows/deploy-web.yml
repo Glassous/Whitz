@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      # web 通过 import.meta.glob 引入 shared/model-icons，图标更新需要重新构建
+      - "shared/model-icons/**"
       - ".github/workflows/deploy-web.yml"
   workflow_dispatch:
 
