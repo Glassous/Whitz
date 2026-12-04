@@ -1089,7 +1089,10 @@ export interface AdminModelPayload {
 
 export interface AdminModelProbeResult {
   ok: boolean;
+  status_code?: number | null;
   latency_ms: number;
   model: string;
   preview: string;
+  reply?: string;
+  detail?: string;
 }

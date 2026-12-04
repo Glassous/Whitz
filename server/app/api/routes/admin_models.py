@@ -382,13 +382,19 @@ async def test_draft_model(
         if existing is not None:
             api_key = model_registry.decrypt_secret(existing.encrypted_api_key)
     try:
-        return await model_registry.probe_model_endpoint(
+        result = await model_registry.probe_model_endpoint(
             base_url=body.base_url,
             api_key=api_key,
             upstream_model=body.upstream_model,
         )
     except model_registry.ModelRegistryError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
+    if not result.get("ok"):
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            str(result.get("detail") or "连通性测试失败：上游没有返回有效回复"),
+        )
+    return result
 
 
 @router.post("/{model_id}/test")
@@ -401,10 +407,16 @@ async def test_saved_model(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "模型不存在")
     api_key = model_registry.decrypt_secret(row.encrypted_api_key)
     try:
-        return await model_registry.probe_model_endpoint(
+        result = await model_registry.probe_model_endpoint(
             base_url=row.base_url,
             api_key=api_key,
             upstream_model=row.upstream_model,
         )
     except model_registry.ModelRegistryError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
+    if not result.get("ok"):
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            str(result.get("detail") or "连通性测试失败：上游没有返回有效回复"),
+        )
+    return result

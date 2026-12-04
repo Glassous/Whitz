@@ -182,6 +182,11 @@ body {
   display: none;
 }
 
+/* 用 CSS 遮挡明文替代 type="password"，避免浏览器把整个表单误判为登录表单 */
+.secret-masked {
+  -webkit-text-security: disc;
+}
+
 @keyframes rise {
   from {
     opacity: 0;

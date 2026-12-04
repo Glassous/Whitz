@@ -58,6 +58,19 @@ const editingItem = ref<AdminModelItem | null>(null);
 const saving = ref(false);
 const formError = ref<string | null>(null);
 const showApiKey = ref(false);
+
+/**
+ * 密钥输入框不再使用 type="password"（否则浏览器会把整个表单当成登录表单，
+ * 把「上游模型 ID」当用户名自动填充），改用 CSS 遮挡明文。
+ * Firefox 不支持 -webkit-text-security，此时回退到 type="password"。
+ */
+type StyleWithTextSecurity = CSSStyleDeclaration & { webkitTextSecurity?: string };
+const canMaskPlainText = (() => {
+  if (typeof document === "undefined") return false;
+  const style = document.createElement("input").style as StyleWithTextSecurity;
+  style.webkitTextSecurity = "disc";
+  return style.webkitTextSecurity === "disc";
+})();
 const probingDraft = ref(false);
 const probeResult = ref<AdminModelProbeResult | null>(null);
 const probeError = ref<string | null>(null);
@@ -325,12 +338,17 @@ async function testDraftConnection() {
   }
   probingDraft.value = true;
   try {
-    probeResult.value = await api.post<AdminModelProbeResult>("/admin/models/test-draft", {
+    const res = await api.post<AdminModelProbeResult>("/admin/models/test-draft", {
       base_url: form.base_url.trim(),
       upstream_model: form.upstream_model.trim(),
       api_key: form.api_key.trim(),
       model_id: form.copy_api_key_from_model_id || editingItem.value?.id || null,
     });
+    if (!res.ok) {
+      probeError.value = res.detail || "连通性测试失败：上游没有返回有效回复。";
+      return;
+    }
+    probeResult.value = res;
   } catch (e: unknown) {
     probeError.value = readableError(e);
   } finally {
@@ -344,6 +362,10 @@ async function testSavedRow(item: AdminModelItem) {
   error.value = null;
   try {
     const res = await api.post<AdminModelProbeResult>(`/admin/models/${item.id}/test`);
+    if (!res.ok) {
+      error.value = `${item.display_name} 连通失败：${res.detail || "上游没有返回有效回复"}`;
+      return;
+    }
     statusMessage.value = `${item.display_name} 连通正常（${res.latency_ms} ms）：${res.preview || res.model}`;
   } catch (e: unknown) {
     error.value = `${item.display_name} 连通失败：${readableError(e)}`;
@@ -419,10 +441,10 @@ onMounted(() => {
     <div
       v-if="error"
       role="alert"
-      class="flex items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-weak px-4 py-2.5 text-sm text-danger"
+      class="flex items-start justify-between gap-3 rounded-xl border border-danger/30 bg-danger-weak px-4 py-2.5 text-sm text-danger"
     >
-      <span>{{ error }}</span>
-      <button type="button" class="text-xs underline" @click="error = null">关闭</button>
+      <span class="min-w-0 flex-1 whitespace-pre-wrap break-all">{{ error }}</span>
+      <button type="button" class="shrink-0 text-xs underline" @click="error = null">关闭</button>
     </div>
 
     <!-- System Role Binding Summary -->
@@ -560,7 +582,7 @@ onMounted(() => {
 
     <!-- Create / Edit Modal -->
     <BaseModal :open="modalOpen" :title="editingItem ? `编辑模型 · ${editingItem.display_name}` : '新增模型配置'" width="720px" @close="closeModal">
-      <form class="space-y-5" @submit.prevent="saveModel">
+      <form class="space-y-5" autocomplete="off" data-form-type="other" @submit.prevent="saveModel">
         <div
           v-if="formError"
           role="alert"
@@ -645,6 +667,12 @@ onMounted(() => {
                 name="upstream_model"
                 type="text"
                 required
+                autocomplete="off"
+                aria-autocomplete="none"
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore="true"
+                data-form-type="other"
                 autocorrect="off"
                 autocapitalize="none"
                 spellcheck="false"
@@ -696,13 +724,19 @@ onMounted(() => {
               :id="`${fidPrefix}-apikey`"
               v-model="form.api_key"
               name="api_key"
-              :type="showApiKey ? 'text' : 'password'"
-              autocomplete="off"
+              :type="showApiKey || canMaskPlainText ? 'text' : 'password'"
+              autocomplete="new-password"
+              aria-autocomplete="none"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               autocorrect="off"
               autocapitalize="none"
               spellcheck="false"
-              placeholder="sk-..."
+              :placeholder="showApiKey || !canMaskPlainText ? 'sk-...' : ''"
               class="focus-ring h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+              :class="{ 'secret-masked': !showApiKey && canMaskPlainText }"
             />
             <div v-if="editingItem?.has_api_key" class="mt-1.5 flex items-center gap-2">
               <input
@@ -754,15 +788,24 @@ onMounted(() => {
             />
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div class="flex flex-wrap items-center gap-3 pt-1">
             <BaseButton type="button" variant="secondary" size="sm" :loading="probingDraft" @click="testDraftConnection">
               测试连通性
             </BaseButton>
-            <div aria-live="polite" class="text-xs">
-              <span v-if="probeResult" class="text-success">
-                连接成功（{{ probeResult.latency_ms }} ms）：{{ probeResult.preview || probeResult.model }}
-              </span>
-              <span v-else-if="probeError" class="text-danger">{{ probeError }}</span>
+            <span class="text-[11px] text-fg-faint">会真实发送一句「你好」，只有拿到回复才算通过</span>
+          </div>
+          <div v-if="probeResult || probeError" aria-live="polite" class="rounded-xl px-3 py-2 text-xs leading-relaxed">
+            <div v-if="probeResult" class="text-success">
+              <p class="font-medium">
+                连通正常（{{ probeResult.latency_ms }} ms）· 上游模型 {{ probeResult.model }}
+              </p>
+              <p class="mt-1 whitespace-pre-wrap break-words text-fg-muted">
+                回复：{{ probeResult.preview || probeResult.reply || "（空白回复）" }}
+              </p>
+            </div>
+            <div v-else class="text-danger">
+              <p class="font-medium">连通失败</p>
+              <p class="mt-1 whitespace-pre-wrap break-all text-fg-muted">{{ probeError }}</p>
             </div>
           </div>
         </fieldset>

@@ -682,51 +682,179 @@ async def clear_roles_from_others(
             row.system_roles = filtered
 
 
+PROBE_PROMPT = "你好，请用一句话回复我。"
+
+
+def _collect_text(value: Any, out: list[str]) -> None:
+    """递归收集响应中的文本片段，兼容 OpenAI / Anthropic / Gemini 结构。"""
+    if isinstance(value, str):
+        if value.strip():
+            out.append(value.strip())
+    elif isinstance(value, list):
+        for item in value:
+            _collect_text(item, out)
+    elif isinstance(value, dict):
+        for key in ("text", "content", "output_text"):
+            if key in value:
+                _collect_text(value[key], out)
+
+
+def _extract_reply_text(payload: Any) -> str:
+    """从上游响应体中提取模型回复正文；取不到正文时返回空字符串。"""
+    if not isinstance(payload, dict):
+        return ""
+    out: list[str] = []
+    choices = payload.get("choices")
+    if isinstance(choices, list):
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            message = choice.get("message")
+            if isinstance(message, dict):
+                _collect_text(message.get("content"), out)
+            _collect_text(choice.get("text"), out)
+    if not out:
+        # Anthropic /v1/messages 原生结构
+        _collect_text(payload.get("content"), out)
+    if not out:
+        # Gemini 原生结构
+        candidates = payload.get("candidates")
+        if isinstance(candidates, list):
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                content = candidate.get("content")
+                if isinstance(content, dict):
+                    _collect_text(content.get("parts"), out)
+                _collect_text(candidate.get("text"), out)
+    return " ".join(part for part in out if part).strip()
+
+
+def _extract_error_detail(payload: Any, raw_text: str) -> str:
+    """从上游错误响应里提取尽量具体的原因。"""
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or error.get("msg") or "").strip()
+            code = error.get("code") or error.get("type")
+            if message:
+                return f"{message}（{code}）" if code else message
+        elif isinstance(error, str) and error.strip():
+            return error.strip()
+        for key in ("message", "msg", "detail", "error_msg", "error_description"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    text = (raw_text or "").strip()
+    return text[:400] if text else "上游返回了空响应体"
+
+
 async def probe_model_endpoint(
     *,
     base_url: str,
     api_key: str,
     upstream_model: str,
-    timeout_seconds: float = 12.0,
+    timeout_seconds: float = 30.0,
 ) -> dict[str, Any]:
+    """真实发送一次对话请求，只有拿到非空回复才算连通成功。"""
     safe_base = validate_base_url(base_url)
     url = safe_base if safe_base.endswith("/chat/completions") else f"{safe_base}/chat/completions"
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if api_key.strip():
         headers["Authorization"] = f"Bearer {api_key.strip()}"
     payload = {
         "model": upstream_model.strip(),
-        "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 8,
+        "messages": [{"role": "user", "content": PROBE_PROMPT}],
+        "max_tokens": 64,
         "temperature": 0.0,
         "stream": False,
     }
     started = time.monotonic()
+
+    def elapsed_ms() -> int:
+        return max(1, int((time.monotonic() - started) * 1000))
+
+    def failure(detail: str, *, status_code: int | None = None) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "status_code": status_code,
+            "latency_ms": elapsed_ms(),
+            "model": upstream_model.strip(),
+            "reply": "",
+            "preview": "",
+            "detail": detail,
+        }
+
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds)),
+            timeout=httpx.Timeout(timeout_seconds, connect=min(8.0, timeout_seconds)),
             trust_env=False,
         ) as client:
             resp = await client.post(url, headers=headers, json=payload)
-        latency_ms = max(1, int((time.monotonic() - started) * 1000))
-        if resp.status_code >= 400:
-            return {
-                "ok": False,
-                "status_code": resp.status_code,
-                "latency_ms": latency_ms,
-                "detail": resp.text[:300],
-            }
-        return {
-            "ok": True,
-            "status_code": resp.status_code,
-            "latency_ms": latency_ms,
-            "detail": "连接成功",
-        }
-    except Exception as exc:
-        latency_ms = max(1, int((time.monotonic() - started) * 1000))
-        return {
-            "ok": False,
-            "status_code": None,
-            "latency_ms": latency_ms,
-            "detail": str(exc)[:300],
-        }
+    except httpx.TimeoutException:
+        return failure(
+            f"请求超时：{timeout_seconds:.0f} 秒内没有返回任何回复，请检查 Base URL 是否可达、模型是否过慢。"
+        )
+    except httpx.HTTPError as exc:
+        return failure(f"网络请求失败：{exc}")
+    except Exception as exc:  # noqa: BLE001 - 探测接口需要把异常原文回显给管理员
+        return failure(f"请求异常：{exc}")
+
+    latency_ms = elapsed_ms()
+    raw_text = resp.text or ""
+    try:
+        parsed: Any = resp.json()
+    except ValueError:
+        parsed = None
+
+    if resp.status_code >= 400:
+        reason = _extract_error_detail(parsed, raw_text)
+        return failure(f"上游返回 HTTP {resp.status_code}：{reason}", status_code=resp.status_code)
+
+    if parsed is None:
+        snippet = raw_text.strip()[:300] or "（空响应体）"
+        return failure(
+            f"上游返回了非 JSON 响应（HTTP {resp.status_code}）：{snippet}",
+            status_code=resp.status_code,
+        )
+
+    if isinstance(parsed, dict) and parsed.get("error"):
+        return failure(
+            f"上游返回错误：{_extract_error_detail(parsed, raw_text)}",
+            status_code=resp.status_code,
+        )
+
+    reply = _extract_reply_text(parsed)
+    if not reply:
+        finish_reason = ""
+        reasoning_only = False
+        choices = parsed.get("choices") if isinstance(parsed, dict) else None
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            finish_reason = str(choices[0].get("finish_reason") or "")
+            message = choices[0].get("message")
+            if isinstance(message, dict):
+                reasoning = message.get("reasoning_content") or message.get("reasoning")
+                reasoning_only = bool(str(reasoning or "").strip())
+        reason_hint = f"（finish_reason={finish_reason}）" if finish_reason else ""
+        if reasoning_only:
+            hint = "模型只返回了思考内容、正文为空，可尝试调大 max_tokens 或检查思考参数配置"
+        else:
+            hint = "没有回复正文"
+        snippet = raw_text.strip()[:300] or "（空响应体）"
+        return failure(
+            f"上游返回 HTTP {resp.status_code} 但{hint}{reason_hint}，原始响应：{snippet}",
+            status_code=resp.status_code,
+        )
+
+    model_name = upstream_model.strip()
+    if isinstance(parsed, dict) and isinstance(parsed.get("model"), str) and parsed["model"].strip():
+        model_name = parsed["model"].strip()
+    return {
+        "ok": True,
+        "status_code": resp.status_code,
+        "latency_ms": latency_ms,
+        "model": model_name,
+        "reply": reply,
+        "preview": reply[:160],
+        "detail": f"已收到模型真实回复（{len(reply)} 字符）",
+    }
