@@ -90,19 +90,26 @@ fun ModelProviderIcon(
     val key = iconName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         ?: inferModelIconKey(fallbackText)
     val resAndMono: Pair<Int, Boolean>? = when (key) {
+        "chinatelecom" -> R.drawable.chinatelecom to false
         "claude" -> R.drawable.claude to false
         "deepseek" -> R.drawable.deepseek to false
         "doubao" -> R.drawable.doubao to false
         "gemini" -> R.drawable.gemini to false
         "grok" -> R.drawable.grok to true
+        "huawei" -> R.drawable.huawei to false
         "hunyuan" -> R.drawable.hunyuan to false
         "kimi" -> R.drawable.kimi to false
+        "ling" -> R.drawable.ling to false
+        "longcat" -> R.drawable.longcat to false
         "meta" -> R.drawable.meta to false
         "minimax" -> R.drawable.minimax to false
         "mistral" -> R.drawable.mistral to false
         "openai" -> R.drawable.openai to true
         "qwen" -> R.drawable.qwen to false
         "stepfun" -> R.drawable.stepfun to true
+        "upstage" -> R.drawable.upstage to false
+        "wenxin" -> R.drawable.wenxin to false
+        "xiaohongshu" -> R.drawable.xiaohongshu to false
         "xiaomi" -> R.drawable.xiaomi to false
         "zai" -> R.drawable.zai to true
         else -> null
@@ -153,6 +160,14 @@ private fun inferModelIconKey(text: String): String? {
         "step" in lower -> "stepfun"
         "xiaomi" in lower || "mimo" in lower -> "xiaomi"
         "glm" in lower || "zhipu" in lower || "zai" in lower -> "zai"
+        "chinatelecom" in lower || "telecom" in lower || "电信" in lower -> "chinatelecom"
+        "huawei" in lower || "华为" in lower -> "huawei"
+        "longcat" in lower || "long cat" in lower || "美团" in lower -> "longcat"
+        "upstage" in lower || "solar" in lower -> "upstage"
+        "wenxin" in lower || "ernie" in lower || "文心" in lower ||
+            "baidu" in lower || "百度" in lower -> "wenxin"
+        "xiaohongshu" in lower || "rednote" in lower || "小红书" in lower -> "xiaohongshu"
+        "inclusion" in lower || "蚂蚁" in lower || "ling" in lower -> "ling"
         else -> null
     }
 }

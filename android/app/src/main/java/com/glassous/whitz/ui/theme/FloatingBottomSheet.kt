@@ -895,9 +895,15 @@ private fun FloatingBottomSheetOverlay(
                     backSwipeEdge = backEvent.swipeEdge
                     backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
                 }
-                performDismiss()
+                coroutineScope.launch {
+                    performDismiss()
+                }
             } catch (_: CancellationException) {
-                backProgress.animateTo(0f, AppMotion.springSnappy)
+                if (!isDismissing) {
+                    coroutineScope.launch {
+                        backProgress.animateTo(0f, AppMotion.springSnappy)
+                    }
+                }
             }
         }
 
