@@ -17,7 +17,6 @@ const tierLabelMap: Record<string, string> = {
 };
 
 const hasModels = computed(() => models.items.length > 0);
-const modelCount = computed(() => models.items.length);
 
 function onTogglePopover(e: Event) {
   const state = (e as ToggleEvent).newState;
@@ -69,19 +68,13 @@ function tierLabel(tier: string): string {
     ref="popoverRef"
     popover="auto"
     class="model-picker-popover"
-    :class="expanded ? 'w-[min(44rem,calc(100dvw-2rem))]' : 'w-[min(23rem,calc(100dvw-2rem))]'"
+    :class="[
+      expanded ? 'is-expanded w-[min(44rem,calc(100dvw-2rem))]' : 'w-[min(23rem,calc(100dvw-2rem))]',
+    ]"
     @toggle="onTogglePopover"
   >
-    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5">
-      <div class="flex min-w-0 items-center gap-1.5">
-        <span class="text-[12px] font-semibold text-fg">对话模型</span>
-        <span
-          v-if="modelCount > 0"
-          class="rounded bg-surface px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-fg-faint"
-        >
-          {{ modelCount }}
-        </span>
-      </div>
+    <div class="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5">
+      <span class="min-w-0 truncate text-[12px] font-semibold text-fg">对话模型</span>
       <button
         type="button"
         class="focus-ring flex h-7 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg"
@@ -131,7 +124,7 @@ function tierLabel(tier: string): string {
             :class="models.selectedModelId === null ? 'opacity-100 text-accent' : 'opacity-0'"
             :stroke-width="2.4"
           />
-          <span class="truncate text-[13px] font-medium">Auto</span>
+          <span class="truncate text-[13px] font-medium">Auto 自动</span>
         </span>
       </button>
 
@@ -190,19 +183,16 @@ function tierLabel(tier: string): string {
       <button
         type="button"
         :aria-pressed="models.selectedModelId === null"
-        class="focus-ring flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 text-left transition-colors"
+        class="focus-ring flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 text-left transition-colors"
         :class="
           models.selectedModelId === null
-            ? 'border-accent bg-accent-weak/60 text-fg'
-            : 'border-line text-fg hover:bg-hover/70'
+            ? 'bg-accent-weak/60 text-fg'
+            : 'text-fg hover:bg-hover/70'
         "
         @click="chooseAuto"
       >
-        <span class="flex h-4 w-4 shrink-0 items-center justify-center rounded-md bg-surface text-accent">
-          <AppIcon name="sparkles" class="h-3 w-3" :stroke-width="2" />
-        </span>
         <span class="min-w-0 flex-1">
-          <span class="block truncate text-[12.5px] font-medium">Auto</span>
+          <span class="block truncate text-[12.5px] font-medium">Auto 自动</span>
           <span class="mt-0.5 block truncate text-[10.5px] text-fg-faint">自动路由</span>
         </span>
       </button>
@@ -223,11 +213,11 @@ function tierLabel(tier: string): string {
         :key="`grid-${item.id}`"
         type="button"
         :aria-pressed="models.selectedModelId === item.id"
-        class="focus-ring flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 text-left transition-colors"
+        class="focus-ring flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 text-left transition-colors"
         :class="[
           models.selectedModelId === item.id
-            ? 'border-accent bg-accent-weak/60 text-fg'
-            : 'border-line text-fg hover:bg-hover/70',
+            ? 'bg-accent-weak/60 text-fg'
+            : 'text-fg hover:bg-hover/70',
           !item.accessible ? 'opacity-60' : '',
         ]"
         :title="`${item.display_name}${item.provider_name ? ` · ${item.provider_name}` : ''}`"

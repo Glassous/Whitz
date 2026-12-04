@@ -1037,7 +1037,11 @@ progress.upload-progress:indeterminate {
 }
 
 [popover].model-picker-popover {
-  max-height: min(36rem, calc(100dvh - 6rem));
+  max-height: min(44rem, calc(100dvh - 10rem));
+}
+
+[popover].model-picker-popover.is-expanded {
+  max-height: min(52rem, calc(100dvh - 10rem));
 }
 
 [popover]:is(:popover-open, .\:popover-open).model-picker-popover {
