@@ -162,9 +162,9 @@ async function loadAll() {
   error.value = null;
   try {
     const [mRes, sRes, llmRes] = await Promise.all([
-      api.get<AdminImageModelList>("/api/admin/image-models"),
-      api.get<AdminImageStats>("/api/admin/image-models/stats?days=30"),
-      api.get<AdminModelList>("/api/admin/models").catch(() => ({ items: [] as AdminModelItem[] })),
+      api.get<AdminImageModelList>("/admin/image-models"),
+      api.get<AdminImageStats>("/admin/image-models/stats?days=30"),
+      api.get<AdminModelList>("/admin/models").catch(() => ({ items: [] as AdminModelItem[] })),
     ]);
     listData.value = mRes;
     stats.value = sRes;
@@ -291,10 +291,10 @@ async function saveModel() {
   try {
     const payload = buildPayload();
     if (editingItem.value) {
-      await api.patch(`/api/admin/image-models/${editingItem.value.id}`, payload);
+      await api.patch(`/admin/image-models/${editingItem.value.id}`, payload);
       statusMessage.value = `已更新生图模型「${payload.display_name}」`;
     } else {
-      await api.post("/api/admin/image-models", payload);
+      await api.post("/admin/image-models", payload);
       statusMessage.value = `已新增生图模型「${payload.display_name}」`;
     }
     modalOpen.value = false;
@@ -311,7 +311,7 @@ async function probeDraft() {
   probeError.value = null;
   probingDraft.value = true;
   try {
-    const data = await api.post<AdminModelProbeResult>("/api/admin/image-models/probe", {
+    const data = await api.post<AdminModelProbeResult>("/admin/image-models/probe", {
       model_id: editingItem.value?.id ?? null,
       copy_api_key_from_model_id: form.copy_api_key_from_model_id || null,
       base_url: form.base_url.trim(),
@@ -331,7 +331,7 @@ async function probeRow(item: AdminImageModelItem) {
   statusMessage.value = null;
   error.value = null;
   try {
-    const data = await api.post<AdminModelProbeResult>("/api/admin/image-models/probe", {
+    const data = await api.post<AdminModelProbeResult>("/admin/image-models/probe", {
       model_id: item.id,
       base_url: item.base_url,
       upstream_model: item.upstream_model,
@@ -351,7 +351,7 @@ async function probeRow(item: AdminImageModelItem) {
 
 async function toggleEnabled(item: AdminImageModelItem) {
   try {
-    await api.patch(`/api/admin/image-models/${item.id}`, { is_enabled: !item.is_enabled });
+    await api.patch(`/admin/image-models/${item.id}`, { is_enabled: !item.is_enabled });
     await loadAll();
   } catch (err) {
     error.value = readableError(err);
@@ -362,7 +362,7 @@ async function confirmDelete() {
   if (!deleteTarget.value) return;
   deleting.value = true;
   try {
-    await api.delete(`/api/admin/image-models/${deleteTarget.value.id}`);
+    await api.delete(`/admin/image-models/${deleteTarget.value.id}`);
     statusMessage.value = `已删除生图模型「${deleteTarget.value.display_name}」`;
     deleteTarget.value = null;
     await loadAll();
@@ -537,7 +537,7 @@ onMounted(loadAll);
           </select>
         </div>
 
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="space-y-3">
           <div>
             <label :for="`${fidPrefix}-name`" class="mb-1 block text-xs font-medium text-fg-muted">显示名称</label>
             <input :id="`${fidPrefix}-name`" v-model="form.display_name" class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg" placeholder="GPT Image 1" />
@@ -557,9 +557,6 @@ onMounted(loadAll);
               <option v-for="opt in MODEL_ICON_OPTIONS" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
             </select>
           </div>
-        </div>
-
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label :for="`${fidPrefix}-url`" class="mb-1 block text-xs font-medium text-fg-muted">Base URL</label>
             <input :id="`${fidPrefix}-url`" v-model="form.base_url" class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg" placeholder="https://api.openai.com/v1" />
@@ -568,9 +565,6 @@ onMounted(loadAll);
             <label :for="`${fidPrefix}-upstream`" class="mb-1 block text-xs font-medium text-fg-muted">上游模型 ID</label>
             <input :id="`${fidPrefix}-upstream`" v-model="form.upstream_model" class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg" placeholder="gpt-image-1 / dall-e-3" />
           </div>
-        </div>
-
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label :for="`${fidPrefix}-key`" class="mb-1 block text-xs font-medium text-fg-muted">
               API Key
@@ -598,9 +592,6 @@ onMounted(loadAll);
               </option>
             </select>
           </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div>
             <label class="mb-1 block text-xs font-medium text-fg-muted">会员门槛</label>
             <select v-model="form.min_tier" class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg">
@@ -628,7 +619,7 @@ onMounted(loadAll);
 
         <div>
           <label class="mb-1.5 block text-xs font-medium text-fg-muted">支持比例与像素映射</label>
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div class="space-y-2">
             <div v-for="r in ALL_RATIOS" :key="r" class="flex items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-1.5">
               <input type="checkbox" :checked="form.supported_ratios.includes(r)" @change="toggleRatio(r)" />
               <span class="w-10 text-xs font-medium text-fg">{{ r }}</span>
