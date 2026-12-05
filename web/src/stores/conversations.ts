@@ -54,10 +54,43 @@ export const useConversationsStore = defineStore("conversations", () => {
     return current.value;
   }
 
-  async function create(title = "新旁聊"): Promise<Conversation> {
-    const conv = await api.post<Conversation>("/conversations", { title });
+  async function create(title = "新旁聊", projectId: string | null = null): Promise<Conversation> {
+    const payload: Record<string, unknown> = { title };
+    if (projectId) payload.project_id = projectId;
+    const conv = await api.post<Conversation>("/conversations", payload);
     conversations.value = sortConversations([conv, ...conversations.value]);
     return conv;
+  }
+
+  async function moveToProject(id: string, projectId: string | null): Promise<Conversation> {
+    const target = conversations.value.find((c) => c.id === id);
+    if (target?.kind === "main") {
+      throw new Error("主聊天不支持移入项目空间");
+    }
+    const updated = await api.patch<Conversation>(`/conversations/${id}`, { project_id: projectId });
+    const idx = conversations.value.findIndex((c) => c.id === id);
+    if (idx >= 0) {
+      const next = [...conversations.value];
+      next[idx] = { ...next[idx], ...updated };
+      conversations.value = sortConversations(next);
+    }
+    if (current.value?.id === id) {
+      current.value.project_id = updated.project_id ?? null;
+    }
+    return updated;
+  }
+
+  async function fork(
+    id: string,
+    options: { message_id?: string | null; title?: string; project_id?: string | null } = {},
+  ): Promise<Conversation> {
+    const target = conversations.value.find((c) => c.id === id) ?? current.value;
+    if (target?.kind === "main") {
+      throw new Error("主聊天不支持分支（Fork）");
+    }
+    const forked = await api.post<Conversation>(`/conversations/${id}/fork`, options);
+    conversations.value = sortConversations([forked, ...conversations.value]);
+    return forked;
   }
 
   async function open(id: string) {
@@ -168,6 +201,8 @@ export const useConversationsStore = defineStore("conversations", () => {
     fetchList,
     openMain,
     create,
+    moveToProject,
+    fork,
     open,
     rename,
     togglePin,

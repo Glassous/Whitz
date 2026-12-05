@@ -14,6 +14,7 @@ import type {
   ConversationFile,
   MemoryPendingItem,
   Message,
+  MessageQuote,
   MessageReaction,
   PendingControl,
   Plan,
@@ -64,6 +65,7 @@ export const useChatStore = defineStore("chat", () => {
   const pendingMemory = ref<MemoryPendingItem[]>([]);
   const pendingSkills = ref<SkillPendingItem[]>([]);
   const pendingSchedules = ref<ScheduledTaskPendingItem[]>([]);
+  const pendingQuotes = ref<MessageQuote[]>([]);
   const error = ref<string | null>(null);
   const selectedTurnId = ref<string | null>(null);
   const stableKeys = ref<Record<string, string>>({});
@@ -1136,7 +1138,30 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
-  function buildUserToolPayload(attachedFiles: ConversationFile[], skillNames: string[]): ToolPayload | null {
+  function addQuote(quote: MessageQuote) {
+    const text = (quote.text ?? "").trim().slice(0, 2000);
+    if (!text) return;
+    if (pendingQuotes.value.length >= 5) return;
+    const dup = pendingQuotes.value.some(
+      (q) => q.message_id === quote.message_id && q.text === text,
+    );
+    if (dup) return;
+    pendingQuotes.value = [...pendingQuotes.value, { ...quote, text }];
+  }
+
+  function removeQuote(index: number) {
+    pendingQuotes.value = pendingQuotes.value.filter((_, i) => i !== index);
+  }
+
+  function clearQuotes() {
+    pendingQuotes.value = [];
+  }
+
+  function buildUserToolPayload(
+    attachedFiles: ConversationFile[],
+    skillNames: string[],
+    quotes: MessageQuote[] = [],
+  ): ToolPayload | null {
     const payload: ToolPayload = {};
     if (attachedFiles.length) {
       payload.attachments = attachedFiles.map((f) => ({
@@ -1149,6 +1174,9 @@ export const useChatStore = defineStore("chat", () => {
     }
     if (skillNames.length) {
       payload.skills = [...skillNames];
+    }
+    if (quotes.length) {
+      payload.quotes = quotes.map((q) => ({ ...q }));
     }
     return Object.keys(payload).length ? payload : null;
   }
@@ -1232,12 +1260,14 @@ export const useChatStore = defineStore("chat", () => {
     pendingUserTargetId = null;
     const userId = tempId("temp-user");
     const fileIds = attachedFiles.map((f) => f.id);
+    const activeQuotes = [...pendingQuotes.value];
+    pendingQuotes.value = [];
     messages.value.push({
       id: userId,
       role: "user",
       content,
       tool_name: null,
-      tool_payload: buildUserToolPayload(attachedFiles, skillNames),
+      tool_payload: buildUserToolPayload(attachedFiles, skillNames, activeQuotes),
       status: "completed",
       run_id: null,
       created_at: new Date().toISOString(),
@@ -1249,6 +1279,7 @@ export const useChatStore = defineStore("chat", () => {
     if (modelId) body.model_id = modelId;
     if (fileIds.length) body.file_ids = fileIds;
     if (skillNames.length) body.skill_names = skillNames;
+    if (activeQuotes.length) body.quotes = activeQuotes;
     await streamTurn(`/conversations/${convId.value}/messages`, body, "发送失败", modelId);
   }
 
@@ -1337,12 +1368,13 @@ export const useChatStore = defineStore("chat", () => {
     pendingUserTargetId = userMessageId;
 
     const targetUser = messages.value[idx];
+    const preservedQuotes = targetUser.tool_payload?.quotes ?? [];
     messages.value = [
       ...messages.value.slice(0, idx),
       {
         ...targetUser,
         content,
-        tool_payload: buildUserToolPayload(attachedFiles, skillNames),
+        tool_payload: buildUserToolPayload(attachedFiles, skillNames, preservedQuotes),
       },
     ];
     pushAssistantPlaceholder();
@@ -1355,6 +1387,7 @@ export const useChatStore = defineStore("chat", () => {
       skill_names: skillNames,
       rag_scope: { ...ragScope.value },
     };
+    if (preservedQuotes.length) body.quotes = preservedQuotes;
     if (modelId) body.model_id = modelId;
     await streamTurn(
       `/conversations/${convId.value}/messages/${userMessageId}/edit`,
@@ -1564,7 +1597,8 @@ export const useChatStore = defineStore("chat", () => {
     activeAssistantId, activeRunId, plan, reasoning, citations, ragScope, currentStep, runningTool,
     selectedTurnId, selectedTurn, assistantTurns, viewPlan, viewReasoning, viewCitations, viewStreaming, viewCurrentStep,
     viewRunningTool, selectTurn,
-    pendingControl, pendingMemory, pendingSkills, pendingSchedules, error,
+    pendingControl, pendingMemory, pendingSkills, pendingSchedules, pendingQuotes, error,
+    addQuote, removeQuote, clearQuotes,
     loadFromConversation, reset, send, regenerate, editAndResend, reconnect, recoverIfNeeded,
     stop, approve, clarify, abort, clearPendingControlFromSync,
     resolvePendingMemory, resolvePendingSkill, resolvePendingSchedule,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { CitationItem, ConversationFile, DeliverableTarget, FileAttachmentMeta, Message, UserReactionType, WorkspaceArtifactMeta } from "../../types";
+import type { CitationItem, ConversationFile, DeliverableTarget, FileAttachmentMeta, Message, MessageQuote, UserReactionType, WorkspaceArtifactMeta } from "../../types";
 import { useAuthStore } from "../../stores/auth";
 import { useChatStore } from "../../stores/chat";
 import { useFilesStore } from "../../stores/files";
@@ -13,11 +13,14 @@ import AppIcon from "../ui/AppIcon.vue";
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 
-const props = defineProps<{ message: Message; downloadingFileId?: string | null }>();
+const props = defineProps<{ message: Message; downloadingFileId?: string | null; isMainConversation?: boolean }>();
 const emit = defineEmits<{
   steps: [];
   regenerate: [assistantMessageId: string];
   edit: [userMessageId: string, content: string];
+  quote: [quote: MessageQuote];
+  fork: [messageId: string];
+  "jump-to-message": [messageId: string];
   "preview-html": [html: string];
   "preview-file": [file: ConversationFile];
   "open-deliverable": [target: DeliverableTarget];
@@ -487,7 +490,12 @@ const resolvedArtifacts = computed(() =>
 </script>
 
 <template>
-  <div v-if="message.role === 'user'" class="flex justify-end">
+  <div
+    v-if="message.role === 'user'"
+    :data-message-id="message.id"
+    data-message-role="user"
+    class="flex justify-end"
+  >
     <div class="group/user flex max-w-[85%] flex-col items-end sm:max-w-[75%]">
       <!-- Selected skill badges -->
       <div
@@ -541,6 +549,24 @@ const resolvedArtifacts = computed(() =>
         </template>
       </div>
 
+      <!-- Partial Quote Cards attached to user message -->
+      <div
+        v-if="!editing && message.tool_payload?.quotes?.length"
+        class="mb-1.5 flex w-full flex-col items-end gap-1"
+      >
+        <button
+          v-for="(q, qi) in message.tool_payload.quotes"
+          :key="qi"
+          type="button"
+          class="max-w-full rounded-xl border-l-2 border-accent/70 bg-surface/80 px-3 py-1.5 text-left text-[12px] text-fg-muted transition-colors hover:bg-surface"
+          title="点击跳转到原消息"
+          @click="emit('jump-to-message', q.message_id)"
+        >
+          <span class="font-medium text-fg">{{ q.role === "user" ? "引用用户" : "引用助手" }}：</span>
+          <span class="line-clamp-2 whitespace-pre-wrap">{{ q.text }}</span>
+        </button>
+      </div>
+
       <!-- Inline Edit Mode -->
       <div
         v-if="editing"
@@ -577,6 +603,7 @@ const resolvedArtifacts = computed(() =>
       <!-- Normal User Message Bubble (hidden for pure image/file-only turns with empty text) -->
       <div
         v-else-if="message.content.trim() || !barAttachments.length"
+        data-message-content
         class="w-fit max-w-full rounded-[22px] bg-surface px-4 py-2.5 text-[15px] leading-relaxed text-fg"
       >
         <div
@@ -687,11 +714,20 @@ const resolvedArtifacts = computed(() =>
             <AppIcon v-else key="copy" name="copy" class="h-4 w-4" :stroke-width="1.85" />
           </Transition>
         </button>
+        <button
+          v-if="message.content.trim()"
+          type="button"
+          class="focus-ring inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-fg-faint transition-colors hover:bg-hover hover:text-fg"
+          title="引用此消息"
+          @click="emit('quote', { message_id: message.id, role: 'user', text: message.content.slice(0, 2000) })"
+        >
+          引用
+        </button>
       </div>
     </div>
   </div>
 
-  <div v-else class="min-w-0">
+  <div v-else :data-message-id="message.id" data-message-role="assistant" class="min-w-0">
     <button
       type="button"
       class="mb-2.5 inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors"
@@ -735,15 +771,16 @@ const resolvedArtifacts = computed(() =>
       }}</span>
     </div>
 
-    <MarkdownRenderer
-      v-else
-      :content="message.content"
-      :streaming="isLive && !isWaitingControl"
-      :citations="messageCitations"
-      @preview-html="emit('preview-html', $event)"
-      @open-deliverable="emit('open-deliverable', $event)"
-      @open-citation="onOpenCitationById"
-    />
+    <div v-else data-message-content>
+      <MarkdownRenderer
+        :content="message.content"
+        :streaming="isLive && !isWaitingControl"
+        :citations="messageCitations"
+        @preview-html="emit('preview-html', $event)"
+        @open-deliverable="emit('open-deliverable', $event)"
+        @open-citation="onOpenCitationById"
+      />
+    </div>
 
     <!-- AI Generated Workspace Artifact Cards -->
     <div v-if="resolvedArtifacts.length" class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -848,6 +885,27 @@ const resolvedArtifacts = computed(() =>
       >
         <AppIcon name="refresh" class="h-3.5 w-3.5" :stroke-width="1.9" />
         <span>重新生成</span>
+      </button>
+
+      <button
+        v-if="message.content.trim()"
+        type="button"
+        class="focus-ring inline-flex h-7.5 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-fg-faint transition-colors hover:bg-hover hover:text-fg"
+        title="引用此回复（也可划选局部文字引用）"
+        @click="emit('quote', { message_id: message.id, role: 'assistant', text: message.content.slice(0, 2000) })"
+      >
+        <span>引用</span>
+      </button>
+
+      <button
+        v-if="!isMainConversation && message.status === 'completed'"
+        type="button"
+        class="focus-ring inline-flex h-7.5 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-fg-faint transition-colors hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"
+        :disabled="chat.streaming || filesStore.hasActiveUploads"
+        title="从此处分叉出新的旁聊"
+        @click="emit('fork', message.id)"
+      >
+        <span>分支</span>
       </button>
 
       <!-- Emoji Reaction Trigger + Right-Expanding Picker Card -->

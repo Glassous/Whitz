@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ACCEPT_ATTR, SUPPORTED_TYPES_SUMMARY, categoryLabel, formatFileSize, validateDragItems } from "../../lib/fileTypes";
 import { isImageExt, serializeFileToken } from "../../lib/fileTokens";
-import type { ConversationFile, UploadTask } from "../../types";
+import type { ConversationFile, MessageQuote, UploadTask } from "../../types";
 import SkillPickerPopover from "./SkillPickerPopover.vue";
 import ModelPickerPopover from "./ModelPickerPopover.vue";
 import { useModelsStore } from "../../stores/models";
@@ -20,6 +20,7 @@ const props = defineProps<{
   attachedFiles?: ConversationFile[];
   workspaceFiles?: ConversationFile[];
   selectedSkills?: string[];
+  quotes?: MessageQuote[];
   assistantName?: string;
 }>();
 
@@ -33,6 +34,8 @@ const emit = defineEmits<{
   "dismiss-upload": [localId: string];
   "detach-file": [fileId: string];
   "update:selectedSkills": [skills: string[]];
+  "remove-quote": [index: number];
+  "clear-quotes": [];
 }>();
 
 const NORMAL_MAX_HEIGHT = 160;
@@ -905,6 +908,43 @@ onBeforeUnmount(() => {
           >
             <AppIcon name="close" class="h-3 w-3" :stroke-width="2.2" />
           </button>
+        </div>
+      </div>
+
+      <!-- Multi-Quote Preview Bar -->
+      <div
+        v-if="quotes?.length"
+        class="flex flex-col gap-1.5 border-b border-line/60 px-3.5 py-2"
+      >
+        <div class="flex items-center justify-between text-[11px] text-fg-faint">
+          <span>已引用 {{ quotes.length }} 段内容（最多 5 段）</span>
+          <button
+            type="button"
+            class="hover:text-fg"
+            @click="emit('clear-quotes')"
+          >
+            全部清除
+          </button>
+        </div>
+        <div class="flex max-h-28 flex-col gap-1 overflow-y-auto">
+          <div
+            v-for="(q, qi) in quotes"
+            :key="`${q.message_id}-${qi}`"
+            class="flex items-start justify-between gap-2 rounded-xl border-l-2 border-accent/70 bg-canvas/80 px-2.5 py-1.5 text-[12px]"
+          >
+            <div class="min-w-0 flex-1">
+              <span class="font-medium text-fg">{{ q.role === "user" ? "用户" : "助手" }}：</span>
+              <span class="line-clamp-2 text-fg-muted">{{ q.text }}</span>
+            </div>
+            <button
+              type="button"
+              class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-fg-faint hover:bg-hover hover:text-fg"
+              aria-label="移除此引用"
+              @click="emit('remove-quote', qi)"
+            >
+              <AppIcon name="close" class="h-3 w-3" :stroke-width="2.2" />
+            </button>
+          </div>
         </div>
       </div>
 

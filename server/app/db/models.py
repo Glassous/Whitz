@@ -152,6 +152,7 @@ class User(Base):
     ai_reactions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     ai_posts_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ai_posts_consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    share_sensitive_check_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     agent_namespace: Mapped[str] = mapped_column(String(64), unique=True)
     agent_api_key: Mapped[str] = mapped_column(String(128))
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
@@ -335,6 +336,13 @@ class Conversation(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    forked_from_conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    forked_from_message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     thread_id: Mapped[str] = mapped_column(String(128), default="", server_default="")
     kind: Mapped[str] = mapped_column(String(16), default="side", server_default="side", index=True)
     is_scheduled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
@@ -1202,6 +1210,88 @@ class LlmModel(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Project(Base):
+    """User-defined project workspace with custom system prompt, defaults, and knowledge files."""
+
+    __tablename__ = "projects"
+    __table_args__ = (
+        Index("ix_projects_user_archived_sort", "user_id", "is_archived", "sort_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    icon: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    color: Mapped[str] = mapped_column(String(24), default="", server_default="")
+    system_prompt: Mapped[str] = mapped_column(Text, default="", server_default="")
+    default_model_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    default_model_route: Mapped[str] = mapped_column(String(32), default="auto", server_default="auto")
+    default_skills: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    memory_mode: Mapped[str] = mapped_column(String(24), default="inherit", server_default="inherit")
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ProjectFile(Base):
+    """Persistent association linking a library file into a Project workspace knowledge base."""
+
+    __tablename__ = "project_files"
+    __table_args__ = (
+        UniqueConstraint("project_id", "file_id", name="uq_project_file"),
+        Index("ix_project_files_proj_created", "project_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversation_files.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ConversationShare(Base):
+    """Immutable snapshot share link for selected messages in a conversation."""
+
+    __tablename__ = "conversation_shares"
+    __table_args__ = (
+        Index("ix_conversation_shares_conv_created", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200), default="分享的对话")
+    selected_message_ids: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    include_reasoning: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    snapshot_messages: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    view_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

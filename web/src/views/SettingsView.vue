@@ -543,6 +543,68 @@ async function disableProfileContext() {
     profileContextSaving.value = false;
   }
 }
+
+// Share sensitive-info AI check toggle + billing confirmation modal
+const shareSensitiveCheckEnabled = computed(() =>
+  Boolean(auth.user?.share_sensitive_check_enabled),
+);
+const shareSensitiveSaving = ref(false);
+const shareSensitiveMsg = ref<string | null>(null);
+const shareSensitiveErr = ref<string | null>(null);
+const shareSensitiveModalOpen = ref(false);
+const shareSensitiveModalErr = ref<string | null>(null);
+
+function onToggleShareSensitiveCheck() {
+  if (shareSensitiveSaving.value) return;
+  shareSensitiveMsg.value = null;
+  shareSensitiveErr.value = null;
+  shareSensitiveModalErr.value = null;
+  if (!shareSensitiveCheckEnabled.value) {
+    shareSensitiveModalOpen.value = true;
+  } else {
+    void disableShareSensitiveCheck();
+  }
+}
+
+async function confirmEnableShareSensitiveCheck() {
+  shareSensitiveSaving.value = true;
+  shareSensitiveModalErr.value = null;
+  shareSensitiveMsg.value = null;
+  shareSensitiveErr.value = null;
+  try {
+    await api.put("/users/me/share-sensitive-check", {
+      enabled: true,
+      acknowledged_billing: true,
+    });
+    await auth.refreshUser();
+    shareSensitiveModalOpen.value = false;
+    shareSensitiveMsg.value = "已开启分享前 AI 敏感信息检测";
+  } catch (e: any) {
+    shareSensitiveModalErr.value =
+      typeof e?.detail?.detail === "string" ? e.detail.detail : (e?.message ?? "开启失败");
+  } finally {
+    shareSensitiveSaving.value = false;
+  }
+}
+
+async function disableShareSensitiveCheck() {
+  shareSensitiveSaving.value = true;
+  shareSensitiveMsg.value = null;
+  shareSensitiveErr.value = null;
+  try {
+    await api.put("/users/me/share-sensitive-check", {
+      enabled: false,
+      acknowledged_billing: false,
+    });
+    await auth.refreshUser();
+    shareSensitiveMsg.value = "已关闭分享前 AI 敏感信息检测";
+  } catch (e: any) {
+    shareSensitiveErr.value =
+      typeof e?.detail?.detail === "string" ? e.detail.detail : (e?.message ?? "关闭失败");
+  } finally {
+    shareSensitiveSaving.value = false;
+  }
+}
 </script>
 
 <template>
@@ -1149,6 +1211,46 @@ async function disableProfileContext() {
             </p>
           </section>
 
+          <!-- Share Sensitive Info AI Check Switch Card -->
+          <section class="rounded-[24px] bg-sidebar p-5 dark:bg-surface">
+            <div class="flex items-start justify-between gap-4">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="text-[15px] font-semibold text-fg">分享前 AI 敏感信息检测</h2>
+                  <BaseBadge :tone="shareSensitiveCheckEnabled ? 'green' : 'gray'">
+                    {{ shareSensitiveCheckEnabled ? "已开启" : "未开启" }}
+                  </BaseBadge>
+                </div>
+                <p class="mt-1 text-[13px] leading-relaxed text-fg-muted">
+                  手动开启后，每次生成对话只读分享链接前，系统会将已勾选的上下文打包交由 AI 识别是否存在隐私、密钥凭据或风险内容并给出提示（会产生额外模型计费）。
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="shareSensitiveCheckEnabled"
+                aria-label="分享前 AI 敏感信息检测"
+                :disabled="shareSensitiveSaving"
+                class="focus-ring relative mt-0.5 inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                :class="shareSensitiveCheckEnabled ? 'bg-primary' : 'bg-line-strong'"
+                @click="onToggleShareSensitiveCheck"
+              >
+                <span
+                  class="h-6 w-6 rounded-full bg-canvas shadow-xs transition-transform"
+                  :class="shareSensitiveCheckEnabled ? 'translate-x-5' : 'translate-x-0'"
+                />
+              </button>
+            </div>
+
+            <p v-if="shareSensitiveErr" role="alert" class="mt-2.5 text-[12.5px] text-danger">
+              {{ shareSensitiveErr }}
+            </p>
+            <p v-else-if="shareSensitiveMsg" role="status" aria-live="polite" class="mt-2.5 text-[12.5px] text-success">
+              {{ shareSensitiveMsg }}
+            </p>
+          </section>
+
           <!-- Login Devices entry -> Devices tab -->
           <section class="flex items-center justify-between gap-4 rounded-[24px] bg-sidebar p-5 dark:bg-surface">
             <div class="min-w-0">
@@ -1471,6 +1573,48 @@ async function disableProfileContext() {
         </BaseButton>
         <BaseButton variant="danger" rounded="full" :loading="loggingOut" @click="confirmLogout">
           确认退出
+        </BaseButton>
+      </template>
+    </BaseModal>
+
+    <!-- Share Sensitive Check Billing Consent Modal -->
+    <BaseModal
+      :open="shareSensitiveModalOpen"
+      title="开启分享前 AI 敏感信息检测"
+      @close="shareSensitiveModalOpen = false"
+    >
+      <div class="space-y-3 text-[13.5px] leading-relaxed text-fg-muted">
+        <p>
+          开启后，每次生成对话只读分享链接前，系统会将您勾选的对话上下文打包发送给 AI 模型，自动识别可能包含的：
+        </p>
+        <ul class="list-disc space-y-1 pl-5">
+          <li>API Key、Token、密码、数据库连接串等密钥凭据；</li>
+          <li>手机号、身份证号、邮箱、住址、财务等个人隐私信息；</li>
+          <li>内部机密或其它潜在高风险内容。</li>
+        </ul>
+        <p class="rounded-xl bg-surface-2 px-3 py-2 text-[12.5px] font-medium text-fg">
+          计费说明：每次检测会发起一次独立的 AI 模型调用，并按实际消耗的 Token 正常计费（扣减您的可用额度/积分）。检测出风险后，您仍可选择确认继续分享。
+        </p>
+        <p v-if="shareSensitiveModalErr" role="alert" class="text-[12.5px] text-danger">
+          {{ shareSensitiveModalErr }}
+        </p>
+      </div>
+      <template #footer>
+        <BaseButton
+          variant="soft"
+          rounded="full"
+          :disabled="shareSensitiveSaving"
+          @click="shareSensitiveModalOpen = false"
+        >
+          取消
+        </BaseButton>
+        <BaseButton
+          variant="primary"
+          rounded="full"
+          :loading="shareSensitiveSaving"
+          @click="confirmEnableShareSensitiveCheck"
+        >
+          我已知晓额外计费并开启
         </BaseButton>
       </template>
     </BaseModal>

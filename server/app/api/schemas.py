@@ -115,6 +115,7 @@ class UserOut(BaseModel):
     ai_reactions_enabled: bool = True
     ai_posts_enabled: bool = False
     ai_posts_consented_at: datetime | None = None
+    share_sensitive_check_enabled: bool = False
     email_verified_at: datetime | None = None
     membership_tier: str
     membership_expires_at: datetime | None
@@ -217,11 +218,24 @@ ConversationKind = Literal["main", "side"]
 
 class ConversationCreate(BaseModel):
     title: str = Field(default="新旁聊", max_length=200)
+    project_id: uuid.UUID | None = None
 
 
 class ConversationUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     is_pinned: bool | None = None
+    project_id: uuid.UUID | None = None
+
+
+class ConversationForkRequest(BaseModel):
+    message_id: uuid.UUID | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    project_id: uuid.UUID | None = None
+
+
+class ShareSensitiveCheckToggleRequest(BaseModel):
+    enabled: bool
+    acknowledged_billing: bool = False
 
 
 class MessageReactionOut(BaseModel):
@@ -286,6 +300,10 @@ class ConversationOut(BaseModel):
 
     id: uuid.UUID
     kind: ConversationKind = "side"
+    project_id: uuid.UUID | None = None
+    forked_from_conversation_id: uuid.UUID | None = None
+    forked_from_message_id: uuid.UUID | None = None
+    forked_from_title: str | None = None
     title: str
     is_pinned: bool = False
     pinned_at: datetime | None = None
@@ -329,6 +347,18 @@ class RagScopeRequest(BaseModel):
     include_chats: bool = True
 
 
+class MessageQuoteIn(BaseModel):
+    message_id: uuid.UUID
+    role: Literal["user", "assistant"] = "assistant"
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class MessageQuoteOut(BaseModel):
+    message_id: str
+    role: str
+    text: str
+
+
 class SendMessageRequest(BaseModel):
     content: str = Field(default="", max_length=32000)
     file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
@@ -336,6 +366,7 @@ class SendMessageRequest(BaseModel):
     model_route: ModelRouteType = "auto"
     model_id: uuid.UUID | None = None
     rag_scope: RagScopeRequest | None = None
+    quotes: list[MessageQuoteIn] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def require_content_or_files(self) -> "SendMessageRequest":
@@ -351,6 +382,7 @@ class EditMessageRequest(BaseModel):
     model_route: ModelRouteType = "auto"
     model_id: uuid.UUID | None = None
     rag_scope: RagScopeRequest | None = None
+    quotes: list[MessageQuoteIn] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def require_content_or_files(self) -> "EditMessageRequest":
@@ -1242,3 +1274,144 @@ class PostListOut(BaseModel):
 class PostDiscussOut(BaseModel):
     conversation_id: uuid.UUID
     prefill_prompt: str
+
+
+
+# ── Projects (项目空间) ─────────────────────────────────────────────────────────
+
+ProjectMemoryMode = Literal["inherit", "isolated"]
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    icon: str = Field(default="", max_length=32)
+    color: str = Field(default="", max_length=24)
+    system_prompt: str = Field(default="", max_length=8000)
+    default_model_id: uuid.UUID | None = None
+    default_model_route: ModelRouteType = "auto"
+    default_skills: list[str] = Field(default_factory=list, max_length=10)
+    memory_mode: ProjectMemoryMode = "inherit"
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    icon: str | None = Field(default=None, max_length=32)
+    color: str | None = Field(default=None, max_length=24)
+    system_prompt: str | None = Field(default=None, max_length=8000)
+    default_model_id: uuid.UUID | None = None
+    default_model_route: ModelRouteType | None = None
+    default_skills: list[str] | None = Field(default=None, max_length=10)
+    memory_mode: ProjectMemoryMode | None = None
+    is_archived: bool | None = None
+    sort_order: int | None = None
+
+
+class ProjectFileOut(BaseModel):
+    id: uuid.UUID
+    filename: str
+    ext: str
+    mime_type: str
+    category: str
+    size_bytes: int
+    index_status: str = "ready"
+    created_at: datetime
+
+
+class ProjectFileAttachRequest(BaseModel):
+    file_ids: list[uuid.UUID] = Field(min_length=1, max_length=20)
+
+
+class ProjectOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    description: str = ""
+    icon: str = ""
+    color: str = ""
+    system_prompt: str = ""
+    default_model_id: uuid.UUID | None = None
+    default_model_route: str = "auto"
+    default_skills: list[str] = Field(default_factory=list)
+    memory_mode: str = "inherit"
+    is_archived: bool = False
+    sort_order: int = 0
+    conversation_count: int = 0
+    file_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectDetailOut(ProjectOut):
+    files: list[ProjectFileOut] = Field(default_factory=list)
+
+
+# ── Conversation Shares & Sensitive Check (只读分享与敏感检测) ──────────────────────
+
+
+class ConversationShareCreate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    selected_message_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    select_all: bool = False
+    expires_in_hours: int | None = Field(default=None, ge=1, le=24 * 365)
+    include_reasoning: bool = False
+
+
+class ConversationShareOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    token: str
+    title: str
+    include_reasoning: bool = False
+    message_count: int = 0
+    view_count: int = 0
+    is_revoked: bool = False
+    expires_at: datetime | None = None
+    created_at: datetime
+
+
+class PublicShareMessageOut(BaseModel):
+    id: str
+    role: str
+    content: str
+    created_at: str
+    reasoning: str | None = None
+    quotes: list[MessageQuoteOut] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PublicShareDetailOut(BaseModel):
+    token: str
+    title: str
+    author_display_name: str
+    include_reasoning: bool = False
+    view_count: int = 0
+    expires_at: datetime | None = None
+    created_at: datetime
+    messages: list[PublicShareMessageOut] = Field(default_factory=list)
+
+
+class ShareSensitiveCheckRequest(BaseModel):
+    selected_message_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    select_all: bool = False
+    include_reasoning: bool = False
+
+
+class SensitiveFindingOut(BaseModel):
+    category: str
+    severity: Literal["low", "medium", "high"] = "medium"
+    excerpt: str
+    reason: str
+    message_id: str | None = None
+
+
+class ShareSensitiveCheckResponse(BaseModel):
+    has_risk: bool = False
+    risk_level: Literal["none", "low", "medium", "high"] = "none"
+    summary: str = ""
+    findings: list[SensitiveFindingOut] = Field(default_factory=list)
+    billed_tokens: int = 0

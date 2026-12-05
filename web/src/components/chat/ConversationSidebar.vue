@@ -2,11 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { streamSSE } from "../../api/sse";
-import type { Conversation } from "../../types";
+import type { Conversation, Project } from "../../types";
 import { useAuthStore } from "../../stores/auth";
 import { sortConversations } from "../../stores/conversations";
 import { useCreditsStore } from "../../stores/credits";
 import { usePostsStore } from "../../stores/posts";
+import { useProjectsStore } from "../../stores/projects";
 import { useTheme, type ThemePreference } from "../../lib/theme";
 import { isDesktopHost } from "../../host";
 import { isDesktopShell } from "../../host/chrome";
@@ -39,10 +40,16 @@ const emit = defineEmits<{
   close: [];
   "open-search": [];
   "drag-progress": [number | null];
+  "create-project": [];
+  "edit-project": [Project];
+  "create-in-project": [string];
+  "share-conversation": [Conversation];
+  "move-to-project": [string, string | null];
 }>();
 
 const router = useRouter();
 const auth = useAuthStore();
+const projectsStore = useProjectsStore();
 const credits = useCreditsStore();
 const postsStore = usePostsStore();
 const { preference, set: setTheme } = useTheme();
@@ -284,7 +291,13 @@ const deleteSaving = ref(false);
 const deleteError = ref<string | null>(null);
 const openMenuId = ref<string | null>(null);
 
-const sortedSides = computed(() => sortConversations(props.sideConversations));
+const sortedSides = computed(() => {
+  const activeProj = projectsStore.activeProjectId;
+  const list = activeProj
+    ? props.sideConversations.filter((c) => c.project_id === activeProj)
+    : props.sideConversations;
+  return sortConversations(list);
+});
 const pinnedSides = computed(() => sortedSides.value.filter((c) => c.is_pinned));
 const recentSides = computed(() => sortedSides.value.filter((c) => !c.is_pinned));
 
@@ -772,6 +785,74 @@ const isMainActive = computed(
               主聊
             </span>
           </button>
+          <button
+            v-if="mainConversation"
+            type="button"
+            class="mt-1 flex w-full items-center justify-end gap-1 px-2 text-[11px] text-fg-faint hover:text-fg"
+            @click="emit('share-conversation', mainConversation)"
+          >
+            <span>分享主聊选定消息</span>
+          </button>
+        </div>
+
+        <!-- Project Spaces Section -->
+        <div class="shrink-0 px-3 pb-1 pt-1">
+          <div class="flex items-center justify-between px-1 pb-1">
+            <span class="text-[12.5px] font-medium text-fg-faint">项目空间</span>
+            <button
+              type="button"
+              class="rounded-md px-1.5 py-0.5 text-[11.5px] text-fg-muted hover:bg-hover hover:text-fg"
+              title="新建项目空间"
+              @click="emit('create-project')"
+            >
+              + 新建
+            </button>
+          </div>
+          <div v-if="projectsStore.projects.length" class="space-y-0.5">
+            <button
+              v-if="projectsStore.activeProjectId"
+              type="button"
+              class="flex w-full items-center justify-between rounded-lg px-2 py-1 text-[12px] text-accent hover:bg-hover"
+              @click="projectsStore.setActiveProject(null)"
+            >
+              <span>← 返回全部旁聊</span>
+            </button>
+            <div
+              v-for="proj in projectsStore.projects"
+              :key="proj.id"
+              class="group/proj flex items-center gap-1 rounded-xl px-2 py-1.5 text-[13px] transition-colors"
+              :class="
+                projectsStore.activeProjectId === proj.id
+                  ? 'bg-hover/95 text-fg font-medium dark:bg-active'
+                  : 'text-fg-muted hover:bg-hover/65 hover:text-fg'
+              "
+            >
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                @click="projectsStore.setActiveProject(projectsStore.activeProjectId === proj.id ? null : proj.id)"
+              >
+                <span class="shrink-0 text-xs">{{ proj.icon || "📁" }}</span>
+                <span class="truncate">{{ proj.name }}</span>
+              </button>
+              <button
+                type="button"
+                class="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[11px] text-fg-faint hover:bg-surface hover:text-fg group-hover/proj:inline-flex"
+                title="在项目中新建对话"
+                @click.stop="emit('create-in-project', proj.id)"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                class="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[11px] text-fg-faint hover:bg-surface hover:text-fg group-hover/proj:inline-flex"
+                title="编辑项目"
+                @click.stop="emit('edit-project', proj)"
+              >
+                ⚙
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Side Chats Section Header + New Side Chat Button -->
@@ -876,6 +957,36 @@ const isMainActive = computed(
                         <AppIcon name="edit" class="h-4 w-4 shrink-0" :stroke-width="1.8" />
                         重命名
                       </button>
+                      <button
+                        type="button"
+                        class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-fg-muted transition-colors hover:bg-hover hover:text-fg"
+                        @click="openMenuId = null; emit('share-conversation', c)"
+                      >
+                        <AppIcon name="external-link" class="h-4 w-4 shrink-0" :stroke-width="1.8" />
+                        分享只读链接
+                      </button>
+                      <div v-if="projectsStore.projects.length" class="my-1 border-t border-line/60 pt-1">
+                        <p class="px-2.5 py-0.5 text-[11px] text-fg-faint">归属项目</p>
+                        <button
+                          v-if="c.project_id"
+                          type="button"
+                          class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[12px] text-fg-muted hover:bg-hover hover:text-fg"
+                          @click="openMenuId = null; emit('move-to-project', c.id, null)"
+                        >
+                          移出项目
+                        </button>
+                        <button
+                          v-for="proj in projectsStore.projects"
+                          :key="proj.id"
+                          type="button"
+                          class="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[12px] transition-colors hover:bg-hover"
+                          :class="c.project_id === proj.id ? 'font-medium text-accent' : 'text-fg-muted hover:text-fg'"
+                          @click="openMenuId = null; emit('move-to-project', c.id, proj.id)"
+                        >
+                          <span>{{ proj.icon || "📁" }}</span>
+                          <span class="truncate">{{ proj.name }}</span>
+                        </button>
+                      </div>
                       <button
                         type="button"
                         class="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-danger transition-colors hover:bg-danger-weak"

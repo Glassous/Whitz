@@ -22,6 +22,7 @@ from app.api.schemas import (
     CreditStatusOut,
     ProfileContextUpdateRequest,
     RedeemRequest,
+    ShareSensitiveCheckToggleRequest,
     UpdateAiPostsRequest,
     UpdateAiReactionsRequest,
     UpdateAssistantRequest,
@@ -544,6 +545,38 @@ async def update_ai_posts(
             target_id=user.id,
             request=request,
             diff={"before": {"ai_posts_enabled": prev}, "after": {"ai_posts_enabled": next_val}},
+        )
+    return user
+
+
+@router.put("/me/share-sensitive-check", response_model=UserOut)
+async def update_share_sensitive_check(
+    body: ShareSensitiveCheckToggleRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    next_val = bool(body.enabled)
+    if next_val and not body.acknowledged_billing:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "开启分享敏感信息检测前，需先确认额外模型调用计费说明",
+        )
+    prev = bool(getattr(user, "share_sensitive_check_enabled", False))
+    if prev != next_val:
+        user.share_sensitive_check_enabled = next_val
+        await db.commit()
+        await db.refresh(user)
+        await audit.record(
+            "user.share_sensitive_check_toggle",
+            actor=user,
+            target_type="user",
+            target_id=user.id,
+            request=request,
+            diff={
+                "before": {"share_sensitive_check_enabled": prev},
+                "after": {"share_sensitive_check_enabled": next_val},
+            },
         )
     return user
 

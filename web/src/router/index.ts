@@ -12,6 +12,7 @@ export const appRoutes: RouteRecordRaw[] = [
   { path: "/login", name: "login", component: () => import("../views/LoginView.vue"), meta: { guestOnly: true } },
   { path: "/register", name: "register", component: () => import("../views/RegisterView.vue"), meta: { guestOnly: true } },
   { path: "/forgot", name: "forgot", component: () => import("../views/ForgotPasswordView.vue"), meta: { guestOnly: true } },
+  { path: "/share/:token", name: "share-public", component: () => import("../views/ShareView.vue") },
   {
     path: "/",
     component: () => import("../layouts/AppShellLayout.vue"),

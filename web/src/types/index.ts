@@ -30,6 +30,7 @@ export interface User {
   ai_reactions_enabled?: boolean;
   ai_posts_enabled?: boolean;
   ai_posts_consented_at?: string | null;
+  share_sensitive_check_enabled?: boolean;
   created_at: string;
 }
 
@@ -141,6 +142,10 @@ export type ConversationKind = "main" | "side";
 export interface Conversation {
   id: string;
   kind?: ConversationKind;
+  project_id?: string | null;
+  forked_from_conversation_id?: string | null;
+  forked_from_message_id?: string | null;
+  forked_from_title?: string | null;
   title: string;
   plan: Plan | null;
   active_run_id: string | null;
@@ -389,6 +394,7 @@ export interface ToolPayload {
   artifacts?: WorkspaceArtifactMeta[];
   citations?: CitationItem[];
   rag_metrics?: Record<string, any> | null;
+  quotes?: MessageQuote[];
 }
 
 export type UserReactionType = "like" | "love" | "insightful" | "celebrate" | "dislike";
@@ -850,4 +856,102 @@ export interface UserMcpProbeResult {
   ok: boolean;
   tools: McpToolSchema[];
   error?: string | null;
+}
+
+
+export interface MessageQuote {
+  message_id: string;
+  role: "user" | "assistant";
+  text: string;
+}
+
+export type ProjectMemoryMode = "inherit" | "isolated";
+
+export interface ProjectFile {
+  id: string;
+  filename: string;
+  ext: string;
+  mime_type: string;
+  category: string;
+  size_bytes: number;
+  index_status: string;
+  created_at: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  system_prompt: string;
+  default_model_id: string | null;
+  default_model_route: string;
+  default_skills: string[];
+  memory_mode: ProjectMemoryMode;
+  is_archived: boolean;
+  sort_order: number;
+  conversation_count: number;
+  file_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectDetail extends Project {
+  files: ProjectFile[];
+}
+
+export interface ConversationShare {
+  id: string;
+  conversation_id: string;
+  token: string;
+  title: string;
+  include_reasoning: boolean;
+  message_count: number;
+  view_count: number;
+  is_revoked: boolean;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface PublicShareMessage {
+  id: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  created_at: string;
+  reasoning?: string | null;
+  quotes?: MessageQuote[];
+  attachments?: Array<{
+    filename: string;
+    ext: string;
+    category: string;
+    size_bytes: number;
+  }>;
+}
+
+export interface PublicShareDetail {
+  token: string;
+  title: string;
+  author_display_name: string;
+  include_reasoning: boolean;
+  view_count: number;
+  expires_at: string | null;
+  created_at: string;
+  messages: PublicShareMessage[];
+}
+
+export interface SensitiveFinding {
+  category: string;
+  severity: "low" | "medium" | "high";
+  excerpt: string;
+  reason: string;
+  message_id?: string | null;
+}
+
+export interface ShareSensitiveCheckResult {
+  has_risk: boolean;
+  risk_level: "none" | "low" | "medium" | "high";
+  summary: string;
+  findings: SensitiveFinding[];
+  billed_tokens: number;
 }

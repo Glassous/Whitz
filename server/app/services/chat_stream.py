@@ -19,6 +19,8 @@ from app.db.models import (
     ConversationFile,
     Message,
     MessageChunk,
+    Project,
+    ProjectFile,
     ToolInvocation,
     User,
 )
@@ -1309,9 +1311,33 @@ async def _prepare_turn_context(
     skill_names: list[str] | None,
     query_text: str = "",
     *,
+    quotes: list[dict[str, Any]] | None = None,
     stateless_context: bool = False,
 ) -> dict[str, Any]:
     conv_id = conv.id
+    project_obj: Project | None = None
+    project_files: list[ConversationFile] = []
+    if not stateless_context and getattr(conv, "project_id", None) is not None:
+        proj = await db.get(Project, conv.project_id)
+        if proj is not None and proj.user_id == user.id:
+            project_obj = proj
+            project_files = list(
+                (
+                    await db.execute(
+                        select(ConversationFile)
+                        .join(ProjectFile, ProjectFile.file_id == ConversationFile.id)
+                        .where(
+                            ProjectFile.project_id == proj.id,
+                            ProjectFile.user_id == user.id,
+                            ConversationFile.user_id == user.id,
+                            ConversationFile.status == "ready",
+                        )
+                        .order_by(ProjectFile.created_at.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
     conv_files = await file_uploads.list_conversation_workspace_files(
         db,
         user_id=user.id,
@@ -1350,7 +1376,8 @@ async def _prepare_turn_context(
 
     # Slim context budget: include ALL current-conversation & attached files, plus at most 6 recent extra library files
     # (the remaining library files stay searchable via UnifiedKnowledgeRetriever without bloating every turn's prompt)
-    seen_file_ids = {f.id for f in [*conv_files, *global_attached]}
+    project_file_ids = {f.id for f in project_files}
+    seen_file_ids = {f.id for f in [*conv_files, *global_attached, *project_files]}
     extra_library: list[ConversationFile] = []
     if not stateless_context:
         recent_library_files = list(
@@ -1369,7 +1396,8 @@ async def _prepare_turn_context(
             .all()
         )
         extra_library = [f for f in recent_library_files if f.id not in seen_file_ids]
-    all_context_files = [*conv_files, *global_attached, *extra_library[:6]]
+    unique_project_files = [f for f in project_files if f.id not in (conv_file_ids | {g.id for g in global_attached})]
+    all_context_files = [*conv_files, *global_attached, *unique_project_files, *extra_library[:6]]
     by_id = {f.id: f for f in all_context_files}
     attached_files = [by_id[fid] for fid in requested_ids if fid in by_id]
     if stateless_context:
@@ -1380,10 +1408,14 @@ async def _prepare_turn_context(
     by_skill_name = {s["name"]: s for s in enabled_skills}
     hidden_builtins = skills_service.hidden_builtin_names()
 
+    effective_skill_names = skill_names
+    if not effective_skill_names and project_obj is not None and project_obj.default_skills:
+        effective_skill_names = [str(s) for s in project_obj.default_skills if str(s).strip()]
+
     cleaned_skills: list[str] = []
-    if skill_names:
+    if effective_skill_names:
         seen_skills: set[str] = set()
-        for raw_name in skill_names:
+        for raw_name in effective_skill_names:
             name = (raw_name or "").strip()
             if not name or name in seen_skills or name.lower() in hidden_builtins:
                 continue
@@ -1413,6 +1445,25 @@ async def _prepare_turn_context(
     if cleaned_skills:
         user_payload["skills"] = cleaned_skills
 
+    sanitized_quotes: list[dict[str, str]] = []
+    if quotes:
+        for q in quotes[:5]:
+            if not isinstance(q, dict):
+                continue
+            qtext = str(q.get("text") or "").strip()[:2000]
+            if not qtext:
+                continue
+            qrole = "user" if q.get("role") == "user" else "assistant"
+            sanitized_quotes.append(
+                {
+                    "message_id": str(q.get("message_id") or ""),
+                    "role": qrole,
+                    "text": qtext,
+                }
+            )
+        if sanitized_quotes:
+            user_payload["quotes"] = sanitized_quotes
+
     provenance_map = await file_provenance.resolve_files_provenance(db, user, all_context_files)
     attached_id_set = {af.id for af in attached_files}
     workspace_id_set = conv_file_ids | {f.id for f in global_attached}
@@ -1427,7 +1478,11 @@ async def _prepare_turn_context(
             "mime_type": f.mime_type,
             "size_bytes": f.size_bytes,
             "is_global": True,
-            "scope": "conversation" if f.id in workspace_id_set else "library",
+            "scope": (
+                "conversation"
+                if f.id in workspace_id_set
+                else ("project" if f.id in project_file_ids else "library")
+            ),
             "attached": f.id in attached_id_set,
             "index_status": f.index_status or "ready",
             "summary": (f.summary or "")[:140] if f.summary else None,
@@ -1450,6 +1505,10 @@ async def _prepare_turn_context(
     ]
 
     instruction_parts: list[str] = []
+    if project_obj is not None and (project_obj.system_prompt or "").strip():
+        instruction_parts.append(
+            f"【当前项目空间：{project_obj.name}】\n{project_obj.system_prompt.strip()}"
+        )
     prof_ctx = profile_context.build_profile_context(user)
     if prof_ctx:
         instruction_parts.append(prof_ctx)
@@ -1483,9 +1542,10 @@ async def _prepare_turn_context(
                 conv.working_state, rolling_summary=conv.rolling_summary
             )
 
+    project_isolated = project_obj is not None and project_obj.memory_mode == "isolated"
     memory_index = ""
     pinned_memories = ""
-    if bool(user.memory_enabled):
+    if bool(user.memory_enabled) and not project_isolated:
         try:
             memory_index = await memory_service.build_memory_index_prompt(db, user.id)
         except Exception as exc:
@@ -1497,6 +1557,7 @@ async def _prepare_turn_context(
 
     return {
         "user_payload": user_payload or None,
+        "effective_input": cross_chat_memory.prepend_quotes_to_input(query_text, sanitized_quotes),
         "instructions": "\n\n".join(instruction_parts) if instruction_parts else None,
         "profile_context": prof_ctx,
         "persona": user.persona or "",
@@ -1627,6 +1688,7 @@ async def stream_chat(
     user_tier: str = "free",
     allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
+    quotes: list[dict[str, Any]] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
     run_slot: str | None = None,
@@ -1668,7 +1730,14 @@ async def stream_chat(
             # Load cursor-aligned verbatim history (zero black-hole gaps & zero archived duplication)
             history = [] if stateless else await cross_chat_memory.load_cursor_aligned_history(db, conv)
             turn_ctx = await _prepare_turn_context(
-                db, user, conv, file_ids, skill_names, query_text=content, stateless_context=stateless
+                db,
+                user,
+                conv,
+                file_ids,
+                skill_names,
+                query_text=content,
+                quotes=quotes,
+                stateless_context=stateless,
             )
             effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
@@ -1722,7 +1791,7 @@ async def stream_chat(
                 user,
                 assistant,
                 user_msg.id,
-                content,
+                turn_ctx.get("effective_input") or content,
                 turn_ctx,
                 conversation_history=history or None,
                 model_route=model_route,
@@ -1781,6 +1850,7 @@ async def stream_regenerate(
     user_tier: str = "free",
     allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
+    quotes: list[dict[str, Any]] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
     run_slot: str | None = None,
@@ -1901,9 +1971,17 @@ async def stream_regenerate(
                     except ValueError:
                         pass
             skill_names = [str(s) for s in (prompt_payload.get("skills") or []) if str(s).strip()]
+            orig_quotes = prompt_payload.get("quotes") if isinstance(prompt_payload.get("quotes"), list) else None
 
             turn_ctx = await _prepare_turn_context(
-                db, user, conv, file_ids, skill_names, query_text=user_msg.content, stateless_context=stateless
+                db,
+                user,
+                conv,
+                file_ids,
+                skill_names,
+                query_text=user_msg.content,
+                quotes=orig_quotes,
+                stateless_context=stateless,
             )
             effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
@@ -1949,7 +2027,7 @@ async def stream_regenerate(
                 user,
                 assistant,
                 user_msg.id,
-                user_msg.content,
+                turn_ctx.get("effective_input") or user_msg.content,
                 turn_ctx,
                 conversation_history=history or None,
                 model_route=model_route,
@@ -2010,6 +2088,7 @@ async def stream_edit(
     user_tier: str = "free",
     allowed_model_ids: list[str] | None = None,
     rag_scope: dict[str, Any] | None = None,
+    quotes: list[dict[str, Any]] | None = None,
     max_seconds: int | None = None,
     max_tool_iterations: int | None = None,
     run_slot: str | None = None,
@@ -2108,7 +2187,14 @@ async def stream_edit(
             history = [] if stateless else await cross_chat_memory.load_cursor_aligned_history(db, conv)
 
             turn_ctx = await _prepare_turn_context(
-                db, user, conv, eff_file_ids, skill_names, query_text=content, stateless_context=stateless
+                db,
+                user,
+                conv,
+                eff_file_ids,
+                skill_names,
+                query_text=content,
+                quotes=quotes,
+                stateless_context=stateless,
             )
             effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
@@ -2173,7 +2259,7 @@ async def stream_edit(
                 user,
                 assistant,
                 user_msg.id,
-                content,
+                turn_ctx.get("effective_input") or content,
                 turn_ctx,
                 conversation_history=history or None,
                 model_route=model_route,

@@ -29,8 +29,10 @@ from app.api.routes import (
     memory,
     models as models_routes,
     posts,
+    projects,
     schedules,
     search,
+    shares,
     skills,
     users,
 )
@@ -145,6 +147,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_quant.router)
     app.include_router(models_routes.router)
     app.include_router(conversations.router)
+    app.include_router(projects.router)
+    app.include_router(shares.router)
     app.include_router(files.router)
     app.include_router(library.router)
     app.include_router(memory.router)

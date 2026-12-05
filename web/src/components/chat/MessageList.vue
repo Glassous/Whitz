@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, ref, watch } from "vue";
-import type { CitationItem, ConversationFile, DeliverableTarget, Message } from "../../types";
+import type { CitationItem, ConversationFile, DeliverableTarget, Message, MessageQuote } from "../../types";
 import { useChatStore } from "../../stores/chat";
 import { useSmartStreamScroll } from "../../composables/useSmartStreamScroll";
 import { useChatTimeNow } from "../../composables/useChatTimeNow";
@@ -13,12 +13,15 @@ const props = defineProps<{
   focusMessageId?: string | null;
   downloadingFileId?: string | null;
   bottomInset?: number;
+  isMainConversation?: boolean;
 }>();
 const emit = defineEmits<{
   steps: [id: string];
   "focus-handled": [];
   regenerate: [assistantMessageId: string];
   edit: [userMessageId: string, content: string];
+  quote: [quote: MessageQuote];
+  fork: [messageId: string];
   "preview-html": [html: string];
   "preview-file": [file: ConversationFile];
   "open-deliverable": [target: DeliverableTarget];
@@ -37,6 +40,53 @@ const itemRefs = ref<(HTMLElement | null)[]>([]);
 const baseBottomGap = computed(() => Math.max(DEFAULT_BOTTOM_GAP, (props.bottomInset ?? 0) + 20));
 const extraTurnSpacer = ref(0);
 const highlightedId = ref<string | null>(null);
+const selectionQuote = ref<{ quote: MessageQuote; top: number; left: number } | null>(null);
+
+function onListMouseUp() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !container.value) {
+    selectionQuote.value = null;
+    return;
+  }
+  const text = sel.toString().trim();
+  if (!text || text.length < 2) {
+    selectionQuote.value = null;
+    return;
+  }
+  const anchorEl =
+    sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement ?? null;
+  const contentBox = anchorEl?.closest("[data-message-content]");
+  const msgEl = anchorEl?.closest("[data-message-id]") as HTMLElement | null;
+  if (!contentBox || !msgEl) {
+    selectionQuote.value = null;
+    return;
+  }
+  const msgId = msgEl.dataset.messageId;
+  const msgRole = msgEl.dataset.messageRole === "user" ? "user" : "assistant";
+  if (!msgId) {
+    selectionQuote.value = null;
+    return;
+  }
+  const range = sel.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+  const cRect = container.value.getBoundingClientRect();
+  selectionQuote.value = {
+    quote: {
+      message_id: msgId,
+      role: msgRole,
+      text: text.slice(0, 2000),
+    },
+    top: Math.max(12, rect.top - cRect.top + container.value.scrollTop - 38),
+    left: Math.min(Math.max(16, rect.left - cRect.left + rect.width / 2 - 48), Math.max(16, cRect.width - 120)),
+  };
+}
+
+function applySelectionQuote() {
+  if (!selectionQuote.value) return;
+  emit("quote", selectionQuote.value.quote);
+  selectionQuote.value = null;
+  window.getSelection()?.removeAllRanges();
+}
 
 let turnRevealActive = false;
 let turnRevealInitialized = false;
@@ -249,7 +299,23 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="container" v-scrollbar tabindex="-1" class="custom-scrollbar h-full overflow-y-auto outline-none">
+  <div
+    ref="container"
+    v-scrollbar
+    tabindex="-1"
+    class="custom-scrollbar relative h-full overflow-y-auto outline-none"
+    @mouseup="onListMouseUp"
+  >
+    <!-- Floating text-selection quote button -->
+    <button
+      v-if="selectionQuote"
+      type="button"
+      class="absolute z-30 inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-fg shadow-md transition-transform hover:scale-105"
+      :style="{ top: `${selectionQuote.top}px`, left: `${selectionQuote.left}px` }"
+      @mousedown.prevent="applySelectionQuote"
+    >
+      <span>+ 引用回复</span>
+    </button>
     <div ref="wrapper" class="relative mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-[88px] sm:px-6">
       <div
         v-for="(m, idx) in visibleMessages"
@@ -271,9 +337,13 @@ defineExpose({
           <MessageBubble
             :message="m"
             :downloading-file-id="downloadingFileId"
+            :is-main-conversation="isMainConversation"
             @steps="emit('steps', m.id)"
             @regenerate="emit('regenerate', $event)"
             @edit="(id, content) => emit('edit', id, content)"
+            @quote="emit('quote', $event)"
+            @fork="emit('fork', $event)"
+            @jump-to-message="scrollToMessage($event)"
             @preview-html="emit('preview-html', $event)"
             @preview-file="emit('preview-file', $event)"
             @open-deliverable="emit('open-deliverable', $event)"

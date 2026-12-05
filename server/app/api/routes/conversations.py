@@ -14,6 +14,7 @@ from app.api.schemas import (
     ConversationCreate,
     ConversationDetail,
     ConversationEpisodeOut,
+    ConversationForkRequest,
     ConversationOut,
     ConversationSearchHit,
     ConversationUpdate,
@@ -23,14 +24,16 @@ from app.db.models import (
     Conversation,
     ConversationEpisode,
     ConversationFile,
+    ConversationFileLink,
     FileChunk,
     MemoryEntry,
     Message,
+    Project,
     ScheduledTask,
     User,
 )
 from app.db.session import get_db
-from app.services import audit, cross_chat_memory, realtime_bus, run_supervisor, titles
+from app.services import audit, chat_stream, cross_chat_memory, realtime_bus, run_supervisor, titles
 from app.services.agent_client import AgentClient, AgentError
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -102,16 +105,54 @@ async def _load_conversation_with_messages(
     return loaded
 
 
+async def _validate_owned_project_id(
+    db: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    if project_id is None:
+        return None
+    proj = await db.get(Project, project_id)
+    if proj is None or proj.user_id != user_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "项目空间不存在")
+    return proj.id
+
+
+async def _populate_forked_titles(
+    db: AsyncSession, user_id: uuid.UUID, convs: list[Conversation]
+) -> None:
+    source_ids = {
+        c.forked_from_conversation_id for c in convs if getattr(c, "forked_from_conversation_id", None)
+    }
+    if not source_ids:
+        for c in convs:
+            setattr(c, "forked_from_title", None)
+        return
+    rows = (
+        await db.execute(
+            select(Conversation.id, Conversation.title).where(
+                Conversation.user_id == user_id,
+                Conversation.id.in_(source_ids),
+            )
+        )
+    ).all()
+    title_map = {cid: title for cid, title in rows}
+    for c in convs:
+        src_id = getattr(c, "forked_from_conversation_id", None)
+        setattr(c, "forked_from_title", title_map.get(src_id) if src_id else None)
+
+
 @router.get("", response_model=list[ConversationOut])
 async def list_conversations(
-    user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    project_id: uuid.UUID | None = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> list[Conversation]:
     await cross_chat_memory.ensure_main_conversation(db, user)
     main_first = case((Conversation.kind == "main", 0), else_=1)
+    stmt = select(Conversation).where(Conversation.user_id == user.id)
+    if project_id is not None:
+        stmt = stmt.where(Conversation.project_id == project_id)
     result = await db.execute(
-        select(Conversation)
-        .where(Conversation.user_id == user.id)
-        .order_by(
+        stmt.order_by(
             main_first.asc(),
             Conversation.is_pinned.desc(),
             Conversation.pinned_at.desc().nullslast(),
@@ -122,6 +163,7 @@ async def list_conversations(
     convs = list(result.scalars().all())
     scheduled_ids = await _scheduled_conversation_ids(db, user.id)
     _apply_scheduled_flag(convs, scheduled_ids)
+    await _populate_forked_titles(db, user.id, convs)
     return convs
 
 
@@ -262,7 +304,14 @@ async def create_conversation(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Conversation:
-    conv = Conversation(user_id=user.id, kind="side", title=body.title, thread_id=str(uuid.uuid4()))
+    proj_id = await _validate_owned_project_id(db, user.id, body.project_id)
+    conv = Conversation(
+        user_id=user.id,
+        kind="side",
+        project_id=proj_id,
+        title=body.title,
+        thread_id=str(uuid.uuid4()),
+    )
     db.add(conv)
     await db.commit()
     await db.refresh(conv)
@@ -272,11 +321,18 @@ async def create_conversation(
         target_type="conversation",
         target_id=conv.id,
         request=request,
+        metadata={"project_id": str(proj_id) if proj_id else None},
     )
     await realtime_bus.publish_user_event(
         user.id,
         "conversation.updated",
-        {"action": "created", "conversation_id": str(conv.id), "title": conv.title, "kind": conv.kind},
+        {
+            "action": "created",
+            "conversation_id": str(conv.id),
+            "title": conv.title,
+            "kind": conv.kind,
+            "project_id": str(proj_id) if proj_id else None,
+        },
     )
     return conv
 
@@ -292,6 +348,7 @@ async def get_conversation(
     loaded = await _load_conversation_with_messages(db, conv.id, before_id=before_id, limit=limit)
     scheduled_ids = await _scheduled_conversation_ids(db, user.id)
     _apply_scheduled_flag([loaded], scheduled_ids)
+    await _populate_forked_titles(db, user.id, [loaded])
     return loaded
 
 
@@ -308,6 +365,7 @@ async def rename_conversation(
 
     title_changed = False
     pin_changed = False
+    project_changed = False
 
     if body.title is not None:
         cleaned = body.title.strip()
@@ -322,7 +380,13 @@ async def rename_conversation(
         conv.pinned_at = datetime.now(timezone.utc) if body.is_pinned else None
         pin_changed = True
 
-    if title_changed or pin_changed:
+    if "project_id" in body.model_fields_set:
+        new_proj_id = await _validate_owned_project_id(db, user.id, body.project_id)
+        if new_proj_id != conv.project_id:
+            conv.project_id = new_proj_id
+            project_changed = True
+
+    if title_changed or pin_changed or project_changed:
         await db.commit()
         await db.refresh(conv)
         await realtime_bus.publish_user_event(
@@ -334,6 +398,7 @@ async def rename_conversation(
                 "title": conv.title,
                 "is_pinned": conv.is_pinned,
                 "pinned_at": conv.pinned_at.isoformat() if conv.pinned_at else None,
+                "project_id": str(conv.project_id) if conv.project_id else None,
             },
         )
 
@@ -355,9 +420,149 @@ async def rename_conversation(
             request=request,
             metadata={"is_pinned": conv.is_pinned},
         )
+    if project_changed:
+        await audit.record(
+            "conversation.move_project",
+            actor=user,
+            target_type="conversation",
+            target_id=conv.id,
+            request=request,
+            metadata={"project_id": str(conv.project_id) if conv.project_id else None},
+        )
     scheduled_ids = await _scheduled_conversation_ids(db, user.id)
     _apply_scheduled_flag([conv], scheduled_ids)
+    await _populate_forked_titles(db, user.id, [conv])
     return conv
+
+
+@router.post("/{conversation_id}/fork", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
+async def fork_conversation(
+    request: Request,
+    body: ConversationForkRequest | None = None,
+    conv: Conversation = Depends(get_owned_conversation),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Conversation:
+    if conv.kind == "main":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "主聊天不支持分支（Fork）")
+
+    rows = list(
+        (
+            await db.execute(
+                select(Message).where(Message.conversation_id == conv.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ordered = chat_stream.sort_messages(rows)
+    completed = [m for m in ordered if m.role in ("user", "assistant") and m.status == "completed"]
+
+    target_msg: Message | None = None
+    if body is not None and body.message_id is not None:
+        idx = next((i for i, m in enumerate(ordered) if m.id == body.message_id), None)
+        if idx is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "指定的分支消息不存在")
+        target_msg = ordered[idx]
+        prefix = [m for m in ordered[: idx + 1] if m.role in ("user", "assistant") and m.status == "completed"]
+    else:
+        prefix = completed
+        target_msg = prefix[-1] if prefix else None
+
+    target_proj_id = (
+        await _validate_owned_project_id(db, user.id, body.project_id)
+        if (body is not None and "project_id" in body.model_fields_set)
+        else conv.project_id
+    )
+    new_title = (
+        body.title.strip()
+        if (body is not None and body.title and body.title.strip())
+        else f"{conv.title}（分支）"
+    )[:200]
+
+    new_conv = Conversation(
+        user_id=user.id,
+        kind="side",
+        project_id=target_proj_id,
+        forked_from_conversation_id=conv.id,
+        forked_from_message_id=target_msg.id if target_msg is not None else None,
+        title=new_title,
+        thread_id=str(uuid.uuid4()),
+        last_message_at=prefix[-1].created_at if prefix else None,
+    )
+    db.add(new_conv)
+    await db.flush()
+
+    id_map: dict[str, uuid.UUID] = {}
+    for m in prefix:
+        new_msg_id = uuid.uuid4()
+        id_map[str(m.id)] = new_msg_id
+        payload = dict(m.tool_payload) if isinstance(m.tool_payload, dict) else None
+        if payload and isinstance(payload.get("quotes"), list):
+            remapped_quotes = []
+            for q in payload["quotes"]:
+                if isinstance(q, dict):
+                    q_copy = dict(q)
+                    old_ref = str(q_copy.get("message_id") or "")
+                    if old_ref in id_map:
+                        q_copy["message_id"] = str(id_map[old_ref])
+                    remapped_quotes.append(q_copy)
+            payload["quotes"] = remapped_quotes
+        db.add(
+            Message(
+                id=new_msg_id,
+                conversation_id=new_conv.id,
+                role=m.role,
+                content=m.content,
+                tool_name=m.tool_name,
+                tool_payload=payload,
+                status="completed",
+                created_at=m.created_at,
+            )
+        )
+
+    existing_links = list(
+        (
+            await db.execute(
+                select(ConversationFileLink.file_id).where(
+                    ConversationFileLink.conversation_id == conv.id,
+                    ConversationFileLink.user_id == user.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for fid in existing_links:
+        db.add(ConversationFileLink(conversation_id=new_conv.id, file_id=fid, user_id=user.id))
+
+    await db.commit()
+    await db.refresh(new_conv)
+    await audit.record(
+        "conversation.fork",
+        actor=user,
+        target_type="conversation",
+        target_id=new_conv.id,
+        request=request,
+        metadata={
+            "source_conversation_id": str(conv.id),
+            "source_message_id": str(target_msg.id) if target_msg else None,
+            "cloned_messages": len(prefix),
+        },
+    )
+    await realtime_bus.publish_user_event(
+        user.id,
+        "conversation.updated",
+        {
+            "action": "created",
+            "conversation_id": str(new_conv.id),
+            "title": new_conv.title,
+            "kind": new_conv.kind,
+            "project_id": str(new_conv.project_id) if new_conv.project_id else None,
+        },
+    )
+    setattr(new_conv, "forked_from_title", conv.title)
+    return new_conv
 
 
 @router.get("/{conversation_id}/context-state", response_model=ConversationContextStateOut)

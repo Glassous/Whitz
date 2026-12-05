@@ -7,10 +7,11 @@ import { useChatStore } from "../stores/chat";
 import { useAuthStore } from "../stores/auth";
 import { useCreditsStore } from "../stores/credits";
 import { useFilesStore } from "../stores/files";
+import { useProjectsStore } from "../stores/projects";
 import { useRealtimeStore } from "../stores/realtime";
 import { api } from "../api/client";
 import { extractFileIdsFromText } from "../lib/fileTokens";
-import type { AgentStatus, CitationItem, ConversationFile, DeliverableTarget, PreviewTarget, TaskPanelTab } from "../types";
+import type { AgentStatus, CitationItem, Conversation, ConversationFile, DeliverableTarget, PreviewTarget, Project, TaskPanelTab } from "../types";
 import ConversationSidebar from "../components/chat/ConversationSidebar.vue";
 import ConversationLoadingState from "../components/chat/ConversationLoadingState.vue";
 import MessageList from "../components/chat/MessageList.vue";
@@ -27,6 +28,8 @@ import SearchModal from "../components/chat/SearchModal.vue";
 import ContextStateModal from "../components/chat/ContextStateModal.vue";
 import DeliverableModal from "../components/chat/DeliverableModal.vue";
 import ImageLightboxModal from "../components/chat/ImageLightboxModal.vue";
+import ProjectModal from "../components/chat/ProjectModal.vue";
+import ShareConversationModal from "../components/chat/ShareConversationModal.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -36,7 +39,58 @@ const chat = useChatStore();
 const auth = useAuthStore();
 const credits = useCreditsStore();
 const filesStore = useFilesStore();
+const projectsStore = useProjectsStore();
 const realtime = useRealtimeStore();
+
+const projectModalOpen = ref(false);
+const editingProject = ref<Project | null>(null);
+const shareModalOpen = ref(false);
+const shareTargetConv = ref<Conversation | null>(null);
+
+const currentProject = computed<Project | null>(() => {
+  const pid = activeConversationMeta.value?.project_id ?? projectsStore.activeProjectId;
+  if (!pid) return null;
+  return projectsStore.projects.find((p) => p.id === pid) ?? null;
+});
+
+function openCreateProjectModal() {
+  editingProject.value = null;
+  projectModalOpen.value = true;
+}
+
+function openEditProjectModal(proj: Project) {
+  editingProject.value = proj;
+  projectModalOpen.value = true;
+}
+
+function onCreateInProject(projectId: string) {
+  projectsStore.setActiveProject(projectId);
+  createSideConversation();
+}
+
+async function onMoveToProject(conversationId: string, projectId: string | null) {
+  try {
+    await conversations.moveToProject(conversationId, projectId);
+  } catch (e: any) {
+    chat.error = e?.detail ?? e?.message ?? "移动项目失败";
+  }
+}
+
+function openShareModal(conv: Conversation) {
+  shareTargetConv.value = conv;
+  shareModalOpen.value = true;
+}
+
+async function onForkConversation(messageId: string) {
+  const cid = conversations.current?.id;
+  if (!cid || isMainChat.value) return;
+  try {
+    const forked = await conversations.fork(cid, { message_id: messageId });
+    await onSelect(forked.id);
+  } catch (e: any) {
+    chat.error = e?.detail ?? e?.message ?? "创建对话分支失败";
+  }
+}
 
 const sendingMessage = ref(false);
 const deletingFileId = ref<string | null>(null);
@@ -499,7 +553,7 @@ async function onDelete(id: string) {
 
 async function ensureConversationId(): Promise<string> {
   if (conversations.current?.id) return conversations.current.id;
-  const conv = await conversations.create("新旁聊");
+  const conv = await conversations.create("新旁聊", projectsStore.activeProjectId);
   await openConversation(conv.id);
   void router.replace({ name: "chat-conversation", params: { id: conv.id } });
   return conv.id;
@@ -902,6 +956,7 @@ onMounted(async () => {
   realtime.start();
   void loadAgent();
   void credits.fetch();
+  void projectsStore.fetchList();
   await conversations.fetchList();
   if (routeConversationId.value) {
     const ok = await openConversation(routeConversationId.value);
@@ -997,6 +1052,11 @@ onBeforeUnmount(() => {
       @close="sidebarOpen = false"
       @open-search="searchOpen = true"
       @drag-progress="drawerDragProgress = $event"
+      @create-project="openCreateProjectModal"
+      @edit-project="openEditProjectModal"
+      @create-in-project="onCreateInProject"
+      @share-conversation="openShareModal"
+      @move-to-project="onMoveToProject"
     />
 
     <main class="relative flex min-w-0 flex-1" :inert="(!isDesktop && sidebarOpen) || undefined">
@@ -1045,15 +1105,46 @@ onBeforeUnmount(() => {
             <span>定时</span>
           </span>
           <button
-            v-if="conversations.current?.id"
+            v-if="currentProject"
             type="button"
-            class="focus-ring pointer-events-auto ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface/85 px-2.5 text-[12px] font-medium text-fg-muted backdrop-blur-sm transition-colors hover:bg-hover hover:text-fg"
-            title="查看对话上下文记忆与归档状态"
-            @click="contextStateOpen = true"
+            class="pointer-events-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-surface/90 px-2.5 py-0.5 text-[11.5px] font-medium text-fg-muted hover:bg-hover hover:text-fg"
+            title="编辑当前项目空间"
+            @click="openEditProjectModal(currentProject)"
           >
-            <AppIcon name="database" class="h-3.5 w-3.5" :stroke-width="1.9" />
-            <span class="hidden sm:inline">上下文</span>
+            <span>{{ currentProject.icon || "📁" }}</span>
+            <span class="max-w-[120px] truncate">{{ currentProject.name }}</span>
           </button>
+          <button
+            v-if="conversations.current?.forked_from_conversation_id"
+            type="button"
+            class="pointer-events-auto hidden shrink-0 items-center gap-1 rounded-full bg-surface/85 px-2.5 py-0.5 text-[11px] text-fg-faint hover:bg-hover hover:text-fg sm:inline-flex"
+            title="跳转到源对话"
+            @click="onSelect(conversations.current.forked_from_conversation_id!)"
+          >
+            <span>分支自：{{ conversations.current.forked_from_title || "原对话" }}</span>
+          </button>
+          <div class="ml-auto flex shrink-0 items-center gap-1.5">
+            <button
+              v-if="conversations.current?.id"
+              type="button"
+              class="focus-ring pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface/85 px-2.5 text-[12px] font-medium text-fg-muted backdrop-blur-sm transition-colors hover:bg-hover hover:text-fg"
+              title="生成只读分享链接"
+              @click="openShareModal(conversations.current!)"
+            >
+              <AppIcon name="external-link" class="h-3.5 w-3.5" :stroke-width="1.9" />
+              <span class="hidden sm:inline">分享</span>
+            </button>
+            <button
+              v-if="conversations.current?.id"
+              type="button"
+              class="focus-ring pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface/85 px-2.5 text-[12px] font-medium text-fg-muted backdrop-blur-sm transition-colors hover:bg-hover hover:text-fg"
+              title="查看对话上下文记忆与归档状态"
+              @click="contextStateOpen = true"
+            >
+              <AppIcon name="database" class="h-3.5 w-3.5" :stroke-width="1.9" />
+              <span class="hidden sm:inline">上下文</span>
+            </button>
+          </div>
         </div>
 
         <div class="relative min-h-0 flex-1">
@@ -1070,10 +1161,13 @@ onBeforeUnmount(() => {
             :focus-message-id="focusMessageId"
             :downloading-file-id="downloadingFileId"
             :bottom-inset="bottomOverlayHeight"
+            :is-main-conversation="isMainChat"
             @steps="onViewSteps"
             @focus-handled="focusMessageId = null"
             @regenerate="onRegenerate"
             @edit="onEditMessage"
+            @quote="chat.addQuote($event)"
+            @fork="onForkConversation"
             @preview-html="onPreviewHtml"
             @preview-file="onPreviewFile"
             @open-deliverable="onOpenDeliverable"
@@ -1225,6 +1319,7 @@ onBeforeUnmount(() => {
               :uploads="filesStore.uploads"
               :attached-files="filesStore.attachedFiles"
               :workspace-files="filesStore.files"
+              :quotes="chat.pendingQuotes"
               :assistant-name="assistantName"
               @send="onSend"
               @stop="chat.stop"
@@ -1234,6 +1329,8 @@ onBeforeUnmount(() => {
               @dismiss-upload="filesStore.dismissUpload"
               @retry-upload="onRetryUpload"
               @detach-file="filesStore.detachFile"
+              @remove-quote="chat.removeQuote($event)"
+              @clear-quotes="chat.clearQuotes()"
             />
             </div>
           </div>
@@ -1414,6 +1511,21 @@ onBeforeUnmount(() => {
       :initial-index="lightboxIndex"
       @close="lightboxOpen = false"
       @download="onDownloadFile"
+    />
+    <ProjectModal
+      :open="projectModalOpen"
+      :project="editingProject"
+      @close="projectModalOpen = false"
+      @saved="projectsStore.setActiveProject($event.id)"
+      @deleted="conversations.fetchList()"
+    />
+    <ShareConversationModal
+      :open="shareModalOpen"
+      :conversation-id="shareTargetConv?.id ?? ''"
+      :conversation-title="shareTargetConv?.kind === 'main' ? assistantName : (shareTargetConv?.title ?? '分享的对话')"
+      :is-main="shareTargetConv?.kind === 'main'"
+      :messages="shareTargetConv?.id === conversations.current?.id ? chat.messages : []"
+      @close="shareModalOpen = false"
     />
   </div>
 </template>

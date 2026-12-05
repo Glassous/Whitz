@@ -948,32 +948,65 @@ def schedule_episode_archive_check(conv_id: uuid.UUID) -> None:
     task.add_done_callback(_BACKGROUND_TASKS.discard)
 
 
+def format_quotes_prefix(quotes: list[dict[str, Any]] | None) -> str:
+    """Format multi-segment partial quotes into a clear LLM prompt prefix."""
+    if not quotes or not isinstance(quotes, list):
+        return ""
+    lines: list[str] = ["[引用回复]"]
+    count = 0
+    for q in quotes[:5]:
+        if not isinstance(q, dict):
+            continue
+        qtext = str(q.get("text") or "").strip()
+        if not qtext:
+            continue
+        count += 1
+        role_label = "用户" if q.get("role") == "user" else "助手"
+        quoted_body = "\n".join(f"> {line}" for line in qtext[:2000].splitlines())
+        lines.append(f"引用 {count}（来自{role_label}消息）：\n{quoted_body}")
+    if count == 0:
+        return ""
+    return "\n\n".join(lines)
+
+
+def prepend_quotes_to_input(content: str, quotes: list[dict[str, Any]] | None) -> str:
+    prefix = format_quotes_prefix(quotes)
+    if not prefix:
+        return content
+    body = (content or "").strip()
+    return f"{prefix}\n\n用户追问：\n{body}" if body else prefix
+
+
 def format_history_message_content(msg: Message) -> str:
-    """Format a persisted message for LLM history, preserving attachment references on prior turns."""
+    """Format a persisted message for LLM history, preserving attachment and quote references on prior turns."""
     text = (msg.content or "").strip()
     if msg.role != "user":
         return msg.content or ""
     payload = msg.tool_payload or {}
+    quotes = payload.get("quotes") if isinstance(payload, dict) else None
     atts = payload.get("attachments") if isinstance(payload, dict) else None
-    if not isinstance(atts, list) or not atts:
-        return msg.content or ""
 
-    # Avoid duplicating files that are already explicitly referenced via inline [[file:<id>|<name>]] tokens
-    inline_present = set(re.findall(r"\[\[file:([0-9a-fA-F-]{36})\|", text))
-    refs: list[str] = []
-    for att in atts:
-        if not isinstance(att, dict):
-            continue
-        fid = str(att.get("id") or att.get("file_id") or "").strip()
-        fname = str(att.get("filename") or "file").strip()
-        cat = str(att.get("category") or "file").strip()
-        if fid and fid in inline_present:
-            continue
-        refs.append(f"{fname} (file_id={fid}, {cat})" if fid else f"{fname} ({cat})")
-    if not refs:
-        return msg.content or ""
-    tag = "[本轮附带文件: " + "; ".join(refs) + "]"
-    return f"{tag}\n{text}" if text else tag
+    result_text = msg.content or ""
+    if isinstance(atts, list) and atts:
+        # Avoid duplicating files that are already explicitly referenced via inline [[file:<id>|<name>]] tokens
+        inline_present = set(re.findall(r"\[\[file:([0-9a-fA-F-]{36})\|", text))
+        refs: list[str] = []
+        for att in atts:
+            if not isinstance(att, dict):
+                continue
+            fid = str(att.get("id") or att.get("file_id") or "").strip()
+            fname = str(att.get("filename") or "file").strip()
+            cat = str(att.get("category") or "file").strip()
+            if fid and fid in inline_present:
+                continue
+            refs.append(f"{fname} (file_id={fid}, {cat})" if fid else f"{fname} ({cat})")
+        if refs:
+            tag = "[本轮附带文件: " + "; ".join(refs) + "]"
+            result_text = f"{tag}\n{text}" if text else tag
+
+    if isinstance(quotes, list) and quotes:
+        result_text = prepend_quotes_to_input(result_text, quotes)
+    return result_text
 
 
 async def load_cursor_aligned_history(
