@@ -237,6 +237,8 @@ async def test_admin_analytics_fills_gaps_top_users_files_and_summary(admin, reg
         "runs": 0,
         "new_users": 0,
         "active_users": 0,
+        "cost_usd": 0.0,
+        "cost_cny": 0.0,
     }
 
     assert by_day[day_6_ago.isoformat()]["tokens"] == 5000
