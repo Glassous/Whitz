@@ -8,6 +8,7 @@ import com.glassous.whitz.core.model.ConversationContextState
 import com.glassous.whitz.core.model.ConversationDetail
 import com.glassous.whitz.core.model.ConversationFile
 import com.glassous.whitz.core.model.ConversationSearchHit
+import com.glassous.whitz.core.model.ConversationShare
 import com.glassous.whitz.core.model.ConversationWorkingState
 import com.glassous.whitz.core.model.CreditStatus
 import com.glassous.whitz.core.model.DownloadUrlResponse
@@ -26,8 +27,12 @@ import com.glassous.whitz.core.model.PostItem
 import com.glassous.whitz.core.model.PostListResponse
 import com.glassous.whitz.core.model.PostQuotaSummary
 import com.glassous.whitz.core.model.PresignResponse
+import com.glassous.whitz.core.model.Project
+import com.glassous.whitz.core.model.ProjectDetail
 import com.glassous.whitz.core.model.PublicModelListResponse
+import com.glassous.whitz.core.model.PublicShareDetail
 import com.glassous.whitz.core.model.ScheduleOverview
+import com.glassous.whitz.core.model.ShareSensitiveCheckResult
 import com.glassous.whitz.core.model.SchedulePendingResolveResponse
 import com.glassous.whitz.core.model.SchedulePreviewResponse
 import com.glassous.whitz.core.model.ScheduledTask
@@ -84,12 +89,76 @@ data class ResetPasswordRequest(
 data class RefreshRequest(@SerialName("refresh_token") val refreshToken: String)
 
 @Serializable
-data class CreateConversationRequest(val title: String = "新旁聊")
+data class CreateConversationRequest(
+    val title: String = "新旁聊",
+    @SerialName("project_id") val projectId: String? = null,
+)
 
 @Serializable
 data class PatchConversationRequest(
     val title: String? = null,
     @SerialName("is_pinned") val isPinned: Boolean? = null,
+)
+
+@Serializable
+data class ForkConversationRequest(
+    @SerialName("message_id") val messageId: String? = null,
+    val title: String? = null,
+    @SerialName("project_id") val projectId: String? = null,
+)
+
+@Serializable
+data class ShareSensitiveCheckToggleRequest(
+    val enabled: Boolean,
+    @SerialName("acknowledged_billing") val acknowledgedBilling: Boolean = false,
+)
+
+@Serializable
+data class ProjectCreateRequest(
+    val name: String,
+    val description: String = "",
+    val icon: String = "",
+    val color: String = "",
+    @SerialName("system_prompt") val systemPrompt: String = "",
+    @SerialName("default_model_id") val defaultModelId: String? = null,
+    @SerialName("default_model_route") val defaultModelRoute: String = "auto",
+    @SerialName("default_skills") val defaultSkills: List<String> = emptyList(),
+    @SerialName("memory_mode") val memoryMode: String = "inherit",
+)
+
+@Serializable
+data class ProjectUpdateRequest(
+    val name: String? = null,
+    val description: String? = null,
+    val icon: String? = null,
+    val color: String? = null,
+    @SerialName("system_prompt") val systemPrompt: String? = null,
+    @SerialName("default_model_id") val defaultModelId: String? = null,
+    @SerialName("default_model_route") val defaultModelRoute: String? = null,
+    @SerialName("default_skills") val defaultSkills: List<String>? = null,
+    @SerialName("memory_mode") val memoryMode: String? = null,
+    @SerialName("is_archived") val isArchived: Boolean? = null,
+)
+
+@Serializable
+data class ProjectFileAttachRequest(
+    @SerialName("file_ids") val fileIds: List<String>,
+)
+
+@Serializable
+data class ConversationShareCreateRequest(
+    val title: String? = null,
+    @SerialName("selected_message_ids") val selectedMessageIds: List<String> = emptyList(),
+    @SerialName("select_all") val selectAll: Boolean = false,
+    @SerialName("expires_in_hours") val expiresInHours: Int? = null,
+    @SerialName("include_reasoning") val includeReasoning: Boolean = false,
+)
+
+@Serializable
+data class ShareSensitiveCheckRequest(
+    @SerialName("selected_message_ids") val selectedMessageIds: List<String> = emptyList(),
+    @SerialName("select_all") val selectAll: Boolean = false,
+    @SerialName("include_reasoning") val includeReasoning: Boolean = false,
 )
 
 @Serializable
@@ -453,6 +522,9 @@ interface WhitzApi {
     @PUT("users/me/ai-reactions")
     suspend fun updateAiReactions(@Body body: UpdateAiReactionsRequest): User
 
+    @PUT("users/me/share-sensitive-check")
+    suspend fun updateShareSensitiveCheck(@Body body: ShareSensitiveCheckToggleRequest): User
+
     @GET("users/me/feedback")
     suspend fun getMyFeedback(): List<UserFeedbackItem>
 
@@ -583,6 +655,71 @@ interface WhitzApi {
 
     @PATCH("conversations/{id}")
     suspend fun patchConversation(@Path("id") id: String, @Body body: PatchConversationRequest): Conversation
+
+    @PATCH("conversations/{id}")
+    suspend fun patchConversationProject(@Path("id") id: String, @Body body: kotlinx.serialization.json.JsonObject): Conversation
+
+    @POST("conversations/{id}/fork")
+    suspend fun forkConversation(
+        @Path("id") id: String,
+        @Body body: ForkConversationRequest,
+    ): Conversation
+
+    // --- Projects ---
+    @GET("projects")
+    suspend fun getProjects(): List<Project>
+
+    @POST("projects")
+    suspend fun createProject(@Body body: ProjectCreateRequest): Project
+
+    @GET("projects/{id}")
+    suspend fun getProject(@Path("id") id: String): ProjectDetail
+
+    @PATCH("projects/{id}")
+    suspend fun updateProject(@Path("id") id: String, @Body body: ProjectUpdateRequest): Project
+
+    @DELETE("projects/{id}")
+    suspend fun deleteProject(
+        @Path("id") id: String,
+        @Query("delete_conversations") deleteConversations: Boolean = false,
+    ): Response<Unit>
+
+    @POST("projects/{id}/files")
+    suspend fun attachProjectFiles(
+        @Path("id") id: String,
+        @Body body: ProjectFileAttachRequest,
+    ): ProjectDetail
+
+    @DELETE("projects/{id}/files/{fileId}")
+    suspend fun detachProjectFile(
+        @Path("id") id: String,
+        @Path("fileId") fileId: String,
+    ): Response<Unit>
+
+    // --- Conversation Shares ---
+    @POST("conversations/{id}/shares/check-sensitive")
+    suspend fun checkShareSensitive(
+        @Path("id") id: String,
+        @Body body: ShareSensitiveCheckRequest,
+    ): ShareSensitiveCheckResult
+
+    @POST("conversations/{id}/shares")
+    suspend fun createShare(
+        @Path("id") id: String,
+        @Body body: ConversationShareCreateRequest,
+    ): ConversationShare
+
+    @GET("conversations/{id}/shares")
+    suspend fun listShares(@Path("id") id: String): List<ConversationShare>
+
+    @DELETE("shares/{shareId}")
+    suspend fun revokeShare(@Path("shareId") shareId: String): Response<Unit>
+
+    @GET("public/shares/{token}")
+    suspend fun getPublicShare(@Path("token") token: String): PublicShareDetail
+
+    @POST("public/shares/{token}/fork")
+    suspend fun forkPublicShare(@Path("token") token: String): Conversation
 
     @DELETE("conversations/{id}")
     suspend fun deleteConversation(@Path("id") id: String): Response<Unit>

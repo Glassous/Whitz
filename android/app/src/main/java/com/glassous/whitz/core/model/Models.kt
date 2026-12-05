@@ -37,6 +37,7 @@ data class User(
     @SerialName("ai_reactions_enabled") val aiReactionsEnabled: Boolean = true,
     @SerialName("ai_posts_enabled") val aiPostsEnabled: Boolean = false,
     @SerialName("ai_posts_consented_at") val aiPostsConsentedAt: String? = null,
+    @SerialName("share_sensitive_check_enabled") val shareSensitiveCheckEnabled: Boolean = false,
     @SerialName("created_at") val createdAt: String = "",
 )
 
@@ -140,6 +141,10 @@ data class Plan(
 data class Conversation(
     val id: String,
     val kind: String = "side",
+    @SerialName("project_id") val projectId: String? = null,
+    @SerialName("forked_from_conversation_id") val forkedFromConversationId: String? = null,
+    @SerialName("forked_from_message_id") val forkedFromMessageId: String? = null,
+    @SerialName("forked_from_title") val forkedFromTitle: String? = null,
     val title: String = "新旁聊",
     val plan: Plan? = null,
     @SerialName("active_run_id") val activeRunId: String? = null,
@@ -157,6 +162,10 @@ data class Conversation(
 data class ConversationDetail(
     val id: String,
     val kind: String = "side",
+    @SerialName("project_id") val projectId: String? = null,
+    @SerialName("forked_from_conversation_id") val forkedFromConversationId: String? = null,
+    @SerialName("forked_from_message_id") val forkedFromMessageId: String? = null,
+    @SerialName("forked_from_title") val forkedFromTitle: String? = null,
     val title: String = "新旁聊",
     val plan: Plan? = null,
     @SerialName("active_run_id") val activeRunId: String? = null,
@@ -400,6 +409,14 @@ data class ToolPayload(
     val citations: List<CitationItem>? = null,
     @SerialName("rag_metrics") val ragMetrics: JsonElement? = null,
     @SerialName("scheduled_task") val scheduledTask: JsonElement? = null,
+    val quotes: List<MessageQuote>? = null,
+)
+
+@Serializable
+data class MessageQuote(
+    @SerialName("message_id") val messageId: String,
+    val role: String = "assistant",
+    val text: String,
 )
 
 @Serializable
@@ -1043,4 +1060,123 @@ data class McpProbeResult(
     val ok: Boolean = false,
     val tools: List<McpToolSchema> = emptyList(),
     val error: String? = null,
+)
+
+
+// ── Projects, Shares & Fork ───────────────────────────────────────────────────
+
+@Serializable
+data class ProjectFile(
+    val id: String,
+    val filename: String,
+    val ext: String,
+    @SerialName("mime_type") val mimeType: String = "",
+    val category: String = "file",
+    @SerialName("size_bytes") val sizeBytes: Long = 0,
+    @SerialName("index_status") val indexStatus: String = "ready",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class Project(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val icon: String = "",
+    val color: String = "",
+    @SerialName("system_prompt") val systemPrompt: String = "",
+    @SerialName("default_model_id") val defaultModelId: String? = null,
+    @SerialName("default_model_route") val defaultModelRoute: String = "auto",
+    @SerialName("default_skills") val defaultSkills: List<String> = emptyList(),
+    @SerialName("memory_mode") val memoryMode: String = "inherit",
+    @SerialName("is_archived") val isArchived: Boolean = false,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("conversation_count") val conversationCount: Int = 0,
+    @SerialName("file_count") val fileCount: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class ProjectDetail(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val icon: String = "",
+    val color: String = "",
+    @SerialName("system_prompt") val systemPrompt: String = "",
+    @SerialName("default_model_id") val defaultModelId: String? = null,
+    @SerialName("default_model_route") val defaultModelRoute: String = "auto",
+    @SerialName("default_skills") val defaultSkills: List<String> = emptyList(),
+    @SerialName("memory_mode") val memoryMode: String = "inherit",
+    @SerialName("is_archived") val isArchived: Boolean = false,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("conversation_count") val conversationCount: Int = 0,
+    @SerialName("file_count") val fileCount: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+    val files: List<ProjectFile> = emptyList(),
+)
+
+@Serializable
+data class ConversationShare(
+    val id: String,
+    @SerialName("conversation_id") val conversationId: String,
+    val token: String,
+    val title: String,
+    @SerialName("include_reasoning") val includeReasoning: Boolean = false,
+    @SerialName("message_count") val messageCount: Int = 0,
+    @SerialName("view_count") val viewCount: Int = 0,
+    @SerialName("is_revoked") val isRevoked: Boolean = false,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class ShareAttachmentMeta(
+    val filename: String = "附件",
+    val ext: String = "",
+    val category: String = "file",
+    @SerialName("size_bytes") val sizeBytes: Long = 0,
+)
+
+@Serializable
+data class PublicShareMessage(
+    val id: String,
+    val role: String,
+    val content: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    val reasoning: String? = null,
+    val quotes: List<MessageQuote> = emptyList(),
+    val attachments: List<ShareAttachmentMeta> = emptyList(),
+)
+
+@Serializable
+data class PublicShareDetail(
+    val token: String,
+    val title: String,
+    @SerialName("author_display_name") val authorDisplayName: String = "Whitz 用户",
+    @SerialName("include_reasoning") val includeReasoning: Boolean = false,
+    @SerialName("view_count") val viewCount: Int = 0,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    val messages: List<PublicShareMessage> = emptyList(),
+)
+
+@Serializable
+data class SensitiveFinding(
+    val category: String,
+    val severity: String = "medium",
+    val excerpt: String = "",
+    val reason: String = "",
+    @SerialName("message_id") val messageId: String? = null,
+)
+
+@Serializable
+data class ShareSensitiveCheckResult(
+    @SerialName("has_risk") val hasRisk: Boolean = false,
+    @SerialName("risk_level") val riskLevel: String = "none",
+    val summary: String = "",
+    val findings: List<SensitiveFinding> = emptyList(),
+    @SerialName("billed_tokens") val billedTokens: Int = 0,
 )

@@ -847,6 +847,7 @@ fun ProfileSettingsScreen(
     var timezone by remember(user?.id) { mutableStateOf(user?.timezone ?: "Asia/Shanghai") }
     var pendingCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var profileConsentDialogOpen by remember { mutableStateOf(false) }
+    var shareSensitiveConsentDialogOpen by remember { mutableStateOf(false) }
     var languagePickerOpen by remember { mutableStateOf(false) }
     var timezonePickerOpen by remember { mutableStateOf(false) }
 
@@ -887,6 +888,31 @@ fun ProfileSettingsScreen(
                     },
                     shapes = ButtonDefaults.shapesFor(36.dp),
                 ) { Text("同意并开启") }
+            },
+        )
+    }
+
+    if (shareSensitiveConsentDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { shareSensitiveConsentDialogOpen = false },
+            containerColor = colors.canvas,
+            title = { Text("开启分享前 AI 敏感信息检测", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Text(
+                    "开启后，每次生成对话只读分享链接前，系统会将您勾选的对话上下文打包发送给 AI 模型，自动识别可能包含的密钥凭据、个人隐私（手机号、身份证号、地址等）及内部机密。\n\n计费说明：每次检测会发起一次独立的 AI 模型调用，并按实际消耗的 Token 正常计费（扣减您的可用额度/积分）。检出风险后，您仍可选择确认继续分享。",
+                    fontSize = 13.sp,
+                    color = colors.fgMuted,
+                )
+            },
+            dismissButton = { TextButton(onClick = { shareSensitiveConsentDialogOpen = false }) { Text("暂不开启") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        shareSensitiveConsentDialogOpen = false
+                        vm.toggleShareSensitiveCheck(enabled = true, acknowledgedBilling = true)
+                    },
+                    shapes = ButtonDefaults.shapesFor(36.dp),
+                ) { Text("知晓额外计费并开启") }
             },
         )
     }
@@ -1056,6 +1082,30 @@ fun ProfileSettingsScreen(
                             profileConsentDialogOpen = true
                         } else {
                             vm.toggleProfileContext(next)
+                        }
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("分享前 AI 敏感信息检测", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
+                    Text("手动开启后，每次分享前将打包上下文调用 AI 检测隐私/风险（产生额外模型计费）", fontSize = 12.sp, color = colors.fgMuted)
+                }
+                Switch(
+                    checked = user?.shareSensitiveCheckEnabled == true,
+                    onCheckedChange = { next ->
+                        if (next && user?.shareSensitiveCheckEnabled != true) {
+                            shareSensitiveConsentDialogOpen = true
+                        } else {
+                            vm.toggleShareSensitiveCheck(enabled = false, acknowledgedBilling = false)
                         }
                     },
                 )

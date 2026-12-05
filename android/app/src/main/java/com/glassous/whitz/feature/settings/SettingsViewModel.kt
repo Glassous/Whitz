@@ -35,6 +35,7 @@ import com.glassous.whitz.core.network.MemorySearchRequest
 import com.glassous.whitz.core.network.MemorySettingsRequest
 import com.glassous.whitz.core.network.PendingActionRequest
 import com.glassous.whitz.core.network.ProfileContextRequest
+import com.glassous.whitz.core.network.ShareSensitiveCheckToggleRequest
 import com.glassous.whitz.core.network.RedeemRequest
 import com.glassous.whitz.core.network.SkillPatchRequest
 import com.glassous.whitz.core.network.UpdateAiPostsRequest
@@ -190,6 +191,28 @@ class SettingsViewModel(
                 container.authManager.updateUser(updated)
             } catch (t: Throwable) {
                 _ui.update { it.copy(error = extractErrorMessage(t, "更新设置失败")) }
+            }
+        }
+    }
+
+    fun toggleShareSensitiveCheck(enabled: Boolean, acknowledgedBilling: Boolean) {
+        viewModelScope.launch {
+            try {
+                val updated = container.network.api.updateShareSensitiveCheck(
+                    ShareSensitiveCheckToggleRequest(
+                        enabled = enabled,
+                        acknowledgedBilling = acknowledgedBilling,
+                    )
+                )
+                container.authManager.updateUser(updated)
+                _ui.update {
+                    it.copy(
+                        message = if (enabled) "已开启分享前 AI 敏感信息检测" else "已关闭分享前 AI 敏感信息检测",
+                        error = null,
+                    )
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "更新分享检测设置失败")) }
             }
         }
     }

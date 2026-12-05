@@ -250,6 +250,7 @@ fun MessageBubble(
     onOpenCitation: (CitationItem) -> Unit = {},
     onOpenLightbox: (ConversationFile, List<ConversationFile>?) -> Unit = { f, _ -> onOpenFile(f) },
     onReact: (messageId: String, reaction: String, reasonCode: String?) -> Unit = { _, _, _ -> },
+    onJumpToMessage: (String) -> Unit = {},
 ) {
     val colors = LocalWhitzColors.current
     val haptic = LocalHapticFeedback.current
@@ -263,6 +264,53 @@ fun MessageBubble(
                 horizontalAlignment = Alignment.End,
             ) {
                 val attachments = message.toolPayload?.attachments.orEmpty()
+                val quotes = message.toolPayload?.quotes.orEmpty()
+                if (quotes.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 300.dp)
+                            .padding(bottom = 4.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        quotes.forEach { q ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.surface,
+                                border = BorderStroke(0.5.dp, colors.line),
+                                modifier = Modifier.clickable { onJumpToMessage(q.messageId) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.5.dp)
+                                            .height(22.dp)
+                                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = if (q.role == "user") "引用用户" else "引用助手",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = q.text,
+                                            fontSize = 11.5.sp,
+                                            color = colors.fgMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 val inlineIds = remember(message.content) { extractInlineFileIds(message.content).toSet() }
                 val barAttachments = remember(attachments, inlineIds) {
                     attachments.filterNot { it.id in inlineIds }

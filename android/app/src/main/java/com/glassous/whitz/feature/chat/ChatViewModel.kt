@@ -22,20 +22,25 @@ import com.glassous.whitz.core.model.ConversationContextState
 import com.glassous.whitz.core.model.ConversationDetail
 import com.glassous.whitz.core.model.ConversationFile
 import com.glassous.whitz.core.model.ConversationSearchHit
+import com.glassous.whitz.core.model.ConversationShare
 import com.glassous.whitz.core.model.ConversationWorkingState
 import com.glassous.whitz.core.model.CreditStatus
 import com.glassous.whitz.core.model.DeliverableTarget
 import com.glassous.whitz.core.model.FileAttachmentMeta
 import com.glassous.whitz.core.model.MemoryPendingItem
 import com.glassous.whitz.core.model.Message
+import com.glassous.whitz.core.model.MessageQuote
 import com.glassous.whitz.core.model.MessageReaction
 import com.glassous.whitz.core.model.PendingControl
 import com.glassous.whitz.core.model.Plan
 import com.glassous.whitz.core.model.PlanItem
+import com.glassous.whitz.core.model.Project
+import com.glassous.whitz.core.model.ProjectDetail
 import com.glassous.whitz.core.model.PublicModelItem
 import com.glassous.whitz.core.model.ReasoningBlock
 import com.glassous.whitz.core.model.ReasoningTool
 import com.glassous.whitz.core.model.ScheduledTaskPendingItem
+import com.glassous.whitz.core.model.ShareSensitiveCheckResult
 import com.glassous.whitz.core.model.SkillItem
 import com.glassous.whitz.core.model.SkillPendingItem
 import com.glassous.whitz.core.model.ToolPayload
@@ -49,14 +54,20 @@ import com.glassous.whitz.core.network.AttachFilesRequest
 import com.glassous.whitz.core.network.AvatarUploadRequest
 import com.glassous.whitz.core.network.ClarifyRequest
 import com.glassous.whitz.core.network.CompleteUploadRequest
+import com.glassous.whitz.core.network.ConversationShareCreateRequest
 import com.glassous.whitz.core.network.CreateConversationRequest
 import com.glassous.whitz.core.network.CreateTextFileRequest
+import com.glassous.whitz.core.network.ForkConversationRequest
 import com.glassous.whitz.core.network.MessageReactionCreateRequest
 import com.glassous.whitz.core.network.PatchConversationRequest
 import com.glassous.whitz.core.network.PendingActionRequest
 import com.glassous.whitz.core.network.PresignRequest
+import com.glassous.whitz.core.network.ProjectCreateRequest
+import com.glassous.whitz.core.network.ProjectFileAttachRequest
+import com.glassous.whitz.core.network.ProjectUpdateRequest
 import com.glassous.whitz.core.network.RenameFileRequest
 import com.glassous.whitz.core.network.SchedulePendingResolveRequest
+import com.glassous.whitz.core.network.ShareSensitiveCheckRequest
 import com.glassous.whitz.core.network.SseEvent
 import com.glassous.whitz.core.network.TicketRequest
 import com.glassous.whitz.feature.posts.PostsController
@@ -202,6 +213,13 @@ data class ChatUiState(
     val assistantSaving: Boolean = false,
     val assistantFeedback: String? = null,
     val assistantError: String? = null,
+    // Projects, Fork & Multi-Quote
+    val projects: List<Project> = emptyList(),
+    val activeProjectId: String? = null,
+    val currentProjectId: String? = null,
+    val forkedFromConversationId: String? = null,
+    val forkedFromTitle: String? = null,
+    val pendingQuotes: List<MessageQuote> = emptyList(),
 ) {
     val isMainChat: Boolean get() = currentConvKind == "main"
     val mainConversation: Conversation? get() = conversations.firstOrNull { it.kind == "main" }
@@ -418,6 +436,7 @@ class ChatViewModel(
     }
 
     fun refreshConversations() {
+        loadProjects()
         if (_ui.value.conversationsRefreshing) return
         viewModelScope.launch {
             _ui.update { it.copy(conversationsRefreshing = true) }
@@ -723,6 +742,10 @@ class ChatViewModel(
                 currentConvId = detail.id,
                 currentConvKind = detail.kind,
                 currentConvTitle = detail.title,
+                currentProjectId = detail.projectId,
+                forkedFromConversationId = detail.forkedFromConversationId,
+                forkedFromTitle = detail.forkedFromTitle,
+                pendingQuotes = emptyList(),
                 isNewSideDraft = false,
                 switchingConversation = false,
                 showingCachedData = false,
@@ -1050,12 +1073,18 @@ class ChatViewModel(
 
     private suspend fun ensureConversation(): String {
         _ui.value.currentConvId?.let { return it }
-        val conv = container.network.api.createConversation(CreateConversationRequest("新旁聊"))
+        val activeProj = _ui.value.activeProjectId
+        val conv = container.network.api.createConversation(
+            CreateConversationRequest("新旁聊", projectId = activeProj)
+        )
         _ui.update { state ->
             state.copy(
                 currentConvId = conv.id,
                 currentConvKind = conv.kind,
                 currentConvTitle = conv.title,
+                currentProjectId = conv.projectId,
+                forkedFromConversationId = conv.forkedFromConversationId,
+                forkedFromTitle = conv.forkedFromTitle,
                 isNewSideDraft = false,
                 conversations = ConversationSorter.sort(listOf(conv) + state.conversations.filterNot { it.id == conv.id }),
             )
@@ -1109,7 +1138,8 @@ class ChatViewModel(
         val userId = tempId("temp-user")
         val assistantId = tempId("temp-assistant")
         val now = Instant.now().toString()
-        val payload = buildUserPayload(attachedFiles, skillNames)
+        val activeQuotes = _ui.value.pendingQuotes
+        val payload = buildUserPayload(attachedFiles, skillNames, activeQuotes)
 
         val userMsg = Message(
             id = userId,
@@ -1135,6 +1165,7 @@ class ChatViewModel(
                 pendingControl = null,
                 ragPrefetching = false,
                 citations = emptyList(),
+                pendingQuotes = emptyList(),
                 messages = it.messages + userMsg + assistantMsg,
                 latestTurnTriggerSeq = it.latestTurnTriggerSeq + 1L,
                 activeAssistantId = assistantId,
@@ -1157,6 +1188,17 @@ class ChatViewModel(
             }
             if (skillNames.isNotEmpty()) {
                 put("skill_names", buildJsonArray { skillNames.forEach { add(JsonPrimitive(it)) } })
+            }
+            if (activeQuotes.isNotEmpty()) {
+                put("quotes", buildJsonArray {
+                    activeQuotes.forEach { q ->
+                        add(buildJsonObject {
+                            put("message_id", JsonPrimitive(q.messageId))
+                            put("role", JsonPrimitive(q.role))
+                            put("text", JsonPrimitive(q.text))
+                        })
+                    }
+                })
             }
             put("rag_scope", buildRagScopeJson())
         }
@@ -3191,13 +3233,18 @@ class ChatViewModel(
         _ui.update { it.copy(imageLightbox = null) }
     }
 
-    private fun buildUserPayload(files: List<ConversationFile>, skills: List<String>): ToolPayload? {
-        if (files.isEmpty() && skills.isEmpty()) return null
+    private fun buildUserPayload(
+        files: List<ConversationFile>,
+        skills: List<String>,
+        quotes: List<MessageQuote> = emptyList(),
+    ): ToolPayload? {
+        if (files.isEmpty() && skills.isEmpty() && quotes.isEmpty()) return null
         return ToolPayload(
             attachments = files.takeIf { it.isNotEmpty() }?.map {
                 FileAttachmentMeta(it.id, it.filename, it.ext, it.category, it.sizeBytes)
             },
             skills = skills.takeIf { it.isNotEmpty() },
+            quotes = quotes.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -3707,6 +3754,203 @@ class ChatViewModel(
             clarify = if (kind == "clarify") normalizeClarifyDetail(raw) else null,
         )
     }
+
+    // ── Projects, Fork, Quotes & Shares ─────────────────────────────────────
+
+    fun addQuote(quote: MessageQuote) {
+        val text = quote.text.trim().take(2000)
+        if (text.isEmpty()) return
+        _ui.update { state ->
+            if (state.pendingQuotes.size >= 5) return@update state
+            if (state.pendingQuotes.any { it.messageId == quote.messageId && it.text == text }) {
+                return@update state
+            }
+            state.copy(pendingQuotes = state.pendingQuotes + quote.copy(text = text))
+        }
+    }
+
+    fun removeQuote(index: Int) {
+        _ui.update { state ->
+            state.copy(pendingQuotes = state.pendingQuotes.filterIndexed { idx, _ -> idx != index })
+        }
+    }
+
+    fun clearQuotes() {
+        _ui.update { it.copy(pendingQuotes = emptyList()) }
+    }
+
+    fun loadProjects() {
+        viewModelScope.launch {
+            try {
+                val list = container.network.api.getProjects()
+                _ui.update { it.copy(projects = list) }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun setActiveProject(projectId: String?) {
+        _ui.update { it.copy(activeProjectId = projectId) }
+    }
+
+    suspend fun getProjectDetail(projectId: String): ProjectDetail =
+        container.network.api.getProject(projectId)
+
+    suspend fun saveProject(
+        editingId: String?,
+        name: String,
+        icon: String,
+        description: String,
+        systemPrompt: String,
+        memoryMode: String,
+        defaultModelId: String?,
+        selectedFileIds: List<String>,
+        existingFileIds: Set<String>,
+    ): Project {
+        val saved = if (editingId == null) {
+            container.network.api.createProject(
+                ProjectCreateRequest(
+                    name = name.trim(),
+                    description = description.trim(),
+                    icon = icon.trim().ifEmpty { "📁" },
+                    systemPrompt = systemPrompt.trim(),
+                    defaultModelId = defaultModelId,
+                    memoryMode = memoryMode,
+                )
+            )
+        } else {
+            container.network.api.updateProject(
+                editingId,
+                ProjectUpdateRequest(
+                    name = name.trim(),
+                    description = description.trim(),
+                    icon = icon.trim().ifEmpty { "📁" },
+                    systemPrompt = systemPrompt.trim(),
+                    defaultModelId = defaultModelId,
+                    memoryMode = memoryMode,
+                )
+            )
+        }
+        val toAdd = selectedFileIds.filter { it !in existingFileIds }
+        val toRemove = existingFileIds.filter { it !in selectedFileIds }
+        if (toAdd.isNotEmpty()) {
+            container.network.api.attachProjectFiles(saved.id, ProjectFileAttachRequest(toAdd))
+        }
+        toRemove.forEach { fid ->
+            container.network.api.detachProjectFile(saved.id, fid)
+        }
+        loadProjects()
+        return saved
+    }
+
+    suspend fun deleteProject(projectId: String) {
+        container.network.api.deleteProject(projectId, deleteConversations = false)
+        _ui.update { state ->
+            state.copy(
+                projects = state.projects.filterNot { it.id == projectId },
+                activeProjectId = if (state.activeProjectId == projectId) null else state.activeProjectId,
+                currentProjectId = if (state.currentProjectId == projectId) null else state.currentProjectId,
+                conversations = state.conversations.map {
+                    if (it.projectId == projectId) it.copy(projectId = null) else it
+                },
+            )
+        }
+    }
+
+    fun moveConversationToProject(conversationId: String, projectId: String?) {
+        val conv = _ui.value.conversations.firstOrNull { it.id == conversationId }
+        if (conv?.kind == "main") {
+            _ui.update { it.copy(error = "主聊天不支持移入项目空间") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val body = buildJsonObject {
+                    if (projectId == null) put("project_id", kotlinx.serialization.json.JsonNull)
+                    else put("project_id", JsonPrimitive(projectId))
+                }
+                val updated = container.network.api.patchConversationProject(conversationId, body)
+                _ui.update { state ->
+                    state.copy(
+                        currentProjectId = if (state.currentConvId == conversationId) updated.projectId else state.currentProjectId,
+                        conversations = state.conversations.map { if (it.id == conversationId) updated else it },
+                    )
+                }
+                loadProjects()
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "移动项目失败")) }
+            }
+        }
+    }
+
+    fun forkConversation(messageId: String) {
+        val state = _ui.value
+        val convId = state.currentConvId ?: return
+        if (state.isMainChat) {
+            _ui.update { it.copy(error = "主聊天不支持分支（Fork）") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val forked = container.network.api.forkConversation(
+                    convId,
+                    ForkConversationRequest(messageId = messageId),
+                )
+                _ui.update { s ->
+                    s.copy(
+                        conversations = ConversationSorter.sort(listOf(forked) + s.conversations),
+                    )
+                }
+                openConversation(forked.id)
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "创建对话分支失败")) }
+            }
+        }
+    }
+
+    suspend fun listConversationShares(conversationId: String): List<ConversationShare> =
+        container.network.api.listShares(conversationId)
+
+    suspend fun checkShareSensitive(
+        conversationId: String,
+        selectedIds: List<String>,
+        selectAll: Boolean,
+        includeReasoning: Boolean,
+    ): ShareSensitiveCheckResult =
+        container.network.api.checkShareSensitive(
+            conversationId,
+            ShareSensitiveCheckRequest(
+                selectedMessageIds = selectedIds,
+                selectAll = selectAll,
+                includeReasoning = includeReasoning,
+            ),
+        )
+
+    suspend fun createShare(
+        conversationId: String,
+        title: String?,
+        selectedIds: List<String>,
+        selectAll: Boolean,
+        expiresInHours: Int?,
+        includeReasoning: Boolean,
+    ): ConversationShare =
+        container.network.api.createShare(
+            conversationId,
+            ConversationShareCreateRequest(
+                title = title?.trim()?.takeIf { it.isNotEmpty() },
+                selectedMessageIds = selectedIds,
+                selectAll = selectAll,
+                expiresInHours = expiresInHours,
+                includeReasoning = includeReasoning,
+            ),
+        )
+
+    suspend fun revokeShare(shareId: String) {
+        container.network.api.revokeShare(shareId)
+    }
+
+    suspend fun loadConversationMessagesForShare(conversationId: String): List<Message> =
+        container.network.api.getConversation(conversationId).messages
 
     override fun onCleared() {
         super.onCleared()

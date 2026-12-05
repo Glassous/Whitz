@@ -97,6 +97,8 @@ import com.glassous.whitz.ui.theme.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import com.glassous.whitz.ui.theme.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import com.glassous.whitz.ui.theme.SelectAll
 import com.glassous.whitz.ui.theme.Stop
 import com.glassous.whitz.ui.theme.UploadFile
@@ -190,6 +192,7 @@ import com.glassous.whitz.core.model.CitationItem
 import com.glassous.whitz.core.model.Conversation
 import com.glassous.whitz.core.model.ConversationFile
 import com.glassous.whitz.core.model.Message
+import com.glassous.whitz.core.model.Project
 import com.glassous.whitz.core.model.OneHandedSide
 import com.glassous.whitz.core.model.PublicModelItem
 import com.glassous.whitz.core.model.SkillItem
@@ -384,6 +387,7 @@ fun ChatScreen(
 ) {
     val ui by vm.ui.collectAsState()
     val postsUi by vm.posts.ui.collectAsState()
+    val libraryUi by vm.library.ui.collectAsState()
     val user by vm.user.collectAsState()
     val authReady by vm.authReady.collectAsState()
     val colors = LocalWhitzColors.current
@@ -463,6 +467,15 @@ fun ChatScreen(
 
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
+    var projectDialogOpen by remember { mutableStateOf(false) }
+    var editingProject by remember { mutableStateOf<Project?>(null) }
+    var shareTargetConv by remember { mutableStateOf<Conversation?>(null) }
+    var partialQuoteTarget by remember { mutableStateOf<Message?>(null) }
+    var moveProjectTargetConv by remember { mutableStateOf<Conversation?>(null) }
+    val currentProject = remember(ui.currentProjectId, ui.activeProjectId, ui.projects) {
+        val pid = ui.currentProjectId ?: ui.activeProjectId
+        if (pid == null) null else ui.projects.firstOrNull { it.id == pid }
+    }
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     var bottomBlurHeightPx by remember { mutableIntStateOf(0) }
     var chatAreaHeightPx by remember { mutableIntStateOf(0) }
@@ -769,6 +782,21 @@ fun ChatScreen(
                             onTogglePin = { id, pin -> vm.togglePin(id, pin) },
                             onRename = { renameTarget = it },
                             onDelete = { deleteTarget = it },
+                            onCreateProject = {
+                                editingProject = null
+                                projectDialogOpen = true
+                            },
+                            onEditProject = { proj ->
+                                editingProject = proj
+                                projectDialogOpen = true
+                            },
+                            onCreateInProject = { pid ->
+                                vm.setActiveProject(pid)
+                                vm.createSideConversation()
+                            },
+                            onSelectProject = { pid -> vm.setActiveProject(pid) },
+                            onShareConv = { shareTargetConv = it },
+                            onMoveToProject = { moveProjectTargetConv = it },
                             onOpenSettings = {
                                 onOpenSettingsWithOrigin(
                                     if (desktopSidebarCollapsed) null else SecondarySharedOrigin.SIDEBAR_SETTINGS
@@ -966,6 +994,7 @@ fun ChatScreen(
                                                         vm.downloadFile(f) { url -> uriHandler.openUri(url) }
                                                     },
                                                     onOpenDeliverable = { t -> vm.openDeliverable(t) },
+                                                    onJumpToMessage = { locateMessage(it) },
                                                     onOpenCitation = { cite: CitationItem ->
                                                         val meta = cite.metadata
                                                         val metaConvId = (meta?.get("conversation_id") as? JsonPrimitive)?.contentOrNull
@@ -1137,6 +1166,70 @@ fun ChatScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                currentProject?.let { proj ->
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.surface.copy(alpha = 0.88f),
+                                        border = BorderStroke(0.5.dp, colors.line),
+                                        modifier = Modifier.clickable {
+                                            editingProject = proj
+                                            projectDialogOpen = true
+                                        },
+                                    ) {
+                                        Text(
+                                            text = "${proj.icon.ifBlank { "📁" }} ${proj.name}",
+                                            fontSize = 11.5.sp,
+                                            color = colors.fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .widthIn(max = 110.dp)
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                                if (ui.forkedFromConversationId != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.surface.copy(alpha = 0.88f),
+                                        border = BorderStroke(0.5.dp, colors.line),
+                                        modifier = Modifier.clickable {
+                                            vm.openConversation(ui.forkedFromConversationId!!)
+                                        },
+                                    ) {
+                                        Text(
+                                            text = "分支自：${ui.forkedFromTitle ?: "原对话"}",
+                                            fontSize = 11.sp,
+                                            color = colors.fgMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .widthIn(max = 120.dp)
+                                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = ui.currentConvId != null && visibleMessages.isNotEmpty(),
+                                    enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                    exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                ) {
+                                    WhitzGlassCircleButton(
+                                        hazeState = headerHazeState,
+                                        showBorder = true,
+                                        onClick = {
+                                            val conv = ui.conversations.firstOrNull { it.id == ui.currentConvId }
+                                            if (conv != null) shareTargetConv = conv
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "分享对话",
+                                            tint = colors.fgMuted,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                }
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = visibleMessages.isNotEmpty(),
                                     enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
@@ -1668,6 +1761,60 @@ fun ChatScreen(
                                                     selection = TextRange(updated.length),
                                                 )
                                             }
+                                            if (ui.pendingQuotes.isNotEmpty()) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(bottom = 8.dp, start = 4.dp, end = 4.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Text(
+                                                            "已引用 ${ui.pendingQuotes.size} 段内容（最多 5 段）",
+                                                            fontSize = 11.sp,
+                                                            color = colors.fgFaint,
+                                                        )
+                                                        Text(
+                                                            "全部清除",
+                                                            fontSize = 11.sp,
+                                                            color = colors.fgMuted,
+                                                            modifier = Modifier.clickable { vm.clearQuotes() },
+                                                        )
+                                                    }
+                                                    ui.pendingQuotes.forEachIndexed { qi, q ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(colors.canvas)
+                                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text(
+                                                                text = "${if (q.role == "user") "用户" else "助手"}：${q.text}",
+                                                                fontSize = 11.5.sp,
+                                                                color = colors.fgMuted,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.weight(1f),
+                                                            )
+                                                            Icon(
+                                                                imageVector = Icons.Default.Close,
+                                                                contentDescription = "移除引用",
+                                                                tint = colors.fgFaint,
+                                                                modifier = Modifier
+                                                                    .padding(start = 6.dp)
+                                                                    .size(15.dp)
+                                                                    .clickable { vm.removeQuote(qi) },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             if (ui.uploads.isNotEmpty() || attachedFiles.isNotEmpty() || inlineReferencedFiles.isNotEmpty() || ui.selectedSkillNames.isNotEmpty()) {
                                                 FlowRow(
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2135,11 +2282,20 @@ fun ChatScreen(
                     anchorInStage = messageMenuTarget?.anchorInStage,
                     streaming = ui.streaming,
                     hasActiveUploads = ui.hasActiveUploads,
+                    isMainChat = ui.isMainChat,
                     onDismiss = { messageMenuVisible = false },
                     onCopy = { content ->
                         messageMenuVisible = false
                         clipboard.setText(AnnotatedString(content))
                         scope.launch { snackbarHostState.showSnackbar("已复制到剪贴板") }
+                    },
+                    onQuote = { msg ->
+                        messageMenuVisible = false
+                        partialQuoteTarget = msg
+                    },
+                    onFork = { msgId ->
+                        messageMenuVisible = false
+                        vm.forkConversation(msgId)
                     },
                     onEdit = { msg ->
                         messageMenuVisible = false
@@ -2224,6 +2380,30 @@ fun ChatScreen(
                             onTogglePin = { id, pin -> vm.togglePin(id, pin) },
                             onRename = { renameTarget = it },
                             onDelete = { deleteTarget = it },
+                            onCreateProject = {
+                                scope.launch { drawerState.close() }
+                                editingProject = null
+                                projectDialogOpen = true
+                            },
+                            onEditProject = { proj ->
+                                scope.launch { drawerState.close() }
+                                editingProject = proj
+                                projectDialogOpen = true
+                            },
+                            onCreateInProject = { pid ->
+                                vm.setActiveProject(pid)
+                                vm.createSideConversation()
+                                scope.launch { drawerState.close() }
+                            },
+                            onSelectProject = { pid -> vm.setActiveProject(pid) },
+                            onShareConv = { conv ->
+                                scope.launch { drawerState.close() }
+                                shareTargetConv = conv
+                            },
+                            onMoveToProject = { conv ->
+                                scope.launch { drawerState.close() }
+                                moveProjectTargetConv = conv
+                            },
                             onOpenSettings = {
                                 onOpenSettingsWithOrigin(SecondarySharedOrigin.SIDEBAR_SETTINGS)
                             },
@@ -2238,6 +2418,88 @@ fun ChatScreen(
     }
 
     // Dialogs & Sheets
+    if (projectDialogOpen) {
+        ProjectEditorDialog(
+            project = editingProject,
+            models = ui.availableModels,
+            libraryFiles = libraryUi.files,
+            onLoadDetail = { pid -> vm.getProjectDetail(pid).files.map { it.id }.toSet() },
+            onSave = { eid, n, ic, desc, sp, mm, dm, sIds, eIds ->
+                vm.saveProject(eid, n, ic, desc, sp, mm, dm, sIds, eIds)
+            },
+            onDelete = { pid -> vm.deleteProject(pid) },
+            onDismiss = { projectDialogOpen = false },
+        )
+    }
+
+    shareTargetConv?.let { target ->
+        ShareConversationDialog(
+            conversationId = target.id,
+            conversationTitle = if (target.kind == "main") assistantName else target.title,
+            isMain = target.kind == "main",
+            initialMessages = if (target.id == ui.currentConvId) ui.messages else emptyList(),
+            shareSensitiveCheckEnabled = user?.shareSensitiveCheckEnabled == true,
+            webBaseUrl = com.glassous.whitz.BuildConfig.API_BASE_URL.removeSuffix("/api").removeSuffix("/"),
+            onLoadMessages = { cid -> vm.loadConversationMessagesForShare(cid) },
+            onLoadShares = { cid -> vm.listConversationShares(cid) },
+            onCheckSensitive = { cid, ids, all, r -> vm.checkShareSensitive(cid, ids, all, r) },
+            onCreateShare = { cid, t, ids, all, exp, r -> vm.createShare(cid, t, ids, all, exp, r) },
+            onRevokeShare = { sid -> vm.revokeShare(sid) },
+            onDismiss = { shareTargetConv = null },
+        )
+    }
+
+    partialQuoteTarget?.let { target ->
+        PartialQuoteDialog(
+            message = target,
+            onAddQuote = { q -> vm.addQuote(q) },
+            onDismiss = { partialQuoteTarget = null },
+        )
+    }
+
+    moveProjectTargetConv?.let { target ->
+        AlertDialog(
+            onDismissRequest = { moveProjectTargetConv = null },
+            containerColor = colors.canvas,
+            title = { Text("归属项目空间", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (target.projectId != null) {
+                        TextButton(
+                            onClick = {
+                                vm.moveConversationToProject(target.id, null)
+                                moveProjectTargetConv = null
+                            },
+                        ) { Text("移出当前项目") }
+                    }
+                    ui.projects.forEach { proj ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    vm.moveConversationToProject(target.id, proj.id)
+                                    moveProjectTargetConv = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${proj.icon.ifBlank { "📁" }} ${proj.name}", color = colors.fg, fontSize = 14.sp)
+                            if (target.projectId == proj.id) {
+                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (ui.projects.isEmpty()) {
+                        Text("还没有项目空间，请先在侧栏新建项目。", fontSize = 13.sp, color = colors.fgMuted)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { moveProjectTargetConv = null }) { Text("关闭") } },
+        )
+    }
+
     if (showSearch) {
         SearchDialog(
             recentConversations = ui.conversations,
@@ -2487,6 +2749,12 @@ private fun SidebarContent(
     onTogglePin: (String, Boolean) -> Unit,
     onRename: (Conversation) -> Unit,
     onDelete: (Conversation) -> Unit,
+    onCreateProject: () -> Unit,
+    onEditProject: (Project) -> Unit,
+    onCreateInProject: (String) -> Unit,
+    onSelectProject: (String?) -> Unit,
+    onShareConv: (Conversation) -> Unit,
+    onMoveToProject: (Conversation) -> Unit,
     onOpenSettings: () -> Unit,
     useSharedOrigin: Boolean = false,
 ) {
@@ -2718,6 +2986,102 @@ private fun SidebarContent(
                     )
                 }
             }
+            if (!collapsed && mainConv != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = "分享主聊选定消息",
+                        fontSize = 11.sp,
+                        color = colors.fgFaint,
+                        modifier = Modifier.clickable { onShareConv(mainConv) },
+                    )
+                }
+            }
+            if (!collapsed) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 6.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "项目空间",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.fgFaint,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "+ 新建",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { onCreateProject() },
+                        )
+                    }
+                    if (ui.activeProjectId != null) {
+                        Text(
+                            text = "← 返回全部旁聊",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                .clickable { onSelectProject(null) },
+                        )
+                    }
+                    ui.projects.forEach { proj ->
+                        val active = ui.activeProjectId == proj.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) colors.surface else Color.Transparent)
+                                .clickable {
+                                    onSelectProject(if (active) null else proj.id)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(proj.icon.ifBlank { "📁" }, fontSize = 13.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = proj.name,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) colors.fg else colors.fgMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "在项目中新建对话",
+                                tint = colors.fgFaint,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { onCreateInProject(proj.id) },
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "编辑项目",
+                                tint = colors.fgFaint,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { onEditProject(proj) },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         val sideChatsHeader: @Composable () -> Unit = {
@@ -2749,7 +3113,10 @@ private fun SidebarContent(
         }
 
         val sideChatsListSection: @Composable (Modifier) -> Unit = { listModifier ->
-            val sideList = ui.sideConversations
+            val sideList = remember(ui.sideConversations, ui.activeProjectId) {
+                val pid = ui.activeProjectId
+                if (pid == null) ui.sideConversations else ui.sideConversations.filter { it.projectId == pid }
+            }
             val pinned = remember(sideList) { sideList.filter { it.isPinned } }
             val recent = remember(sideList) { sideList.filterNot { it.isPinned } }
             val showColdStartLoading = (!authReady || ui.conversationsLoading) && ui.conversations.isEmpty()
@@ -2992,6 +3359,14 @@ private fun SidebarContent(
                 convMenuVisible = false
                 onDelete(conv)
             },
+            onShare = { conv ->
+                convMenuVisible = false
+                onShareConv(conv)
+            },
+            onMoveToProject = { conv ->
+                convMenuVisible = false
+                onMoveToProject(conv)
+            },
         )
     }
 }
@@ -3163,6 +3538,8 @@ private fun SidebarConvMenuOverlay(
     onTogglePin: (Conversation) -> Unit,
     onRename: (Conversation) -> Unit,
     onDelete: (Conversation) -> Unit,
+    onShare: (Conversation) -> Unit,
+    onMoveToProject: (Conversation) -> Unit,
 ) {
     val colors = LocalWhitzColors.current
     val density = LocalDensity.current
@@ -3245,6 +3622,16 @@ private fun SidebarConvMenuOverlay(
                                 onClick = { onRename(target) },
                             )
                             WhitzFloatingMenuItem(
+                                icon = Icons.Default.Share,
+                                label = "分享只读链接",
+                                onClick = { onShare(target) },
+                            )
+                            WhitzFloatingMenuItem(
+                                icon = Icons.Default.Settings,
+                                label = "归属项目",
+                                onClick = { onMoveToProject(target) },
+                            )
+                            WhitzFloatingMenuItem(
                                 icon = Icons.Default.Delete,
                                 label = "删除",
                                 tint = colors.danger,
@@ -3291,8 +3678,11 @@ private fun MessageActionMenuOverlay(
     anchorInStage: Offset?,
     streaming: Boolean,
     hasActiveUploads: Boolean,
+    isMainChat: Boolean,
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
+    onQuote: (Message) -> Unit,
+    onFork: (String) -> Unit,
     onEdit: (Message) -> Unit,
     onSelectText: (String) -> Unit,
     onRegenerate: (String) -> Unit,
@@ -3423,6 +3813,18 @@ private fun MessageActionMenuOverlay(
                                                 label = "选中文字",
                                                 onClick = { onSelectText(target.id) },
                                             )
+                                            WhitzFloatingMenuItem(
+                                                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                                                label = "局部引用",
+                                                onClick = { onQuote(target) },
+                                            )
+                                        }
+                                        if (!isMainChat && target.status == "completed" && !streaming && !hasActiveUploads) {
+                                            WhitzFloatingMenuItem(
+                                                icon = Icons.Default.Add,
+                                                label = "从此处分支",
+                                                onClick = { onFork(target.id) },
+                                            )
                                         }
                                         if (!streaming) {
                                             WhitzFloatingMenuItem(
@@ -3442,6 +3844,18 @@ private fun MessageActionMenuOverlay(
                                                 icon = Icons.Default.SelectAll,
                                                 label = "选中文字",
                                                 onClick = { onSelectText(target.id) },
+                                            )
+                                            WhitzFloatingMenuItem(
+                                                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                                                label = "局部引用",
+                                                onClick = { onQuote(target) },
+                                            )
+                                        }
+                                        if (!isMainChat && target.status == "completed" && !streaming && !hasActiveUploads) {
+                                            WhitzFloatingMenuItem(
+                                                icon = Icons.Default.Add,
+                                                label = "从此处分支",
+                                                onClick = { onFork(target.id) },
                                             )
                                         }
                                         if (!streaming && !hasActiveUploads) {
