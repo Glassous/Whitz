@@ -255,6 +255,7 @@ data class UpdateAssistantRequest(@SerialName("assistant_name") val assistantNam
 data class MemorySettingsRequest(
     val enabled: Boolean? = null,
     @SerialName("require_confirm") val requireConfirm: Boolean? = null,
+    @SerialName("schedule_skip_memory") val scheduleSkipMemory: Boolean? = null,
     val consent: Boolean = false,
 )
 

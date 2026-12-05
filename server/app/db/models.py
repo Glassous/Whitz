@@ -149,6 +149,7 @@ class User(Base):
     memory_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     memory_consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     memory_require_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    schedule_skip_memory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ai_reactions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     ai_posts_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     ai_posts_consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

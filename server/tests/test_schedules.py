@@ -409,6 +409,7 @@ async def test_scheduled_run_omits_history_and_summary_but_keeps_memory(register
     assert call["bypass_cache"] is True
     assert call["rag_scope"] == {"mode": "auto", "include_memory": True, "include_chats": False}
     assert call["memory_enabled"] is True
+    assert call["memory_write_enabled"] is False
     assert "简洁中文汇报" in (call["pinned_memories"] or "")
 
 
@@ -665,3 +666,77 @@ def test_select_cheapest_model_unit():
     picked = model_registry.select_cheapest_model([m_exp, m_cheap, m_no_tools])
     assert picked is not None
     assert picked.slug == "cheap"
+
+
+async def test_scheduled_run_respects_schedule_skip_memory_setting(register, engine, db, monkeypatch):
+    await register(email="schedskipmem@test.local", display_name="SchedSkipMem")
+    user = (await db.execute(select(User).where(User.email == "schedskipmem@test.local"))).scalar_one()
+    user.memory_enabled = True
+    user.schedule_skip_memory = True
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    created_calls: list[dict] = []
+
+    class FakeRunClient:
+        def __init__(self, namespace: str | None = None, api_key: str | None = None) -> None:
+            pass
+
+        async def create_run(self, **kwargs):
+            created_calls.append(kwargs)
+            return {"run_id": f"fake-run-{uuid.uuid4().hex[:8]}", "status": "queued"}
+
+        async def aclose(self) -> None:
+            pass
+
+    from app.services import limits
+
+    async def _fake_acquire_run(_user_id, _limit):
+        return "test-slot"
+
+    async def _fake_release_run(_slot):
+        return None
+
+    monkeypatch.setattr(scheduler_service, "AgentClient", FakeRunClient)
+    monkeypatch.setattr(chat_stream, "SessionLocal", session_factory)
+    monkeypatch.setattr(chat_stream.run_supervisor, "start_supervised_run", lambda **kwargs: (None, None))
+    monkeypatch.setattr(limits, "acquire_run", _fake_acquire_run)
+    monkeypatch.setattr(limits, "release_run", _fake_release_run)
+
+    db.add(
+        MemoryEntry(
+            user_id=user.id,
+            target="memory",
+            title="偏好语言",
+            content="用户偏好使用简洁中文汇报",
+            is_pinned=True,
+            priority=1,
+        )
+    )
+    past_due = datetime.now(timezone.utc) - timedelta(minutes=1)
+    task = ScheduledTask(
+        user_id=user.id,
+        target_mode="dedicated",
+        name="不参考记忆简报",
+        prompt="生成今日简报",
+        schedule_type="daily",
+        schedule_config={"hour": 9, "minute": 0},
+        timezone="Asia/Shanghai",
+        enabled=True,
+        status="active",
+        next_run_at=past_due,
+    )
+    db.add(task)
+    await db.commit()
+
+    dispatched = await scheduler_service.dispatch_due_tasks(
+        session_factory=session_factory,
+        execute_inline=True,
+    )
+    assert dispatched == 1
+    assert len(created_calls) == 1
+    call = created_calls[0]
+    assert call["memory_enabled"] is False
+    assert call["memory_write_enabled"] is False
+    assert call["pinned_memories"] is None
+    assert call["memory_index"] is None
+    assert call["rag_scope"] == {"mode": "auto", "include_memory": False, "include_chats": False}

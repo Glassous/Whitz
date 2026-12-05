@@ -466,20 +466,22 @@ def _build_system_prompt(state: AgentState, cfg: dict[str, Any], current_time_st
         )
 
     memory_enabled = bool(state.get("memory_enabled", True))
+    memory_write_enabled = memory_enabled and bool(state.get("memory_write_enabled", cfg.get("memory_write_enabled", True)))
     require_confirm = bool(state.get("memory_require_confirm", False))
     memory_index = str(state.get("memory_index") or "").strip()
     if memory_enabled:
-        mode_note = (
-            "写入需用户界面确认（propose）"
-            if require_confirm
-            else "可直接读取、写入、修改、删除与管理记忆集（无需用户同意）"
-        )
+        if not memory_write_enabled:
+            mode_note = "只读模式（如定时任务）：仅可检索与参考记忆，禁止写入、修改或删除记忆，请勿调用 `memory_propose` 或 `memory_manage_collection`"
+        elif require_confirm:
+            mode_note = "写入需用户界面确认（propose）"
+        else:
+            mode_note = "可直接读取、写入、修改、删除与管理记忆集（无需用户同意）"
         mem_section = f"## 长期记忆策略\n记忆功能已开启（{mode_note}）。"
         if memory_index:
             mem_section += f"\n\n### 记忆集目录索引\n{memory_index}"
         sections.append(mem_section)
     else:
-        sections.append("## 长期记忆策略\n显式长期记忆条目写入未开启，请勿调用 `memory_propose`。")
+        sections.append("## 长期记忆策略\n长期记忆读取与写入均未开启，请勿调用 `memory_propose`、`memory_manage_collection`、`memory_search` 或 `memory_list`。")
 
     # --- Dynamic Per-Turn Suffix ---
     tz_name = str(state.get("timezone") or cfg.get("timezone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
@@ -833,6 +835,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         mcp_tools: list[BaseTool] = list(cfg.get("mcp_tools") or [])
         is_main = str(state.get("conversation_kind") or cfg.get("conversation_kind") or "side") == "main"
         allow_hitl = bool(state.get("allow_hitl", cfg.get("allow_hitl", True)))
+        mem_read_enabled = bool(state.get("memory_enabled", cfg.get("memory_enabled", True)))
+        mem_write_enabled = mem_read_enabled and bool(state.get("memory_write_enabled", cfg.get("memory_write_enabled", True)))
         settings = get_settings()
         include_thinking_tool = not bool(state.get("thinking_enabled")) and settings.llm_thinking_mode != "disabled"
         rag_scope = RagScope.from_dict(state.get("rag_scope") or cfg.get("rag_scope"))
@@ -842,6 +846,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             include_hitl=allow_hitl,
             include_cross_chat=include_cross_chat,
             include_user_reaction=bool(cfg.get("ai_reactions_enabled", True)) and allow_hitl,
+            include_memory_read=mem_read_enabled,
+            include_memory_write=mem_write_enabled,
         )
         if not include_thinking_tool:
             builtin = [t for t in builtin if t.name != "request_deep_thinking"]
@@ -1203,6 +1209,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         cfg = dict(config.get("configurable") or {})
         mcp_tools: list[BaseTool] = list(cfg.get("mcp_tools") or [])
         allow_hitl = bool(state.get("allow_hitl", cfg.get("allow_hitl", True)))
+        mem_read_enabled = bool(state.get("memory_enabled", cfg.get("memory_enabled", True)))
+        mem_write_enabled = mem_read_enabled and bool(state.get("memory_write_enabled", cfg.get("memory_write_enabled", True)))
         rag_scope = RagScope.from_dict(state.get("rag_scope") or cfg.get("rag_scope"))
         include_cross_chat = rag_scope.include_chats and rag_scope.mode != "files_only"
         builtin = get_builtin_tools(
@@ -1210,6 +1218,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             include_hitl=False,
             include_cross_chat=include_cross_chat,
             include_user_reaction=bool(cfg.get("ai_reactions_enabled", True)) and allow_hitl,
+            include_memory_read=mem_read_enabled,
+            include_memory_write=mem_write_enabled,
         )
         tool_map = {t.name: t for t in [*builtin, *mcp_tools]}
 
@@ -1578,10 +1588,11 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
 
     async def memory_extractor(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         _emit_node_running("memory_extractor")
-        if not bool(state.get("memory_enabled", True)):
-            return {"memory_extracted": True}
-
         cfg = dict(config.get("configurable") or {})
+        if not bool(state.get("memory_enabled", True)) or not bool(
+            state.get("memory_write_enabled", cfg.get("memory_write_enabled", True))
+        ):
+            return {"memory_extracted": True}
         manager = cfg.get("memory_manager")
         if manager is None:
             return {"memory_extracted": True}

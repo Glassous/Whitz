@@ -1556,6 +1556,17 @@ fun MemorySettingsScreen(
                     }
                     Switch(checked = mem.memoryRequireConfirm, onCheckedChange = { vm.updateMemorySettings(requireConfirm = it) })
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.surface).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("定时任务不参考记忆", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
+                        Text("默认关闭：定时任务可只读参考记忆；开启后将完全忽略长期记忆", fontSize = 12.sp, color = colors.fgMuted)
+                    }
+                    Switch(checked = mem.scheduleSkipMemory, onCheckedChange = { vm.updateMemorySettings(scheduleSkipMemory = it) })
+                }
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Collections horizontal chips

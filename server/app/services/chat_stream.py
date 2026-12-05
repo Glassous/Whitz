@@ -1313,6 +1313,8 @@ async def _prepare_turn_context(
     *,
     quotes: list[dict[str, Any]] | None = None,
     stateless_context: bool = False,
+    skip_memory_read: bool = False,
+    allow_memory_write: bool = True,
 ) -> dict[str, Any]:
     conv_id = conv.id
     project_obj: Project | None = None
@@ -1543,9 +1545,11 @@ async def _prepare_turn_context(
             )
 
     project_isolated = project_obj is not None and project_obj.memory_mode == "isolated"
+    effective_memory_read = bool(user.memory_enabled) and not skip_memory_read
+    effective_memory_write = effective_memory_read and bool(allow_memory_write)
     memory_index = ""
     pinned_memories = ""
-    if bool(user.memory_enabled) and not project_isolated:
+    if effective_memory_read and not project_isolated:
         try:
             memory_index = await memory_service.build_memory_index_prompt(db, user.id)
         except Exception as exc:
@@ -1568,7 +1572,8 @@ async def _prepare_turn_context(
         "memory_index": memory_index,
         "pinned_memories": pinned_memories,
         "timezone": (getattr(user, "timezone", None) or "").strip() or "Asia/Shanghai",
-        "memory_enabled": bool(user.memory_enabled),
+        "memory_enabled": effective_memory_read,
+        "memory_write_enabled": effective_memory_write,
         "memory_require_confirm": bool(user.memory_require_confirm),
         "ai_reactions_enabled": bool(getattr(user, "ai_reactions_enabled", True)),
         "attachments": attachments_meta,
@@ -1633,6 +1638,7 @@ async def _launch_supervised_turn(
         profile_context=turn_ctx.get("profile_context"),
         timezone=turn_ctx.get("timezone") or getattr(user, "timezone", None) or "Asia/Shanghai",
         memory_enabled=bool(turn_ctx.get("memory_enabled", True)),
+        memory_write_enabled=bool(turn_ctx.get("memory_write_enabled", True)),
         memory_require_confirm=bool(turn_ctx.get("memory_require_confirm", False)),
         ai_reactions_enabled=bool(turn_ctx.get("ai_reactions_enabled", True)),
         allow_hitl=allow_hitl,

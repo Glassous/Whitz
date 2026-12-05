@@ -1154,6 +1154,7 @@ async def get_overview(db: AsyncSession, user: User) -> dict[str, Any]:
         "memory_enabled": bool(user.memory_enabled),
         "memory_consented_at": user.memory_consented_at,
         "memory_require_confirm": bool(user.memory_require_confirm),
+        "schedule_skip_memory": bool(getattr(user, "schedule_skip_memory", False)),
         "collections": serialized_cols,
         "entries": entries,
         "pending": pending,

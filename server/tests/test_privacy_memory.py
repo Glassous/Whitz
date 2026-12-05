@@ -131,6 +131,23 @@ async def test_memory_settings_consent_and_db_persistence(register, client, db):
     )
     assert off_confirm.status_code == 200
     assert off_confirm.json()["memory_require_confirm"] is False
+    assert off_confirm.json()["schedule_skip_memory"] is False
+
+    on_skip = await client.put(
+        "/api/users/me/memory/settings",
+        json={"schedule_skip_memory": True},
+        headers=headers,
+    )
+    assert on_skip.status_code == 200
+    assert on_skip.json()["schedule_skip_memory"] is True
+
+    off_skip = await client.put(
+        "/api/users/me/memory/settings",
+        json={"schedule_skip_memory": False},
+        headers=headers,
+    )
+    assert off_skip.status_code == 200
+    assert off_skip.json()["schedule_skip_memory"] is False
 
 
 async def test_memory_crud_limits_pending_and_isolation(register, client, db):

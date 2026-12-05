@@ -99,3 +99,100 @@ async def test_unattended_mode_omits_hitl_tools_and_blocks_hitl_gate():
     assert len(tool_msgs) == 1
     parsed = json.loads(tool_msgs[0].content)
     assert parsed["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_scheduled_run_readonly_memory_omits_write_tools_and_blocks_extract():
+    from app.runner import _maybe_dispatch_async_memory_extract
+
+    checkpointer = InMemorySaver()
+    model = CapturingChatModel(
+        responses=[
+            AIMessage(content="已参考记忆完成定时任务。"),
+        ]
+    )
+    router = FakeRouter(model)
+    graph = build_agent_graph(checkpointer=checkpointer)
+
+    config = {
+        "configurable": {
+            "thread_id": f"sched-ro-{uuid.uuid4().hex[:8]}",
+            "user_id": "u1",
+            "conversation_id": "c1",
+            "allow_hitl": False,
+            "memory_enabled": True,
+            "memory_write_enabled": False,
+            "model_router": router,
+        }
+    }
+    res = await graph.ainvoke(
+        {
+            "messages": [{"role": "user", "content": "生成日报"}],
+            "allow_hitl": False,
+            "memory_enabled": True,
+            "memory_write_enabled": False,
+        },
+        config=config,
+    )
+    assert "memory_search" in model.bound_tool_names
+    assert "memory_list" in model.bound_tool_names
+    assert "memory_propose" not in model.bound_tool_names
+    assert "memory_manage_collection" not in model.bound_tool_names
+    assert res["final_output"] == "已参考记忆完成定时任务。"
+
+    class DummyArq:
+        def __init__(self) -> None:
+            self.jobs: list[tuple[str, dict[str, Any]]] = []
+
+        async def enqueue_job(self, name: str, payload: dict[str, Any], **_kw: Any) -> None:
+            self.jobs.append((name, payload))
+
+    arq = DummyArq()
+    await _maybe_dispatch_async_memory_extract(
+        meta={"status": "completed", "output": "这是一段足够长的定时任务输出内容"},
+        payload={
+            "input": "请每天定时总结今日工作进展与待办事项",
+            "memory_enabled": True,
+            "memory_write_enabled": False,
+        },
+        arq_pool=arq,
+    )
+    assert arq.jobs == []
+
+
+@pytest.mark.asyncio
+async def test_scheduled_run_skip_memory_omits_all_memory_tools():
+    checkpointer = InMemorySaver()
+    model = CapturingChatModel(
+        responses=[
+            AIMessage(content="已不参考记忆完成定时任务。"),
+        ]
+    )
+    router = FakeRouter(model)
+    graph = build_agent_graph(checkpointer=checkpointer)
+
+    config = {
+        "configurable": {
+            "thread_id": f"sched-nomem-{uuid.uuid4().hex[:8]}",
+            "user_id": "u1",
+            "conversation_id": "c1",
+            "allow_hitl": False,
+            "memory_enabled": False,
+            "memory_write_enabled": False,
+            "model_router": router,
+        }
+    }
+    res = await graph.ainvoke(
+        {
+            "messages": [{"role": "user", "content": "生成日报"}],
+            "allow_hitl": False,
+            "memory_enabled": False,
+            "memory_write_enabled": False,
+        },
+        config=config,
+    )
+    assert "memory_search" not in model.bound_tool_names
+    assert "memory_list" not in model.bound_tool_names
+    assert "memory_propose" not in model.bound_tool_names
+    assert "memory_manage_collection" not in model.bound_tool_names
+    assert res["final_output"] == "已不参考记忆完成定时任务。"

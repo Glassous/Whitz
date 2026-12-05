@@ -115,6 +115,7 @@ function parseTags(raw: string): string[] {
 
 const memoryEnabled = computed(() => overview.value?.memory_enabled ?? true);
 const requireConfirm = computed(() => overview.value?.memory_require_confirm ?? false);
+const scheduleSkipMemory = computed(() => overview.value?.schedule_skip_memory ?? false);
 const collections = computed<MemoryCollection[]>(() => overview.value?.collections ?? []);
 const entries = computed<MemoryEntry[]>(() => overview.value?.entries ?? []);
 const pending = computed<MemoryPendingItem[]>(() => overview.value?.pending ?? []);
@@ -252,6 +253,26 @@ async function onToggleRequireConfirm() {
     feedback.value = nextVal ? "已开启写入前确认" : "已关闭写入前确认，AI 将直接读写和修改记忆集";
   } catch (e: any) {
     error.value = extractError(e, "更新确认偏好失败");
+  } finally {
+    settingsSaving.value = false;
+  }
+}
+
+async function onToggleScheduleSkipMemory() {
+  if (settingsSaving.value) return;
+  settingsSaving.value = true;
+  error.value = null;
+  feedback.value = null;
+  const nextVal = !scheduleSkipMemory.value;
+  try {
+    const res = await api.put<MemoryOverview>("/users/me/memory/settings", { schedule_skip_memory: nextVal });
+    overview.value = res;
+    await auth.refreshUser();
+    feedback.value = nextVal
+      ? "已开启：定时任务执行时将不参考长期记忆"
+      : "已关闭：定时任务执行时可参考长期记忆（仅只读，不会写入）";
+  } catch (e: any) {
+    error.value = extractError(e, "更新定时任务记忆偏好失败");
   } finally {
     settingsSaving.value = false;
   }
@@ -617,6 +638,32 @@ onMounted(() => {
           <span
             class="h-5.5 w-5.5 rounded-full bg-canvas shadow-xs transition-transform"
             :class="requireConfirm ? 'translate-x-4.5' : 'translate-x-0'"
+          />
+        </button>
+      </div>
+
+      <!-- Secondary Toggle: Schedule Skip Memory -->
+      <div class="flex items-center justify-between gap-4 rounded-2xl bg-canvas/80 px-4 py-3 dark:bg-canvas/70">
+        <div class="min-w-0">
+          <p class="text-[14px] font-medium text-fg">定时任务不参考记忆</p>
+          <p class="mt-0.5 text-[12.5px] text-fg-muted">
+            默认关闭：定时任务执行时可读取参考长期记忆（不写入记忆）；开启后定时任务将完全忽略长期记忆。
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          :aria-checked="scheduleSkipMemory"
+          aria-label="定时任务不参考记忆"
+          :disabled="settingsSaving || loading"
+          class="focus-ring relative inline-flex h-6.5 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+          :class="scheduleSkipMemory ? 'bg-primary' : 'bg-line-strong'"
+          @click="onToggleScheduleSkipMemory"
+        >
+          <span
+            class="h-5.5 w-5.5 rounded-full bg-canvas shadow-xs transition-transform"
+            :class="scheduleSkipMemory ? 'translate-x-4.5' : 'translate-x-0'"
           />
         </button>
       </div>

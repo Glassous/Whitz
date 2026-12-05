@@ -27,6 +27,7 @@ export interface User {
   memory_enabled: boolean;
   memory_consented_at: string | null;
   memory_require_confirm: boolean;
+  schedule_skip_memory?: boolean;
   ai_reactions_enabled?: boolean;
   ai_posts_enabled?: boolean;
   ai_posts_consented_at?: string | null;
@@ -641,6 +642,7 @@ export interface MemoryOverview {
   memory_enabled: boolean;
   memory_consented_at: string | null;
   memory_require_confirm: boolean;
+  schedule_skip_memory?: boolean;
   profile_context_enabled?: boolean;
   profile_context_consented_at?: string | null;
   collections?: MemoryCollection[];

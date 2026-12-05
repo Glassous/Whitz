@@ -1042,6 +1042,7 @@ async def get_user_detail(
             "memory_enabled": user.memory_enabled,
             "memory_consented_at": user.memory_consented_at,
             "memory_require_confirm": user.memory_require_confirm,
+            "schedule_skip_memory": bool(getattr(user, "schedule_skip_memory", False)),
             "memory_collection_count": memory_collection_count,
             "memory_entry_count": memory_entry_count,
             "conversation_count": conversation_count,

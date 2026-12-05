@@ -637,13 +637,18 @@ class SettingsViewModel(
         }
     }
 
-    fun updateMemorySettings(enabled: Boolean? = null, requireConfirm: Boolean? = null) {
+    fun updateMemorySettings(
+        enabled: Boolean? = null,
+        requireConfirm: Boolean? = null,
+        scheduleSkipMemory: Boolean? = null,
+    ) {
         viewModelScope.launch {
             try {
                 val m = container.network.api.updateMemorySettings(
                     MemorySettingsRequest(
                         enabled = enabled,
                         requireConfirm = requireConfirm,
+                        scheduleSkipMemory = scheduleSkipMemory,
                         consent = enabled == true,
                     )
                 )

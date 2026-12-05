@@ -59,6 +59,9 @@ async def update_memory_settings(
     if body.require_confirm is not None:
         user.memory_require_confirm = body.require_confirm
 
+    if body.schedule_skip_memory is not None:
+        user.schedule_skip_memory = body.schedule_skip_memory
+
     await db.commit()
     await db.refresh(user)
 
@@ -71,6 +74,7 @@ async def update_memory_settings(
         metadata={
             "memory_enabled": user.memory_enabled,
             "memory_require_confirm": user.memory_require_confirm,
+            "schedule_skip_memory": user.schedule_skip_memory,
         },
     )
     return MemoryOverviewOut(**(await memory_service.get_overview(db, user)))

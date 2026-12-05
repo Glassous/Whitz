@@ -321,6 +321,8 @@ async def memory_propose(
     """
     cfg = _cfg(config)
     manager = cfg.get("memory_manager")
+    if not bool(cfg.get("memory_enabled", True)) or not bool(cfg.get("memory_write_enabled", True)):
+        return json.dumps({"status": "disabled", "message": "当前运行未开启长期记忆写入。"}, ensure_ascii=False)
     if manager is None:
         return json.dumps({"status": "unavailable", "message": "MemoryManager 未初始化。"}, ensure_ascii=False)
     res = await manager.propose(
@@ -357,8 +359,8 @@ async def memory_manage_collection(
     """
     cfg = _cfg(config)
     manager = cfg.get("memory_manager")
-    if not cfg.get("memory_enabled", True):
-        return json.dumps({"status": "disabled", "message": "用户未开启长期记忆功能。"}, ensure_ascii=False)
+    if not cfg.get("memory_enabled", True) or not bool(cfg.get("memory_write_enabled", True)):
+        return json.dumps({"status": "disabled", "message": "当前运行未开启长期记忆写入功能。"}, ensure_ascii=False)
     if manager is None:
         return json.dumps({"status": "unavailable", "message": "MemoryManager 未初始化。"}, ensure_ascii=False)
     res = await manager.manage_collection(
@@ -1245,15 +1247,13 @@ def get_builtin_tools(
     include_hitl: bool = True,
     include_cross_chat: bool = True,
     include_user_reaction: bool = True,
+    include_memory_read: bool = True,
+    include_memory_write: bool = True,
 ) -> list[BaseTool]:
     # Note: `rag_search_workspace` is intentionally omitted from default bound tools because
     # `knowledge_search(sources=["file"])` is a strict superset; the tool remains importable for compat.
     tools: list[BaseTool] = [
         knowledge_search,
-        memory_search,
-        memory_list,
-        memory_propose,
-        memory_manage_collection,
         todo_list,
         web_search,
         web_extract,
@@ -1261,6 +1261,10 @@ def get_builtin_tools(
         skill_view,
         request_deep_thinking,
     ]
+    if include_memory_read:
+        tools.extend([memory_search, memory_list])
+    if include_memory_write:
+        tools.extend([memory_propose, memory_manage_collection])
     if include_user_reaction:
         tools.append(react_to_user_message)
     if include_cross_chat:

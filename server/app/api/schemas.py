@@ -112,6 +112,7 @@ class UserOut(BaseModel):
     memory_enabled: bool = True
     memory_consented_at: datetime | None = None
     memory_require_confirm: bool = False
+    schedule_skip_memory: bool = False
     ai_reactions_enabled: bool = True
     ai_posts_enabled: bool = False
     ai_posts_consented_at: datetime | None = None
@@ -679,6 +680,7 @@ class ProfileContextUpdateRequest(BaseModel):
 class MemorySettingsUpdateRequest(BaseModel):
     enabled: bool | None = None
     require_confirm: bool | None = None
+    schedule_skip_memory: bool | None = None
     consent: bool = False
 
 
@@ -855,6 +857,7 @@ class MemoryOverviewOut(BaseModel):
     memory_enabled: bool
     memory_consented_at: datetime | None = None
     memory_require_confirm: bool
+    schedule_skip_memory: bool = False
     collections: list[MemoryCollectionOut] = Field(default_factory=list)
     entries: list[MemoryEntryOut] = Field(default_factory=list)
     pending: list[MemoryPendingOut] = Field(default_factory=list)
@@ -998,6 +1001,7 @@ class AdminUserDetailOut(AdminUserOut):
     memory_enabled: bool = True
     memory_consented_at: datetime | None = None
     memory_require_confirm: bool = False
+    schedule_skip_memory: bool = False
     memory_collection_count: int = 0
     memory_entry_count: int = 0
     conversation_count: int = 0

@@ -817,6 +817,7 @@ async def _execute_claimed_task_run(
 
             client = AgentClient(user.agent_namespace, user.agent_api_key)
             prompt_display = f"[定时任务 · {task.name}]\n{task.prompt}"
+            skip_mem_read = bool(getattr(user, "schedule_skip_memory", False))
             turn_ctx = await chat_stream._prepare_turn_context(
                 db,
                 user,
@@ -825,6 +826,8 @@ async def _execute_claimed_task_run(
                 skill_names=list(task.skill_names or []),
                 query_text=task.prompt,
                 stateless_context=True,
+                skip_memory_read=skip_mem_read,
+                allow_memory_write=False,
             )
             user_payload = dict(turn_ctx.get("user_payload") or {})
             user_payload["scheduled_task"] = {
@@ -863,6 +866,10 @@ async def _execute_claimed_task_run(
             task.last_run_status = "running"
             await db.commit()
 
+            sched_rag_scope = chat_stream._merge_stateless_rag_scope(None)
+            if skip_mem_read or not bool(user.memory_enabled):
+                sched_rag_scope["include_memory"] = False
+
             try:
                 _sup, _q, run_id = await chat_stream._launch_supervised_turn(
                     db,
@@ -878,7 +885,7 @@ async def _execute_claimed_task_run(
                     model_id=str(selected_rm.id) if selected_rm else None,
                     user_tier=sched_user_tier,
                     allowed_model_ids=[str(m.id) for m in accessible_pool],
-                    rag_scope=chat_stream._merge_stateless_rag_scope(None),
+                    rag_scope=sched_rag_scope,
                     max_seconds=plan.run_max_seconds,
                     max_tool_iterations=plan.max_tool_iterations,
                     run_slot=run_slot,

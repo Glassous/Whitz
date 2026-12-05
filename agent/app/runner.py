@@ -471,6 +471,7 @@ async def _build_runtime_config(
             "agent_api_key": agent_api_key,
             "internal_mcp_base_url": settings.internal_mcp_base_url,
             "memory_enabled": bool(payload.get("memory_enabled", True)),
+            "memory_write_enabled": bool(payload.get("memory_write_enabled", True)),
             "memory_require_confirm": bool(payload.get("memory_require_confirm", False)),
             "ai_reactions_enabled": bool(payload.get("ai_reactions_enabled", True)),
             "allow_hitl": bool(payload.get("allow_hitl", True)),
@@ -1239,7 +1240,11 @@ async def _maybe_dispatch_async_memory_extract(
 ) -> None:
     if meta.get("status") != "completed":
         return
-    if not bool(payload.get("memory_enabled", True)) or bool(meta.get("called_memory_propose")):
+    if (
+        not bool(payload.get("memory_enabled", True))
+        or not bool(payload.get("memory_write_enabled", True))
+        or bool(meta.get("called_memory_propose"))
+    ):
         return
     user_text = str(payload.get("input") or payload.get("input_text") or "").strip()
     assistant_text = str(meta.get("output") or "").strip()
@@ -1610,6 +1615,7 @@ async def execute_run(
             "skills": list(payload.get("skills") or []),
             "requested_skills": list(payload.get("requested_skills") or payload.get("skill_names") or []),
             "memory_enabled": bool(payload.get("memory_enabled", True)),
+            "memory_write_enabled": bool(payload.get("memory_write_enabled", True)),
             "memory_require_confirm": bool(payload.get("memory_require_confirm", False)),
             "ai_reactions_enabled": bool(payload.get("ai_reactions_enabled", True)),
             "allow_hitl": bool(payload.get("allow_hitl", True)),

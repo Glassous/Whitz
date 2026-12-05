@@ -84,6 +84,7 @@ class CreateRunRequest(BaseModel):
     requested_skills: list[str] = Field(default_factory=list)
     skill_names: list[str] = Field(default_factory=list)
     memory_enabled: bool = True
+    memory_write_enabled: bool = True
     memory_require_confirm: bool = False
     ai_reactions_enabled: bool = True
     allow_hitl: bool = True

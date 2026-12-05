@@ -30,6 +30,7 @@ class AgentState(TypedDict, total=False):
     skills: list[dict[str, Any]]
     requested_skills: list[str]
     memory_enabled: bool
+    memory_write_enabled: bool
     memory_require_confirm: bool
     allow_hitl: bool
     requested_route: str
