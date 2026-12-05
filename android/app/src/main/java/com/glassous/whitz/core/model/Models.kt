@@ -39,6 +39,7 @@ data class User(
     @SerialName("ai_posts_enabled") val aiPostsEnabled: Boolean = false,
     @SerialName("ai_posts_consented_at") val aiPostsConsentedAt: String? = null,
     @SerialName("share_sensitive_check_enabled") val shareSensitiveCheckEnabled: Boolean = false,
+    @SerialName("preferred_image_model_id") val preferredImageModelId: String? = null,
     @SerialName("created_at") val createdAt: String = "",
 )
 
@@ -109,6 +110,54 @@ data class PublicModelItem(
     @SerialName("is_default") val isDefault: Boolean = false,
     val accessible: Boolean = true,
     @SerialName("locked_reason") val lockedReason: String? = null,
+)
+
+@Serializable
+data class ImageModelItem(
+    val id: String,
+    val slug: String,
+    @SerialName("display_name") val displayName: String,
+    val description: String = "",
+    @SerialName("provider_name") val providerName: String = "",
+    val icon: String? = null,
+    @SerialName("min_tier") val minTier: String = "free",
+    val accessible: Boolean = true,
+    @SerialName("credits_per_image") val creditsPerImage: Double = 5.0,
+    @SerialName("supported_ratios") val supportedRatios: List<String> = listOf("1:1", "3:4", "4:3", "9:16", "16:9"),
+    @SerialName("supports_edits") val supportsEdits: Boolean = true,
+    @SerialName("is_default") val isDefault: Boolean = false,
+    @SerialName("sort_order") val sortOrder: Int = 100,
+)
+
+@Serializable
+data class ImageModelListResponse(
+    val tier: String = "free",
+    @SerialName("default_model_id") val defaultModelId: String? = null,
+    @SerialName("preferred_model_id") val preferredModelId: String? = null,
+    val items: List<ImageModelItem> = emptyList(),
+)
+
+@Serializable
+data class GeneratedImageItem(
+    @SerialName("call_id") val callId: String = "",
+    val prompt: String = "",
+    @SerialName("aspect_ratio") val aspectRatio: String = "1:1",
+    val mode: String = "generate",
+    @SerialName("model_name") val modelName: String = "",
+    @SerialName("source_file_id") val sourceFileId: String? = null,
+    @SerialName("source_filename") val sourceFilename: String? = null,
+    val status: String = "generating", // "generating" | "completed" | "failed"
+    @SerialName("file_id") val fileId: String? = null,
+    val filename: String? = null,
+    val ext: String? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    val category: String? = null,
+    @SerialName("size_bytes") val sizeBytes: Long? = null,
+    @SerialName("preview_url") val previewUrl: String? = null,
+    @SerialName("thumb_url") val thumbUrl: String? = null,
+    @SerialName("preview_expires_at") val previewExpiresAt: String? = null,
+    @SerialName("credits_charged") val creditsCharged: Double? = null,
+    val error: String? = null,
 )
 
 @Serializable
@@ -411,6 +460,7 @@ data class ToolPayload(
     @SerialName("rag_metrics") val ragMetrics: JsonElement? = null,
     @SerialName("scheduled_task") val scheduledTask: JsonElement? = null,
     val quotes: List<MessageQuote>? = null,
+    @SerialName("generated_images") val generatedImages: List<GeneratedImageItem>? = null,
 )
 
 @Serializable
@@ -497,12 +547,13 @@ data class ClarifySubmitPayload(
 )
 
 data class PendingControl(
-    val kind: String, // "approval" | "clarify"
+    val kind: String, // "approval" | "clarify" | "image_confirm"
     val requestId: String? = null,
     val executionGeneration: Int? = null,
     val tool: String? = null,
     val preview: String? = null,
     val clarify: ClarifyDetail? = null,
+    val detail: JsonObject? = null,
 )
 
 @Serializable

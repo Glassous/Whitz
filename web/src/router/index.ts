@@ -28,6 +28,7 @@ export const appRoutes: RouteRecordRaw[] = [
     ],
   },
   { path: "/settings", name: "settings", component: () => import("../views/SettingsView.vue"), meta: { requiresAuth: true } },
+  { path: "/settings/models", redirect: { path: "/settings", query: { tab: "models" } }, meta: { requiresAuth: true } },
   { path: "/:pathMatch(.*)*", redirect: "/" },
 ];
 

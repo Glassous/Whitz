@@ -1452,6 +1452,12 @@ fun ChatScreen(
                                         submittingChoice = ui.approvingChoice,
                                         onApprove = { vm.approveControl(it) },
                                     )
+                                } else if (ctrl.kind == "image_confirm") {
+                                    ImageConfirmCard(
+                                        control = ctrl,
+                                        submitting = ui.submittingClarify,
+                                        onSubmit = { vm.clarifyControl(it.answer, it.answers) },
+                                    )
                                 } else {
                                     ClarifyCard(
                                         control = ctrl,

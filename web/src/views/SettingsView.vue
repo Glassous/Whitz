@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../api/client";
-import type { ImageModelItem } from "../types";
 import { clearChromeBack, isDesktopShell, setChromeBack } from "../host/chrome";
 import { useTheme, type ThemePreference } from "../lib/theme";
 import { useAuthStore } from "../stores/auth";
@@ -22,12 +21,14 @@ import DevicesPanel from "../components/settings/DevicesPanel.vue";
 import FeedbackPanel from "../components/settings/FeedbackPanel.vue";
 import AvatarCropModal from "../components/settings/AvatarCropModal.vue";
 import AssistantProfileModal from "../components/chat/AssistantProfileModal.vue";
+import ModelsSettingsPanel from "../components/settings/ModelsSettingsPanel.vue";
 
-type SettingsTab = "profile" | "library" | "memory" | "skills" | "mcp" | "membership" | "persona" | "devices" | "feedback";
+type SettingsTab = "profile" | "models" | "library" | "memory" | "skills" | "mcp" | "membership" | "persona" | "devices" | "feedback";
 type SettingsPage = SettingsTab | "password";
 
 const VALID_TABS: readonly SettingsTab[] = [
   "profile",
+  "models",
   "library",
   "memory",
   "skills",
@@ -138,6 +139,7 @@ const themeOptions: { value: ThemePreference; label: string }[] = [
 
 const navItems: { key: SettingsTab; label: string; desc: string }[] = [
   { key: "profile", label: "用户信息", desc: "头像、个人资料与隐私上下文" },
+  { key: "models", label: "模型", desc: "主对话 LLM 与内置生图模型" },
   { key: "library", label: "资料库", desc: "统一管理全部聊天文件与 AI 产出" },
   { key: "memory", label: "长期记忆", desc: "记忆开关、待确认与条目管理" },
   { key: "skills", label: "技能管理", desc: "内置、自定义与 GitHub 技能" },
@@ -281,9 +283,6 @@ const phone = ref(auth.user?.phone ?? "");
 const website = ref(auth.user?.website ?? "");
 const preferredLanguage = ref(auth.user?.preferred_language || "zh-CN");
 const timezone = ref(auth.user?.timezone || "Asia/Shanghai");
-const preferredImageModelId = ref<string>(auth.user?.preferred_image_model_id || "");
-const imageModels = ref<ImageModelItem[]>([]);
-const imageDefaultModelId = ref<string | null>(null);
 const bio = ref(auth.user?.bio ?? "");
 
 const profileDirty = ref(false);
@@ -325,32 +324,10 @@ watch(
       website.value = u.website ?? "";
       preferredLanguage.value = u.preferred_language || "zh-CN";
       timezone.value = u.timezone || "Asia/Shanghai";
-      preferredImageModelId.value = u.preferred_image_model_id || "";
       bio.value = u.bio ?? "";
     }
   },
 );
-
-async function loadImageModels() {
-  try {
-    const imgData = await api.get<{
-      default_model_id: string | null;
-      preferred_model_id: string | null;
-      items: ImageModelItem[];
-    }>("/api/models/image");
-    imageModels.value = imgData.items ?? [];
-    imageDefaultModelId.value = imgData.default_model_id ?? null;
-    if (imgData.preferred_model_id) {
-      preferredImageModelId.value = imgData.preferred_model_id;
-    }
-  } catch {
-    // ignore if image models endpoint unavailable
-  }
-}
-
-onMounted(() => {
-  void loadImageModels();
-});
 
 function onProfileInput() {
   profileDirty.value = true;
@@ -410,7 +387,6 @@ async function saveProfile() {
       website: trimmedWebsite || null,
       preferred_language: preferredLanguage.value || "zh-CN",
       timezone: timezone.value || "Asia/Shanghai",
-      preferred_image_model_id: preferredImageModelId.value || null,
       bio: bio.value.trim(),
     });
     await auth.refreshUser();
@@ -754,6 +730,7 @@ async function disableShareSensitiveCheck() {
         >
           <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-canvas/80 text-fg dark:bg-surface">
             <AppIcon v-if="item.key === 'profile'" name="user" :active="activePage === item.key" class="h-4.5 w-4.5" :stroke-width="1.85" />
+            <AppIcon v-else-if="item.key === 'models'" name="sparkles" :active="activePage === item.key" class="h-4.5 w-4.5" :stroke-width="1.85" />
             <AppIcon v-else-if="item.key === 'library'" name="folder" :active="activePage === item.key" class="h-4.5 w-4.5" :stroke-width="1.85" />
             <AppIcon v-else-if="item.key === 'memory'" name="book" :active="activePage === item.key" class="h-4.5 w-4.5" :stroke-width="1.85" />
             <AppIcon v-else-if="item.key === 'skills'" name="wrench" :active="activePage === item.key" class="h-4.5 w-4.5" :stroke-width="1.85" />
@@ -1163,32 +1140,6 @@ async function disableShareSensitiveCheck() {
                 </select>
               </div>
 
-              <div v-if="imageModels.length" class="col-span-full min-w-0">
-                <label for="settings-image-model" class="mb-1.5 block text-[13px] font-medium text-fg-muted">
-                  默认生图模型
-                </label>
-                <select
-                  id="settings-image-model"
-                  v-model="preferredImageModelId"
-                  name="preferred_image_model_id"
-                  class="focus-ring h-10 w-full rounded-xl border border-line/80 bg-canvas px-3 text-[14px] text-fg transition-colors hover:border-line-strong"
-                  @change="onProfileInput"
-                >
-                  <option value="">跟随系统默认</option>
-                  <option
-                    v-for="m in imageModels"
-                    :key="m.id"
-                    :value="m.id"
-                    :disabled="!m.accessible"
-                  >
-                    {{ m.display_name }}（{{ m.credits_per_image }} 积分/次{{ !m.accessible ? ` · 需 ${m.min_tier.toUpperCase()} 会员` : "" }}）
-                  </option>
-                </select>
-                <p class="mt-1 text-[12px] text-fg-faint">
-                  对话中触发图片生成时将使用此处选定的模型，主页无需额外选择。
-                </p>
-              </div>
-
               <div class="col-span-full min-w-0">
                 <div class="mb-1.5 flex items-center justify-between gap-2">
                   <label for="settings-bio" class="text-[13px] font-medium text-fg-muted">个人简介</label>
@@ -1449,6 +1400,15 @@ async function disableShareSensitiveCheck() {
               <BaseButton type="submit" rounded="full" :loading="pwdSaving" class="shrink-0">更新密码</BaseButton>
             </div>
           </form>
+        </div>
+
+        <!-- Page: Models -->
+        <div v-else-if="activePage === 'models'" class="w-full max-w-[720px] space-y-5">
+          <div class="hidden md:block">
+            <h1 class="text-[20px] font-semibold tracking-tight text-fg">模型</h1>
+            <p class="mt-1 text-[13.5px] text-fg-muted">选择主对话 LLM 与内置生图模型，主页保持简洁无需额外切换。</p>
+          </div>
+          <ModelsSettingsPanel />
         </div>
 
         <!-- Page 2: Library -->

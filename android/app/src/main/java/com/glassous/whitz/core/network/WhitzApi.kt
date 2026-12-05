@@ -14,6 +14,7 @@ import com.glassous.whitz.core.model.CreditStatus
 import com.glassous.whitz.core.model.DownloadUrlResponse
 import com.glassous.whitz.core.model.EmailCodeResponse
 import com.glassous.whitz.core.model.GithubSkillPreviewResponse
+import com.glassous.whitz.core.model.ImageModelListResponse
 import com.glassous.whitz.core.model.LibraryContentSearchResponse
 import com.glassous.whitz.core.model.McpProbeResult
 import com.glassous.whitz.core.model.McpServerItem
@@ -228,6 +229,11 @@ data class UpdateProfileRequest(
     val website: String? = null,
     @SerialName("preferred_language") val preferredLanguage: String = "zh-CN",
     val timezone: String = "Asia/Shanghai",
+)
+
+@Serializable
+data class UpdateImageModelRequest(
+    @SerialName("preferred_image_model_id") val preferredImageModelId: String?,
 )
 
 @Serializable
@@ -490,6 +496,9 @@ interface WhitzApi {
     @PATCH("users/me")
     suspend fun updateMe(@Body body: UpdateProfileRequest): User
 
+    @PATCH("users/me")
+    suspend fun updateImageModel(@Body body: UpdateImageModelRequest): User
+
     @PATCH("users/me/profile-context")
     suspend fun updateProfileContext(@Body body: ProfileContextRequest): User
 
@@ -615,6 +624,9 @@ interface WhitzApi {
 
     @GET("models")
     suspend fun getModels(): PublicModelListResponse
+
+    @GET("models/image")
+    suspend fun getImageModels(): ImageModelListResponse
 
     // --- Conversations ---
     @GET("conversations")

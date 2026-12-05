@@ -403,7 +403,7 @@ fun SettingsHomeScreen(
                     }
                     HorizontalDivider(color = colors.line)
                     val selectedModelBadge = ui.models.firstOrNull { it.id == ui.selectedModelId }?.displayName ?: "Auto"
-                    SettingsMenuRow(Icons.Default.Psychology, "主对话模型", selectedModelBadge, SecondarySharedOrigin.SETTINGS_MODELS) {
+                    SettingsMenuRow(Icons.Default.Psychology, "模型", selectedModelBadge, SecondarySharedOrigin.SETTINGS_MODELS) {
                         go(SettingsRoutes.MODELS, SecondarySharedOrigin.SETTINGS_MODELS)
                     }
                     HorizontalDivider(color = colors.line)

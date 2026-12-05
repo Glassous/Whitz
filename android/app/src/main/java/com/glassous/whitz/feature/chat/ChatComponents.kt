@@ -85,6 +85,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -136,6 +137,7 @@ import com.glassous.whitz.core.model.ConversationFile
 import com.glassous.whitz.core.model.ConversationSearchHit
 import com.glassous.whitz.core.model.DeliverableTarget
 import com.glassous.whitz.core.model.MemoryPendingItem
+import com.glassous.whitz.core.model.GeneratedImageItem
 import com.glassous.whitz.core.model.Message
 import com.glassous.whitz.core.model.PendingControl
 import com.glassous.whitz.core.model.Plan
@@ -850,10 +852,43 @@ fun MessageBubble(
                     Text("等待你的确认...", fontSize = 13.5.sp, color = colors.warning)
                 }
 
-                if (artifacts.isNotEmpty()) {
+                val generatedImages = message.toolPayload?.generatedImages.orEmpty()
+                if (generatedImages.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    val artifactFiles = remember(artifacts, convFiles) {
-                        artifacts.map { art ->
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        generatedImages.forEach { img ->
+                            val resolvedConvFile = img.fileId?.let { fid ->
+                                convFiles.firstOrNull { it.id == fid } ?: ConversationFile(
+                                    id = fid,
+                                    filename = img.filename ?: "generated.png",
+                                    ext = img.ext ?: ".png",
+                                    mimeType = img.mimeType ?: "image/png",
+                                    category = "image",
+                                    sizeBytes = img.sizeBytes ?: 0L,
+                                    source = "assistant",
+                                    previewUrl = img.previewUrl,
+                                    thumbUrl = img.thumbUrl,
+                                    previewExpiresAt = img.previewExpiresAt,
+                                )
+                            }
+                            GeneratedImageBox(
+                                item = img,
+                                convFile = resolvedConvFile,
+                                onPreview = { f -> onOpenLightbox(f, listOf(f)) },
+                                onDownload = onDownloadFile,
+                            )
+                        }
+                    }
+                }
+
+                val genImgIds = remember(generatedImages) { generatedImages.mapNotNull { it.fileId }.toSet() }
+                val filteredArtifacts = remember(artifacts, genImgIds) {
+                    if (genImgIds.isEmpty()) artifacts else artifacts.filter { it.id !in genImgIds }
+                }
+                if (filteredArtifacts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val artifactFiles = remember(filteredArtifacts, convFiles) {
+                        filteredArtifacts.map { art ->
                             convFiles.firstOrNull { it.id == art.id } ?: ConversationFile(
                                 id = art.id,
                                 filename = art.filename,
@@ -1023,6 +1058,241 @@ fun MessageBubble(
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun GeneratedImageBox(
+    item: GeneratedImageItem,
+    convFile: ConversationFile?,
+    onPreview: (ConversationFile) -> Unit,
+    onDownload: ((ConversationFile) -> Unit)? = null,
+) {
+    val colors = LocalWhitzColors.current
+    val ratioFloat = remember(item.aspectRatio) {
+        val parts = item.aspectRatio.split(":")
+        val w = parts.getOrNull(0)?.toFloatOrNull() ?: 1f
+        val h = parts.getOrNull(1)?.toFloatOrNull() ?: 1f
+        if (w > 0f && h > 0f) (w / h).coerceIn(0.4f, 2.5f) else 1f
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 320.dp)
+            .aspectRatio(ratioFloat)
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.line, RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (item.status) {
+            "generating" -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(16.dp),
+                ) {
+                    WhitzLoadingIndicator(size = 24.dp)
+                    Text("正在生成图片…", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                    Text(item.aspectRatio, fontSize = 11.5.sp, color = colors.fgFaint)
+                }
+            }
+            "failed" -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(16.dp),
+                ) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = colors.danger, modifier = Modifier.size(22.dp))
+                    Text("图片生成失败", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.danger)
+                    if (!item.error.isNullOrBlank()) {
+                        Text(item.error, fontSize = 11.5.sp, color = colors.fgMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            else -> {
+                val url = convFile?.previewUrl ?: convFile?.thumbUrl ?: item.previewUrl ?: item.thumbUrl
+                if (!url.isNullOrBlank()) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = item.filename ?: "生成的图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(enabled = convFile != null) {
+                                convFile?.let(onPreview)
+                            },
+                    )
+                    if (convFile != null && onDownload != null) {
+                        IconButton(
+                            onClick = { onDownload(convFile) },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.5f)),
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = "下载", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ImageConfirmCard(
+    control: PendingControl,
+    submitting: Boolean = false,
+    onSubmit: (com.glassous.whitz.core.model.ClarifySubmitPayload) -> Unit,
+) {
+    val colors = LocalWhitzColors.current
+    val detail = control.detail
+    val initialPrompt = detail?.get("prompt")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: ""
+    val initialRatio = detail?.get("aspect_ratio")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "1:1"
+    val modelName = detail?.get("model_name")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "默认生图模型"
+    val mode = detail?.get("mode")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "generate"
+    val sourceFilename = detail?.get("source_filename")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+    val creditsCost = detail?.get("credits_per_image")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: "5"
+    val ratios = remember(control.requestId) {
+        val arr = detail?.get("supported_ratios") as? kotlinx.serialization.json.JsonArray
+        arr?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.ifEmpty { null }
+            ?: listOf("1:1", "3:4", "4:3", "9:16", "16:9")
+    }
+
+    var promptText by remember(control.requestId) { mutableStateOf(initialPrompt) }
+    var selectedRatio by remember(control.requestId) { mutableStateOf(initialRatio) }
+    var showReviseInput by remember(control.requestId) { mutableStateOf(false) }
+    var reviseFeedback by remember(control.requestId) { mutableStateOf("") }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.line),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (mode == "edit" && !sourceFilename.isNullOrBlank()) "确认修改图片" else "确认生成图片",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    color = colors.fg,
+                )
+                Text(
+                    text = "$modelName · $creditsCost 积分/次",
+                    fontSize = 11.5.sp,
+                    color = colors.fgMuted,
+                )
+            }
+            if (mode == "edit" && !sourceFilename.isNullOrBlank()) {
+                Text("将基于工作区图片 $sourceFilename 进行修改", fontSize = 12.sp, color = colors.fgMuted)
+            }
+            OutlinedTextField(
+                value = promptText,
+                onValueChange = { promptText = it },
+                label = { Text("提示词（可直接编辑）") },
+                minLines = 2,
+                maxLines = 4,
+                enabled = !submitting,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ratios.forEach { r ->
+                    val active = selectedRatio == r
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) colors.active else colors.canvas,
+                        border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else colors.line),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !submitting) { selectedRatio = r },
+                    ) {
+                        Text(
+                            text = r,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) MaterialTheme.colorScheme.primary else colors.fgMuted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+            if (showReviseInput) {
+                OutlinedTextField(
+                    value = reviseFeedback,
+                    onValueChange = { reviseFeedback = it },
+                    placeholder = { Text("告诉 AI 怎么调整（如更写实一点、16:9）") },
+                    singleLine = true,
+                    enabled = !submitting,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    enabled = !submitting && promptText.isNotBlank(),
+                    onClick = {
+                        val payload = kotlinx.serialization.json.buildJsonObject {
+                            put("action", kotlinx.serialization.json.JsonPrimitive("confirm"))
+                            put("prompt", kotlinx.serialization.json.JsonPrimitive(promptText.trim()))
+                            put("aspect_ratio", kotlinx.serialization.json.JsonPrimitive(selectedRatio))
+                        }.toString()
+                        onSubmit(com.glassous.whitz.core.model.ClarifySubmitPayload(answer = payload))
+                    },
+                ) {
+                    Text(if (submitting) "提交中…" else "确认生成")
+                }
+                OutlinedButton(
+                    enabled = !submitting,
+                    onClick = {
+                        if (!showReviseInput) {
+                            showReviseInput = true
+                        } else {
+                            val payload = kotlinx.serialization.json.buildJsonObject {
+                                put("action", kotlinx.serialization.json.JsonPrimitive("revise"))
+                                put("prompt", kotlinx.serialization.json.JsonPrimitive(promptText.trim()))
+                                put("aspect_ratio", kotlinx.serialization.json.JsonPrimitive(selectedRatio))
+                                put(
+                                    "feedback",
+                                    kotlinx.serialization.json.JsonPrimitive(
+                                        reviseFeedback.trim().ifBlank { "请帮我优化提示词和比例" },
+                                    ),
+                                )
+                            }.toString()
+                            onSubmit(com.glassous.whitz.core.model.ClarifySubmitPayload(answer = payload))
+                        }
+                    },
+                ) {
+                    Text(if (showReviseInput) "发送给 AI 调整" else "让 AI 调整")
+                }
+                TextButton(
+                    enabled = !submitting,
+                    onClick = {
+                        val payload = kotlinx.serialization.json.buildJsonObject {
+                            put("action", kotlinx.serialization.json.JsonPrimitive("cancel"))
+                        }.toString()
+                        onSubmit(com.glassous.whitz.core.model.ClarifySubmitPayload(answer = payload))
+                    },
+                ) {
+                    Text("取消")
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ApprovalCard(
     control: PendingControl,

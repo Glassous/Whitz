@@ -8,6 +8,7 @@ import com.glassous.whitz.core.files.AvatarEncoder
 import com.glassous.whitz.core.files.LibraryController
 import com.glassous.whitz.core.model.CreditStatus
 import com.glassous.whitz.core.model.GithubSkillPreviewResponse
+import com.glassous.whitz.core.model.ImageModelItem
 import com.glassous.whitz.core.model.McpProbeResult
 import com.glassous.whitz.core.model.McpServerItem
 import com.glassous.whitz.core.model.MemoryEntry
@@ -41,6 +42,7 @@ import com.glassous.whitz.core.network.SkillPatchRequest
 import com.glassous.whitz.core.network.UpdateAiPostsRequest
 import com.glassous.whitz.core.network.UpdateAiReactionsRequest
 import com.glassous.whitz.core.network.UpdateAssistantRequest
+import com.glassous.whitz.core.network.UpdateImageModelRequest
 import com.glassous.whitz.core.network.UpdatePasswordRequest
 import com.glassous.whitz.core.network.UpdatePersonaRequest
 import com.glassous.whitz.core.network.UpdateProfileRequest
@@ -62,11 +64,16 @@ data class SettingsUiState(
     val assistantError: String? = null,
     // Credits
     val credits: CreditStatus? = null,
-    // Models (Main Chat selection)
+    // Models (Main Chat + Image selection)
     val models: List<PublicModelItem> = emptyList(),
     val modelsTier: String = "free",
     val modelsLoading: Boolean = false,
     val selectedModelId: String? = null,
+    val imageModels: List<ImageModelItem> = emptyList(),
+    val imageDefaultId: String? = null,
+    val selectedImageModelId: String? = null,
+    val imageModelsLoading: Boolean = false,
+    val savingImageModel: Boolean = false,
     // MCP Servers
     val mcpServers: List<McpServerItem> = emptyList(),
     val mcpLoading: Boolean = false,
@@ -380,10 +387,10 @@ class SettingsViewModel(
         }
     }
 
-    // --- Models (Main Chat) ---
+    // --- Models (Main Chat + Image) ---
     fun loadModels() {
         viewModelScope.launch {
-            _ui.update { it.copy(modelsLoading = true) }
+            _ui.update { it.copy(modelsLoading = true, imageModelsLoading = true) }
             try {
                 val res = container.network.api.getModels()
                 val stored = container.selectedModelId.value
@@ -401,6 +408,47 @@ class SettingsViewModel(
                 }
             } catch (_: Throwable) {
                 _ui.update { it.copy(modelsLoading = false) }
+            }
+            try {
+                val imgRes = container.network.api.getImageModels()
+                _ui.update {
+                    it.copy(
+                        imageModels = imgRes.items,
+                        imageDefaultId = imgRes.defaultModelId,
+                        selectedImageModelId = imgRes.preferredModelId ?: user.value?.preferredImageModelId,
+                        imageModelsLoading = false,
+                    )
+                }
+            } catch (_: Throwable) {
+                _ui.update { it.copy(imageModelsLoading = false) }
+            }
+        }
+    }
+
+    fun selectImageModel(modelId: String?) {
+        if (_ui.value.savingImageModel) return
+        if (modelId != null) {
+            val item = _ui.value.imageModels.firstOrNull { it.id == modelId } ?: return
+            if (!item.accessible) {
+                _ui.update { it.copy(error = "生图模型「${item.displayName}」需要 ${item.minTier.uppercase()} 会员") }
+                return
+            }
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(savingImageModel = true, error = null) }
+            try {
+                val updated = container.network.api.updateImageModel(UpdateImageModelRequest(modelId))
+                container.authManager.updateUser(updated)
+                val target = modelId?.let { id -> _ui.value.imageModels.firstOrNull { it.id == id } }
+                _ui.update {
+                    it.copy(
+                        savingImageModel = false,
+                        selectedImageModelId = modelId,
+                        message = target?.let { t -> "已切换默认生图模型为 ${t.displayName}" } ?: "已切换生图模型为跟随系统默认",
+                    )
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(savingImageModel = false, error = extractErrorMessage(t, "保存失败")) }
             }
         }
     }

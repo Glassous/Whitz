@@ -27,6 +27,7 @@ import com.glassous.whitz.core.model.ConversationWorkingState
 import com.glassous.whitz.core.model.CreditStatus
 import com.glassous.whitz.core.model.DeliverableTarget
 import com.glassous.whitz.core.model.FileAttachmentMeta
+import com.glassous.whitz.core.model.GeneratedImageItem
 import com.glassous.whitz.core.model.MemoryPendingItem
 import com.glassous.whitz.core.model.Message
 import com.glassous.whitz.core.model.MessageQuote
@@ -2149,19 +2150,76 @@ class ChatViewModel(
                 }
             }
             "clarify.request" -> {
+                val detailObj = (d["detail"] as? JsonObject) ?: d
+                val isImg = d.str("kind") == "image_confirm" || d.str("tool") == "generate_image" || detailObj.str("kind") == "image_confirm"
                 val ctrl = PendingControl(
-                    kind = "clarify",
+                    kind = if (isImg) "image_confirm" else "clarify",
                     requestId = d.str("request_id"),
                     executionGeneration = d.int("execution_generation"),
                     tool = d.str("tool"),
                     preview = formatControlPreview(d),
-                    clarify = normalizeClarifyDetail(d),
+                    clarify = if (isImg) null else normalizeClarifyDetail(d),
+                    detail = detailObj,
                 )
                 _ui.update { state ->
                     state.copy(
                         pendingControl = ctrl,
                         messages = state.messages.map {
                             if (it.id == state.activeAssistantId) it.copy(status = "waiting") else it
+                        },
+                    )
+                }
+            }
+            "image.generating", "image.completed", "image.failed" -> {
+                val callId = d.str("call_id").orEmpty()
+                _ui.update { state ->
+                    val targetId = d.str("message_id") ?: state.activeAssistantId
+                    state.copy(
+                        messages = state.messages.map { msg ->
+                            if (msg.id != targetId) return@map msg
+                            val payload = msg.toolPayload ?: ToolPayload()
+                            val currentList = payload.generatedImages.orEmpty().toMutableList()
+                            val idx = if (callId.isNotBlank()) currentList.indexOfFirst { it.callId == callId } else -1
+                            val prev = if (idx >= 0) currentList[idx] else null
+                            val nextItem = when (ev.event) {
+                                "image.generating" -> GeneratedImageItem(
+                                    callId = callId,
+                                    prompt = d.str("prompt").orEmpty(),
+                                    aspectRatio = d.str("aspect_ratio") ?: "1:1",
+                                    mode = d.str("mode") ?: "generate",
+                                    modelName = d.str("model_name").orEmpty(),
+                                    sourceFileId = d.str("source_file_id"),
+                                    sourceFilename = d.str("source_filename"),
+                                    status = "generating",
+                                )
+                                "image.completed" -> GeneratedImageItem(
+                                    callId = callId,
+                                    prompt = d.str("prompt") ?: prev?.prompt.orEmpty(),
+                                    aspectRatio = d.str("aspect_ratio") ?: prev?.aspectRatio ?: "1:1",
+                                    mode = d.str("mode") ?: prev?.mode ?: "generate",
+                                    modelName = d.str("model_name") ?: prev?.modelName.orEmpty(),
+                                    status = "completed",
+                                    fileId = d.str("file_id"),
+                                    filename = d.str("filename"),
+                                    ext = d.str("ext"),
+                                    mimeType = d.str("mime_type"),
+                                    category = d.str("category") ?: "image",
+                                    sizeBytes = d.long("size_bytes"),
+                                    previewUrl = d.str("preview_url"),
+                                    thumbUrl = d.str("thumb_url"),
+                                    previewExpiresAt = d.str("preview_expires_at"),
+                                    creditsCharged = d.double("credits_charged"),
+                                )
+                                else -> GeneratedImageItem(
+                                    callId = callId,
+                                    prompt = prev?.prompt.orEmpty(),
+                                    aspectRatio = d.str("aspect_ratio") ?: prev?.aspectRatio ?: "1:1",
+                                    status = "failed",
+                                    error = d.str("error") ?: "图片生成失败",
+                                )
+                            }
+                            if (idx >= 0) currentList[idx] = nextItem else currentList.add(nextItem)
+                            msg.copy(toolPayload = payload.copy(generatedImages = currentList))
                         },
                     )
                 }
@@ -3744,7 +3802,13 @@ class ChatViewModel(
         if (raw == null) return null
         val rawKind = raw.str("kind")
         val rawTool = raw.str("tool")
-        val kind = if (rawKind == "approval" || rawTool == "execute_code") "approval" else "clarify"
+        val detailObj = raw["detail"] as? JsonObject
+        val isImg = rawKind == "image_confirm" || rawTool == "generate_image" || detailObj?.str("kind") == "image_confirm"
+        val kind = when {
+            isImg -> "image_confirm"
+            rawKind == "approval" || rawTool == "execute_code" -> "approval"
+            else -> "clarify"
+        }
         return PendingControl(
             kind = kind,
             requestId = raw.str("request_id") ?: raw.str("prompt_id"),
@@ -3752,6 +3816,7 @@ class ChatViewModel(
             tool = rawTool,
             preview = formatControlPreview(raw),
             clarify = if (kind == "clarify") normalizeClarifyDetail(raw) else null,
+            detail = detailObj,
         )
     }
 

@@ -81,7 +81,7 @@ fun ModelSelectionSettingsScreen(
     }
 
     WhitzCollapsibleTopBarLayout(
-        title = "主对话模型选择",
+        title = "模型",
         onBack = onBack,
         applyImePadding = true,
         actions = {
@@ -234,6 +234,142 @@ fun ModelSelectionSettingsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = colors.line)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("生图模型（内置绘图与改图）", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+            Text(
+                "对话中触发图片生成或修改工作区图片时将使用此处选定的模型，主页无需额外选择。",
+                fontSize = 12.5.sp,
+                color = colors.fgMuted,
+            )
+
+            val isDefaultImg = ui.selectedImageModelId.isNullOrBlank()
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDefaultImg) colors.active else colors.surface,
+                border = BorderStroke(1.dp, if (isDefaultImg) MaterialTheme.colorScheme.primary else colors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(enabled = !ui.savingImageModel) { vm.selectImageModel(null) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = isDefaultImg,
+                        enabled = !ui.savingImageModel,
+                        onClick = { vm.selectImageModel(null) },
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("跟随系统默认", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+                        Text("使用当前会员档位下管理员指定的默认生图模型", fontSize = 12.5.sp, color = colors.fgMuted)
+                    }
+                    if (isDefaultImg) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (ui.imageModelsLoading && ui.imageModels.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    WhitzLoadingIndicator()
+                }
+            } else {
+                ui.imageModels.forEach { m ->
+                    val selected = ui.selectedImageModelId == m.id
+                    val creditsText = "${if (m.creditsPerImage % 1.0 == 0.0) m.creditsPerImage.toInt() else m.creditsPerImage} 积分/次"
+                    val tierTag = when (m.minTier.lowercase()) {
+                        "pro" -> "Pro 专属"
+                        "plus" -> "Plus 专属"
+                        else -> null
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) colors.active else colors.surface,
+                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else colors.line),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = !ui.savingImageModel) { vm.selectImageModel(m.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = m.accessible && !ui.savingImageModel,
+                                onClick = { vm.selectImageModel(m.id) },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ModelProviderIcon(
+                                iconName = m.icon,
+                                fallbackText = m.providerName.ifBlank { m.displayName },
+                                size = 24.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = m.displayName,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.5.sp,
+                                        color = if (m.accessible) colors.fg else colors.fgMuted,
+                                    )
+                                    Surface(shape = RoundedCornerShape(6.dp), color = colors.canvas) {
+                                        Text(
+                                            text = creditsText,
+                                            fontSize = 11.sp,
+                                            color = colors.fgMuted,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                    if (m.supportsEdits) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = colors.canvas) {
+                                            Text(
+                                                text = "支持改图",
+                                                fontSize = 11.sp,
+                                                color = colors.fgMuted,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    if (tierTag != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (m.accessible) colors.canvas else colors.dangerWeak,
+                                        ) {
+                                            Text(
+                                                text = if (m.accessible) m.minTier.uppercase() else "🔒 $tierTag",
+                                                fontSize = 10.5.sp,
+                                                color = if (m.accessible) colors.fgMuted else colors.danger,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = m.description.ifBlank { "支持比例：${m.supportedRatios.joinToString(" / ")}" },
+                                    fontSize = 12.sp,
+                                    color = colors.fgFaint,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             if (selected) {
                                 Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -469,6 +605,142 @@ fun McpServersSettingsScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = colors.line)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("生图模型（内置绘图与改图）", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+            Text(
+                "对话中触发图片生成或修改工作区图片时将使用此处选定的模型，主页无需额外选择。",
+                fontSize = 12.5.sp,
+                color = colors.fgMuted,
+            )
+
+            val isDefaultImg = ui.selectedImageModelId.isNullOrBlank()
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDefaultImg) colors.active else colors.surface,
+                border = BorderStroke(1.dp, if (isDefaultImg) MaterialTheme.colorScheme.primary else colors.line),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(enabled = !ui.savingImageModel) { vm.selectImageModel(null) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = isDefaultImg,
+                        enabled = !ui.savingImageModel,
+                        onClick = { vm.selectImageModel(null) },
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("跟随系统默认", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colors.fg)
+                        Text("使用当前会员档位下管理员指定的默认生图模型", fontSize = 12.5.sp, color = colors.fgMuted)
+                    }
+                    if (isDefaultImg) {
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (ui.imageModelsLoading && ui.imageModels.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    WhitzLoadingIndicator()
+                }
+            } else {
+                ui.imageModels.forEach { m ->
+                    val selected = ui.selectedImageModelId == m.id
+                    val creditsText = "${if (m.creditsPerImage % 1.0 == 0.0) m.creditsPerImage.toInt() else m.creditsPerImage} 积分/次"
+                    val tierTag = when (m.minTier.lowercase()) {
+                        "pro" -> "Pro 专属"
+                        "plus" -> "Plus 专属"
+                        else -> null
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) colors.active else colors.surface,
+                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else colors.line),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = !ui.savingImageModel) { vm.selectImageModel(m.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = m.accessible && !ui.savingImageModel,
+                                onClick = { vm.selectImageModel(m.id) },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ModelProviderIcon(
+                                iconName = m.icon,
+                                fallbackText = m.providerName.ifBlank { m.displayName },
+                                size = 24.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = m.displayName,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.5.sp,
+                                        color = if (m.accessible) colors.fg else colors.fgMuted,
+                                    )
+                                    Surface(shape = RoundedCornerShape(6.dp), color = colors.canvas) {
+                                        Text(
+                                            text = creditsText,
+                                            fontSize = 11.sp,
+                                            color = colors.fgMuted,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                    if (m.supportsEdits) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = colors.canvas) {
+                                            Text(
+                                                text = "支持改图",
+                                                fontSize = 11.sp,
+                                                color = colors.fgMuted,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    if (tierTag != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (m.accessible) colors.canvas else colors.dangerWeak,
+                                        ) {
+                                            Text(
+                                                text = if (m.accessible) m.minTier.uppercase() else "🔒 $tierTag",
+                                                fontSize = 10.5.sp,
+                                                color = if (m.accessible) colors.fgMuted else colors.danger,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = m.description.ifBlank { "支持比例：${m.supportedRatios.joinToString(" / ")}" },
+                                    fontSize = 12.sp,
+                                    color = colors.fgFaint,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
