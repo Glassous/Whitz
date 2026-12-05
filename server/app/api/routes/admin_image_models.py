@@ -11,7 +11,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_admin
-from app.db.models import ImageGenerationLog, ImageModel, User
+from app.db.models import ImageGenerationLog, ImageModel, LlmModel, User
 from app.db.session import get_db
 from app.services import audit, image_registry, model_registry
 
@@ -89,6 +89,18 @@ async def _clear_default_from_others(db: AsyncSession, *, exclude_id: uuid.UUID 
     if exclude_id is not None:
         stmt = stmt.where(ImageModel.id != exclude_id)
     await db.execute(stmt)
+
+
+async def _resolve_copied_api_key(db: AsyncSession, source_id: uuid.UUID | None) -> str:
+    if source_id is None:
+        return ""
+    src_img = await db.get(ImageModel, source_id)
+    if src_img and src_img.encrypted_api_key:
+        return model_registry.decrypt_secret(src_img.encrypted_api_key)
+    src_llm = await db.get(LlmModel, source_id)
+    if src_llm and src_llm.encrypted_api_key:
+        return model_registry.decrypt_secret(src_llm.encrypted_api_key)
+    return ""
 
 
 @router.get("")
@@ -191,9 +203,7 @@ async def create_image_model(
 
     raw_key = (body.api_key or "").strip()
     if not raw_key and body.copy_api_key_from_model_id:
-        src_row = await db.get(ImageModel, body.copy_api_key_from_model_id)
-        if src_row and src_row.encrypted_api_key:
-            raw_key = model_registry.decrypt_secret(src_row.encrypted_api_key)
+        raw_key = await _resolve_copied_api_key(db, body.copy_api_key_from_model_id)
     encrypted_key, key_hint = model_registry.encrypt_secret(raw_key)
 
     row = ImageModel(
@@ -285,9 +295,8 @@ async def update_image_model(
     elif body.api_key is not None and body.api_key.strip():
         row.encrypted_api_key, row.api_key_hint = model_registry.encrypt_secret(body.api_key.strip())
     elif body.copy_api_key_from_model_id:
-        src_row = await db.get(ImageModel, body.copy_api_key_from_model_id)
-        if src_row and src_row.encrypted_api_key:
-            raw_key = model_registry.decrypt_secret(src_row.encrypted_api_key)
+        raw_key = await _resolve_copied_api_key(db, body.copy_api_key_from_model_id)
+        if raw_key:
             row.encrypted_api_key, row.api_key_hint = model_registry.encrypt_secret(raw_key)
 
     if body.min_tier is not None:
@@ -369,9 +378,7 @@ async def probe_image_model(
         if row and row.encrypted_api_key:
             api_key = model_registry.decrypt_secret(row.encrypted_api_key)
     if not api_key and body.copy_api_key_from_model_id:
-        src = await db.get(ImageModel, body.copy_api_key_from_model_id)
-        if src and src.encrypted_api_key:
-            api_key = model_registry.decrypt_secret(src.encrypted_api_key)
+        api_key = await _resolve_copied_api_key(db, body.copy_api_key_from_model_id)
     try:
         return await image_registry.probe_image_model_endpoint(
             base_url=body.base_url,

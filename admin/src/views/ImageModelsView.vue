@@ -6,6 +6,8 @@ import type {
   AdminImageModelList,
   AdminImageModelPayload,
   AdminImageStats,
+  AdminModelItem,
+  AdminModelList,
   AdminModelProbeResult,
   MembershipTier,
 } from "../types";
@@ -32,6 +34,7 @@ const TIER_META: Record<MembershipTier, { label: string; tone: "gray" | "brand" 
 
 const fidPrefix = useId();
 const listData = ref<AdminImageModelList | null>(null);
+const llmModels = ref<AdminModelItem[]>([]);
 const stats = ref<AdminImageStats | null>(null);
 const displayCurrency = ref<"USD" | "CNY">("CNY");
 const fxUsdToCny = 7.25;
@@ -79,9 +82,70 @@ const form = reactive({
 });
 
 const items = computed(() => listData.value?.items ?? []);
-const providerPresets = computed(() =>
-  items.value.filter((item) => !editingItem.value || item.id !== editingItem.value.id),
+
+interface ProviderPresetItem {
+  id: string;
+  sourceKind: "image" | "llm";
+  display_name: string;
+  provider_name: string;
+  icon: string;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_hint: string;
+  currency: "USD" | "CNY";
+}
+
+const providerPresets = computed<ProviderPresetItem[]>(() => {
+  const imgPresets: ProviderPresetItem[] = items.value
+    .filter((item) => !editingItem.value || item.id !== editingItem.value.id)
+    .map((m) => ({
+      id: m.id,
+      sourceKind: "image",
+      display_name: m.display_name,
+      provider_name: m.provider_name,
+      icon: m.icon,
+      base_url: m.base_url,
+      has_api_key: m.has_api_key,
+      api_key_hint: m.api_key_hint,
+      currency: m.currency,
+    }));
+  const llmPresets: ProviderPresetItem[] = llmModels.value.map((m) => ({
+    id: m.id,
+    sourceKind: "llm",
+    display_name: m.display_name,
+    provider_name: m.provider_name,
+    icon: m.icon,
+    base_url: m.base_url,
+    has_api_key: m.has_api_key,
+    api_key_hint: m.api_key_hint,
+    currency: m.currency,
+  }));
+  return [...imgPresets, ...llmPresets];
+});
+
+const copiedKeySource = computed(() =>
+  form.copy_api_key_from_model_id
+    ? providerPresets.value.find((m) => m.id === form.copy_api_key_from_model_id) ?? null
+    : null,
 );
+const selectedPresetId = ref("");
+
+function applyProviderPreset(sourceId: string) {
+  selectedPresetId.value = sourceId;
+  const src = providerPresets.value.find((m) => m.id === sourceId);
+  if (!src) return;
+  form.provider_name = src.provider_name || "";
+  form.base_url = src.base_url;
+  form.icon = src.icon || "";
+  form.currency = src.currency === "CNY" ? "CNY" : "USD";
+  if (src.has_api_key) {
+    form.copy_api_key_from_model_id = src.id;
+    form.api_key = "";
+    form.clear_api_key = false;
+  } else {
+    form.copy_api_key_from_model_id = "";
+  }
+}
 
 const convertedTotalCost = computed(() => {
   if (!stats.value) return "0.00";
@@ -97,12 +161,14 @@ async function loadAll() {
   loading.value = true;
   error.value = null;
   try {
-    const [mRes, sRes] = await Promise.all([
+    const [mRes, sRes, llmRes] = await Promise.all([
       api.get<AdminImageModelList>("/api/admin/image-models"),
       api.get<AdminImageStats>("/api/admin/image-models/stats?days=30"),
+      api.get<AdminModelList>("/api/admin/models").catch(() => ({ items: [] as AdminModelItem[] })),
     ]);
     listData.value = mRes;
     stats.value = sRes;
+    llmModels.value = llmRes.items ?? [];
   } catch (err) {
     error.value = readableError(err);
   } finally {
@@ -121,6 +187,7 @@ function openCreate() {
   form.upstream_model = "gpt-image-1";
   form.api_key = "";
   form.copy_api_key_from_model_id = "";
+  selectedPresetId.value = "";
   form.clear_api_key = false;
   form.min_tier = "free";
   form.credits_per_image = "5";
@@ -151,6 +218,7 @@ function openEdit(item: AdminImageModelItem) {
   form.upstream_model = item.upstream_model;
   form.api_key = "";
   form.copy_api_key_from_model_id = "";
+  selectedPresetId.value = "";
   form.clear_api_key = false;
   form.min_tier = item.min_tier;
   form.credits_per_image = String(item.credits_per_image);
@@ -449,6 +517,26 @@ onMounted(loadAll);
       <div class="space-y-4">
         <div v-if="formError" class="rounded-xl bg-danger-weak px-3 py-2 text-xs text-danger">{{ formError }}</div>
 
+        <div
+          v-if="providerPresets.length > 0"
+          class="rounded-xl border border-line bg-sidebar/60 p-3"
+        >
+          <label :for="`${fidPrefix}-preset`" class="mb-1 block text-xs font-medium text-fg-muted">
+            重复供应商一键填充（自动带出 Base URL、密钥、服务商与图标，支持复用 LLM 模型配置）
+          </label>
+          <select
+            :id="`${fidPrefix}-preset`"
+            :value="selectedPresetId"
+            class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
+            @change="applyProviderPreset(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">选择已有生图 / LLM 模型以复用 Base URL 与密钥...</option>
+            <option v-for="preset in providerPresets" :key="`${preset.sourceKind}-${preset.id}`" :value="preset.id">
+              [{{ preset.sourceKind === "llm" ? "LLM" : "生图" }}] {{ preset.provider_name || "未分组" }} · {{ preset.display_name }} ({{ preset.base_url }}){{ preset.has_api_key ? ` · 含密钥 ${preset.api_key_hint}` : "" }}
+            </option>
+          </select>
+        </div>
+
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label :for="`${fidPrefix}-name`" class="mb-1 block text-xs font-medium text-fg-muted">显示名称</label>
@@ -485,21 +573,29 @@ onMounted(loadAll);
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label :for="`${fidPrefix}-key`" class="mb-1 block text-xs font-medium text-fg-muted">
-              API Key <span v-if="editingItem?.has_api_key" class="text-fg-faint">({{ editingItem.api_key_hint }})</span>
+              API Key
+              <template v-if="copiedKeySource && !form.api_key.trim()">
+                （已关联复用「{{ copiedKeySource.display_name }}」的密钥 {{ copiedKeySource.api_key_hint }}，留空即可）
+              </template>
+              <template v-else-if="editingItem?.has_api_key">
+                （已保存 {{ editingItem.api_key_hint }}，留空保持不变）
+              </template>
             </label>
             <input
               :id="`${fidPrefix}-key`"
               v-model="form.api_key"
               :type="showApiKey ? 'text' : 'password'"
               class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg"
-              :placeholder="editingItem?.has_api_key ? '留空保持不变' : 'sk-...'"
+              :placeholder="copiedKeySource ? '已关联复用密钥，留空即可' : editingItem?.has_api_key ? '留空保持不变' : 'sk-...'"
             />
           </div>
           <div>
-            <label :for="`${fidPrefix}-copy`" class="mb-1 block text-xs font-medium text-fg-muted">或复用已有密钥</label>
+            <label :for="`${fidPrefix}-copy`" class="mb-1 block text-xs font-medium text-fg-muted">或仅复用已有密钥（生图 / LLM）</label>
             <select :id="`${fidPrefix}-copy`" v-model="form.copy_api_key_from_model_id" class="h-10 w-full rounded-xl border border-line bg-canvas px-3 text-sm text-fg">
               <option value="">不复用</option>
-              <option v-for="p in providerPresets" :key="p.id" :value="p.id">{{ p.display_name }}</option>
+              <option v-for="p in providerPresets" :key="`key-${p.sourceKind}-${p.id}`" :value="p.id">
+                [{{ p.sourceKind === "llm" ? "LLM" : "生图" }}] {{ p.display_name }}{{ p.has_api_key ? ` (${p.api_key_hint})` : " (无密钥)" }}
+              </option>
             </select>
           </div>
         </div>
