@@ -398,8 +398,13 @@ export const useChatStore = defineStore("chat", () => {
       pendingControl.value = null;
       return;
     }
-    const kind = raw.kind === "approval" || raw.tool === "execute_code" ? "approval" : "clarify";
     const detail = raw.detail && typeof raw.detail === "object" ? (raw.detail as Record<string, any>) : null;
+    const isImageConfirm = raw.kind === "image_confirm" || raw.tool === "generate_image" || detail?.kind === "image_confirm";
+    const kind = isImageConfirm
+      ? "image_confirm"
+      : raw.kind === "approval" || raw.tool === "execute_code"
+        ? "approval"
+        : "clarify";
     pendingControl.value = {
       kind,
       request_id: raw.request_id ?? raw.prompt_id ?? null,
@@ -929,9 +934,66 @@ export const useChatStore = defineStore("chat", () => {
         { const a = assistant(); if (a) a.status = "waiting"; }
         break;
       case "clarify.request":
-        hydratePendingControl({ ...d, kind: "clarify" });
+        hydratePendingControl({ ...d, kind: d.kind === "image_confirm" || d.detail?.kind === "image_confirm" ? "image_confirm" : "clarify" });
         { const a = assistant(); if (a) a.status = "waiting"; }
         break;
+      case "image.generating":
+      case "image.completed":
+      case "image.failed": {
+        const a = assistant();
+        if (!a) break;
+        const callId = String(d.call_id || "").trim();
+        const prevPayload = { ...(a.tool_payload || {}) };
+        const list = Array.isArray(prevPayload.generated_images) ? [...prevPayload.generated_images] : [];
+        const idx = callId ? list.findIndex((x) => x.call_id === callId) : -1;
+        if (ev.event === "image.generating") {
+          const entry = {
+            call_id: callId,
+            prompt: d.prompt || "",
+            aspect_ratio: d.aspect_ratio || "1:1",
+            mode: d.mode || "generate",
+            model_name: d.model_name || "",
+            source_file_id: d.source_file_id || null,
+            source_filename: d.source_filename || null,
+            status: "generating" as const,
+          };
+          if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+          else list.push(entry);
+        } else if (ev.event === "image.completed") {
+          const entry = {
+            call_id: callId,
+            file_id: d.file_id,
+            filename: d.filename,
+            ext: d.ext,
+            mime_type: d.mime_type,
+            category: d.category || "image",
+            size_bytes: d.size_bytes,
+            preview_url: d.preview_url || null,
+            thumb_url: d.thumb_url || null,
+            preview_expires_at: d.preview_expires_at || null,
+            aspect_ratio: d.aspect_ratio || "1:1",
+            mode: d.mode || "generate",
+            model_name: d.model_name || "",
+            credits_charged: d.credits_charged,
+            prompt: d.prompt || (idx >= 0 ? list[idx]?.prompt : "") || "",
+            status: "completed" as const,
+          };
+          if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+          else list.push(entry);
+        } else {
+          const entry = {
+            call_id: callId,
+            aspect_ratio: d.aspect_ratio || (idx >= 0 ? list[idx]?.aspect_ratio : "1:1") || "1:1",
+            status: "failed" as const,
+            error: d.error || "图片生成失败",
+          };
+          if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+          else list.push(entry);
+        }
+        prevPayload.generated_images = list;
+        a.tool_payload = prevPayload;
+        break;
+      }
       case "workspace.file_created": {
         const rawFile = (d.file && typeof d.file === "object" ? d.file : d) as ConversationFile | undefined;
         if (!rawFile?.id || !rawFile?.filename) break;

@@ -8,8 +8,18 @@ from app.services.chat.types import get_tool_meta, summarize_tool_call
 def normalize_control_payload(event_name: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Normalize approval.request / clarify.request payloads consistently across Path A, B, and C."""
     detail = payload.get("detail") if isinstance(payload.get("detail"), dict) else payload
+    raw_kind = (
+        str(detail.get("kind") or payload.get("kind") or "").strip().lower()
+        if isinstance(detail, dict)
+        else ""
+    )
+    resolved_kind = (
+        "approval"
+        if event_name == "approval.request"
+        else ("image_confirm" if raw_kind == "image_confirm" else "clarify")
+    )
     out: dict[str, Any] = {
-        "kind": "approval" if event_name == "approval.request" else "clarify",
+        "kind": resolved_kind,
         "request_id": payload.get("request_id") or payload.get("prompt_id") or "",
         "execution_generation": payload.get("execution_generation"),
         "tool": payload.get("tool"),

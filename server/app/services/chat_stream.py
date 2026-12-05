@@ -843,6 +843,71 @@ class ChatPipeline:
             await self.db.commit()
             yield sse(name, payload)
 
+        elif name in ("image.generating", "image.completed", "image.failed"):
+            call_id = str(payload.get("call_id") or "").strip()
+            extra = dict(self.assistant.tool_payload or {})
+            items = [dict(x) for x in (extra.get("generated_images") or []) if isinstance(x, dict)]
+            existing = next((x for x in items if call_id and x.get("call_id") == call_id), None)
+            if name == "image.generating":
+                entry = {
+                    "call_id": call_id,
+                    "prompt": payload.get("prompt") or "",
+                    "aspect_ratio": payload.get("aspect_ratio") or "1:1",
+                    "mode": payload.get("mode") or "generate",
+                    "model_name": payload.get("model_name") or "",
+                    "source_file_id": payload.get("source_file_id"),
+                    "source_filename": payload.get("source_filename"),
+                    "status": "generating",
+                }
+                if existing is not None:
+                    existing.update(entry)
+                else:
+                    items.append(entry)
+            elif name == "image.completed":
+                entry = {
+                    "call_id": call_id,
+                    "file_id": payload.get("file_id"),
+                    "filename": payload.get("filename"),
+                    "ext": payload.get("ext"),
+                    "mime_type": payload.get("mime_type"),
+                    "category": payload.get("category") or "image",
+                    "size_bytes": payload.get("size_bytes"),
+                    "preview_url": payload.get("preview_url"),
+                    "thumb_url": payload.get("thumb_url"),
+                    "preview_expires_at": payload.get("preview_expires_at"),
+                    "aspect_ratio": payload.get("aspect_ratio") or "1:1",
+                    "size": payload.get("size"),
+                    "mode": payload.get("mode") or "generate",
+                    "model_name": payload.get("model_name"),
+                    "credits_charged": payload.get("credits_charged"),
+                    "prompt": payload.get("prompt") or (existing or {}).get("prompt") or "",
+                    "status": "completed",
+                }
+                if existing is not None:
+                    existing.update(entry)
+                else:
+                    items.append(entry)
+                if payload.get("file_id"):
+                    for art in await self._collect_new_artifacts(str(payload["file_id"])):
+                        yield sse("workspace.file_created", art)
+            else:
+                if existing is not None:
+                    existing["status"] = "failed"
+                    existing["error"] = payload.get("error") or "生成失败"
+                else:
+                    items.append(
+                        {
+                            "call_id": call_id,
+                            "aspect_ratio": payload.get("aspect_ratio") or "1:1",
+                            "status": "failed",
+                            "error": payload.get("error") or "生成失败",
+                        }
+                    )
+            extra["generated_images"] = items
+            self.assistant.tool_payload = extra
+            await self.db.commit()
+            yield sse(name, {**payload, "message_id": str(self.assistant.id)})
+
         elif name == "rag.context":
             cites = payload.get("citations")
             if isinstance(cites, list):

@@ -814,6 +814,9 @@ async def _stream_graph(
                         model=selected_model,
                         force=True,
                     )
+                elif ev_type in ("image.generating", "image.completed", "image.failed"):
+                    payload_ev = {k: v for k, v in chunk.items() if k != "type"}
+                    await emitter.emit(ev_type, payload_ev)
                 elif ev_type == "tool.started":
                     cur_step, _ = _active_plan_step(latest_plan)
                     payload = {k: v for k, v in chunk.items() if k != "type"}

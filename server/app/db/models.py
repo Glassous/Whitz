@@ -160,6 +160,9 @@ class User(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     membership_tier: Mapped[str] = mapped_column(String(16), default="free", server_default="free")
     membership_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    preferred_image_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("image_models.id", ondelete="SET NULL"), nullable=True
+    )
     credit_anchor_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1297,3 +1300,96 @@ class ConversationShare(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class ImageModel(Base):
+    """Admin-managed OpenAI-Images compatible image generation model catalog."""
+
+    __tablename__ = "image_models"
+    __table_args__ = (
+        Index("ix_image_models_enabled_sort", "is_enabled", "sort_order"),
+        Index("ix_image_models_tier", "min_tier"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    provider_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    icon: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    base_url: Mapped[str] = mapped_column(String(512))
+    upstream_model: Mapped[str] = mapped_column(String(160))
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_key_hint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    min_tier: Mapped[str] = mapped_column(String(16), default="free", server_default="free")
+    credits_per_image: Mapped[float] = mapped_column(Float, default=5.0, server_default="5")
+    currency: Mapped[str] = mapped_column(String(8), default="USD", server_default="USD")
+    price_per_image: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    supported_ratios: Mapped[list[str]] = mapped_column(
+        JSONB,
+        default=lambda: ["1:1", "3:4", "4:3", "9:16", "16:9"],
+        server_default=text("""'["1:1","3:4","4:3","9:16","16:9"]'::jsonb"""),
+    )
+    size_map: Mapped[dict[str, str]] = mapped_column(
+        JSONB,
+        default=lambda: {
+            "1:1": "1024x1024",
+            "3:4": "1024x1365",
+            "4:3": "1365x1024",
+            "9:16": "1024x1792",
+            "16:9": "1792x1024",
+        },
+        server_default=text(
+            """'{"1:1":"1024x1024","3:4":"1024x1365","4:3":"1365x1024","9:16":"1024x1792","16:9":"1792x1024"}'::jsonb"""
+        ),
+    )
+    supports_edits: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    extra_params: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    is_user_selectable: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    sort_order: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ImageGenerationLog(Base):
+    """Per-request image generation telemetry and real-cost audit log."""
+
+    __tablename__ = "image_generation_logs"
+    __table_args__ = (
+        Index("ix_image_gen_logs_user_created", "user_id", "created_at"),
+        Index("ix_image_gen_logs_created", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
+    )
+    image_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("image_models.id", ondelete="SET NULL"), nullable=True
+    )
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversation_files.id", ondelete="SET NULL"), nullable=True
+    )
+    model_slug: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    mode: Mapped[str] = mapped_column(String(16), default="generate", server_default="generate")
+    prompt: Mapped[str] = mapped_column(Text, default="", server_default="")
+    aspect_ratio: Mapped[str] = mapped_column(String(16), default="1:1", server_default="1:1")
+    size: Mapped[str] = mapped_column(String(32), default="1024x1024", server_default="1024x1024")
+    credits_charged: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    cost_currency: Mapped[str] = mapped_column(String(8), default="USD", server_default="USD")
+    cost_amount: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    status: Mapped[str] = mapped_column(String(24), default="completed", server_default="completed")
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

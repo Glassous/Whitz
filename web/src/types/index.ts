@@ -16,6 +16,7 @@ export interface User {
   website?: string | null;
   preferred_language?: string;
   timezone?: string;
+  preferred_image_model_id?: string | null;
   role: "user" | "admin";
   is_active: boolean;
   persona: string;
@@ -396,6 +397,45 @@ export interface ToolPayload {
   citations?: CitationItem[];
   rag_metrics?: Record<string, any> | null;
   quotes?: MessageQuote[];
+  generated_images?: GeneratedImageItem[];
+}
+
+export interface GeneratedImageItem {
+  call_id: string;
+  prompt?: string;
+  aspect_ratio?: string;
+  mode?: "generate" | "edit" | string;
+  model_name?: string;
+  source_file_id?: string | null;
+  source_filename?: string | null;
+  status: "generating" | "completed" | "failed";
+  file_id?: string;
+  filename?: string;
+  ext?: string;
+  mime_type?: string;
+  category?: string;
+  size_bytes?: number;
+  preview_url?: string | null;
+  thumb_url?: string | null;
+  preview_expires_at?: string | null;
+  credits_charged?: number;
+  error?: string;
+}
+
+export interface ImageModelItem {
+  id: string;
+  slug: string;
+  display_name: string;
+  description: string;
+  provider_name: string;
+  icon: string;
+  min_tier: "free" | "plus" | "pro";
+  accessible: boolean;
+  credits_per_image: number;
+  supported_ratios: string[];
+  supports_edits: boolean;
+  is_default: boolean;
+  sort_order: number;
 }
 
 export type UserReactionType = "like" | "love" | "insightful" | "celebrate" | "dislike";
@@ -478,7 +518,7 @@ export interface ClarifySubmitPayload {
 }
 
 export interface PendingControl {
-  kind: "approval" | "clarify";
+  kind: "approval" | "clarify" | "image_confirm";
   request_id: string | null;
   execution_generation: number | null;
   tool?: string | null;

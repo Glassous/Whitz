@@ -117,6 +117,7 @@ class UserOut(BaseModel):
     ai_posts_enabled: bool = False
     ai_posts_consented_at: datetime | None = None
     share_sensitive_check_enabled: bool = False
+    preferred_image_model_id: uuid.UUID | None = None
     email_verified_at: datetime | None = None
     membership_tier: str
     membership_expires_at: datetime | None
@@ -145,6 +146,7 @@ class UpdateProfileRequest(BaseModel):
     website: str | None = Field(default=None, max_length=255)
     preferred_language: str | None = Field(default=None, max_length=16)
     timezone: str | None = Field(default=None, max_length=64)
+    preferred_image_model_id: uuid.UUID | None = None
 
     @field_validator("display_name")
     @classmethod

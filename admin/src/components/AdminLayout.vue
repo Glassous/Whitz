@@ -15,6 +15,7 @@ const nav = [
   { name: "quant", label: "量化看板", icon: "chart" },
   { name: "automation", label: "任务与工具", icon: "clock" },
   { name: "models", label: "模型管理", icon: "layers" },
+  { name: "image-models", label: "生图模型", icon: "layers" },
   { name: "users", label: "用户", icon: "users" },
   { name: "invite-codes", label: "邀请码", icon: "ticket" },
   { name: "audit", label: "审计日志", icon: "audit" },

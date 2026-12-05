@@ -8,6 +8,7 @@ import { categoryLabel, formatFileSize, getFileExt, getFileSpec } from "../../li
 import { isWritableTextExt, parseInlineFileSegments } from "../../lib/fileTokens";
 import { isMemoryCitation } from "../../lib/memoryVisibility";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
+import GeneratedImageBlock from "./GeneratedImageBlock.vue";
 import Spinner from "../ui/Spinner.vue";
 import AppIcon from "../ui/AppIcon.vue";
 
@@ -484,8 +485,14 @@ function onArtifactPreview(file: ConversationFile) {
   emit("preview-file", file);
 }
 
+const generatedImages = computed(() => props.message.tool_payload?.generated_images ?? []);
+const generatedImageFileIds = computed(
+  () => new Set(generatedImages.value.map((g) => g.file_id).filter((id): id is string => !!id)),
+);
 const resolvedArtifacts = computed(() =>
-  (props.message.tool_payload?.artifacts ?? []).map((art) => resolveArtifactFile(art)),
+  (props.message.tool_payload?.artifacts ?? [])
+    .filter((art) => !generatedImageFileIds.value.has(art.id))
+    .map((art) => resolveArtifactFile(art)),
 );
 </script>
 
@@ -779,6 +786,17 @@ const resolvedArtifacts = computed(() =>
         @preview-html="emit('preview-html', $event)"
         @open-deliverable="emit('open-deliverable', $event)"
         @open-citation="onOpenCitationById"
+      />
+    </div>
+
+    <!-- Built-in Generated Images (fixed aspect-ratio box, zero layout shift) -->
+    <div v-if="generatedImages.length" class="mt-3 flex flex-col gap-3">
+      <GeneratedImageBlock
+        v-for="img in generatedImages"
+        :key="img.call_id || img.file_id"
+        :item="img"
+        @preview="onArtifactPreview($event)"
+        @download="emit('download-file', $event)"
       />
     </div>
 

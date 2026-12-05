@@ -21,6 +21,7 @@ import ChatInput from "../components/chat/ChatInput.vue";
 import PlanPanel from "../components/chat/PlanPanel.vue";
 import ApprovalCard from "../components/chat/ApprovalCard.vue";
 import ClarifyCard from "../components/chat/ClarifyCard.vue";
+import ImageConfirmCard from "../components/chat/ImageConfirmCard.vue";
 import MemoryPendingCard from "../components/chat/MemoryPendingCard.vue";
 import SkillPendingCard from "../components/chat/SkillPendingCard.vue";
 import SchedulePendingCard from "../components/chat/SchedulePendingCard.vue";
@@ -1236,6 +1237,12 @@ onBeforeUnmount(() => {
               />
               <ClarifyCard
                 v-else-if="chat.pendingControl?.kind === 'clarify'"
+                :control="chat.pendingControl"
+                :submitting="chat.submittingClarify"
+                @submit="chat.clarify"
+              />
+              <ImageConfirmCard
+                v-else-if="chat.pendingControl?.kind === 'image_confirm'"
                 :control="chat.pendingControl"
                 :submitting="chat.submittingClarify"
                 @submit="chat.clarify"

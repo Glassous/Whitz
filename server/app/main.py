@@ -11,6 +11,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.api.routes import (
     admin,
     admin_dashboards,
+    admin_image_models,
     admin_membership,
     admin_models,
     admin_ops,
@@ -22,6 +23,7 @@ from app.api.routes import (
     desktop,
     files,
     internal_files,
+    internal_images,
     internal_models,
     library,
     mcp,
@@ -143,6 +145,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_dashboards.router)
     app.include_router(admin_membership.router)
     app.include_router(admin_models.router)
+    app.include_router(admin_image_models.router)
     app.include_router(admin_ops.router)
     app.include_router(admin_quant.router)
     app.include_router(models_routes.router)
@@ -159,6 +162,7 @@ def create_app() -> FastAPI:
     app.include_router(mcp.router)
     app.include_router(mcp_user.router)
     app.include_router(internal_files.router)
+    app.include_router(internal_images.router)
     app.include_router(internal_models.router)
     app.include_router(chat.router)
     app.include_router(chat.events_router)

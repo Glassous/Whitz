@@ -42,7 +42,7 @@ from app.core.security import (
 )
 from app.db.models import RefreshToken, User, UserFeedback
 from app.db.session import get_db
-from app.services import audit, membership, sessions_service
+from app.services import audit, image_registry, membership, model_registry, sessions_service
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -269,6 +269,17 @@ async def update_me(
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"无效的时区标识: {tz_clean}") from exc
         user.timezone = tz_clean
+    if "preferred_image_model_id" in body.model_fields_set:
+        if body.preferred_image_model_id is None:
+            user.preferred_image_model_id = None
+        else:
+            try:
+                resolved = await image_registry.resolve_user_image_model(
+                    db, user, requested_model_id=body.preferred_image_model_id
+                )
+            except model_registry.ModelRegistryError as exc:
+                raise HTTPException(exc.status_code, exc.detail) from exc
+            user.preferred_image_model_id = resolved.id
     try:
         await db.commit()
     except IntegrityError as exc:

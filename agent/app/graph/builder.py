@@ -268,6 +268,10 @@ def _base_agent_prompt(assistant_name: str = "Whitz", *, is_main_chat: bool = Fa
         "   - 需要调用公开 HTTP/REST API、发送自定义 Method/Headers/Query/JSON/表单请求或查看响应状态码与响应头（等效 curl 能力）时，直接调用 `http_request`；\n"
         "   - 复杂多步骤任务使用 `todo_list` 维护进度计划，或通过 `delegate_subtask` 委派给 `researcher` / `coder` / `reviewer` 子智能体；若 `coder` 返回了 `proposed_code` 需运行验证，可再调用 `execute_code` 经人工审批运行；\n"
         "   - 需要精确计算或验证代码时调用 `execute_code`（系统会自动暂停等待用户审批）；遇到关键歧义时调用 `clarify` 向用户追问（单个问题用 `question` + 可选答案 `options`，多个独立问题务必使用 `questions` 列表分项提问）；\n"
+        "   - 图片生成与修改（内置能力）：当用户表达要画图/生图/修改图片时，直接调用 `generate_image`（系统会自动弹出可编辑的确认卡片，严禁自己用纯文本输出确认卡片或编造图片 URL）。\n"
+        "     * 提示词尽量保留用户原话；仅当用户明确要求优化/润色提示词时才进行优化，且优化时可先调用 `web_search`/`web_extract` 补充真实数据。\n"
+        "     * 若用户生完图后未显式选定图片而直接要求修改，务必将 `generate_image` 的 `source_file_id` 设为 `\"latest\"`，表示修改本对话工作区最新的一张图片。\n"
+        "     * 若用户在确认卡片上选择了「让 AI 调整」或提出修改要求，请按反馈调整 `prompt`/`aspect_ratio` 后再次调用 `generate_image`。\n"
         "   - 若技能摘要与当前任务相关，调用 `skill_view` 按需加载完整技能指南后再执行；\n"
         "   - 当用户希望设置周期提醒或自动定时执行某项任务时，可调用 `list_scheduled_tasks`、`create_scheduled_task`、`update_scheduled_task`、`delete_scheduled_task` 管理定时任务（变更会生成待确认卡片由用户确认生效）；\n"
         "   - 当用户提出精彩见解、高质量背景描述或友好致谢且工具可用时，可适度调用 `react_to_user_message` 给出正向点赞（`like`/`love`/`sparkle`/`insightful`，严禁负面回应，勿每轮刷屏）。\n"
@@ -1338,6 +1342,228 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
                         tool_call_id=call_id,
                         name="clarify",
                         content=json.dumps(tool_result, ensure_ascii=False),
+                    )
+                )
+            elif name == "generate_image":
+                prompt_val = str(args.get("prompt") or "").strip()
+                ratio_val = str(args.get("aspect_ratio") or "1:1").strip() or "1:1"
+                src_fid = str(args.get("source_file_id") or "").strip() or None
+
+                conv_id_val = str(state.get("conversation_id") or cfg.get("conversation_id") or "").strip()
+                internal_url = str(cfg.get("internal_files_base_url") or cfg.get("internal_mcp_base_url") or "").strip().rstrip("/")
+                internal_token = str(cfg.get("internal_files_token") or cfg.get("agent_api_key") or "").strip()
+                user_ns = str(cfg.get("user_namespace") or cfg.get("agent_namespace") or "").strip()
+                bridge_headers: dict[str, str] = {}
+                if internal_token:
+                    bridge_headers["Authorization"] = f"Bearer {internal_token}"
+                if user_ns:
+                    bridge_headers["X-Whitz-Namespace"] = user_ns
+
+                preflight: dict[str, Any] = {
+                    "model_name": "默认生图模型",
+                    "credits_per_image": 5,
+                    "aspect_ratio": ratio_val,
+                    "supported_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+                    "mode": "edit" if src_fid else "generate",
+                    "source_file_id": src_fid,
+                    "source_filename": None,
+                }
+                preflight_error: str | None = None
+                if internal_url and conv_id_val:
+                    try:
+                        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0), trust_env=False) as hc:
+                            pf_resp = await hc.post(
+                                f"{internal_url}/api/internal/images/preflight",
+                                headers=bridge_headers,
+                                json={
+                                    "conversation_id": conv_id_val,
+                                    "aspect_ratio": ratio_val,
+                                    "source_file_id": src_fid,
+                                },
+                            )
+                            if pf_resp.status_code == 200:
+                                preflight = pf_resp.json()
+                            else:
+                                try:
+                                    preflight_error = str(pf_resp.json().get("detail") or pf_resp.text)
+                                except Exception:
+                                    preflight_error = pf_resp.text
+                    except Exception as exc:
+                        preflight_error = f"生图服务预检失败: {exc}"
+
+                if preflight_error:
+                    out_msgs.append(
+                        ToolMessage(
+                            tool_call_id=call_id,
+                            name="generate_image",
+                            content=json.dumps({"status": "error", "error": preflight_error}, ensure_ascii=False),
+                            status="error",
+                        )
+                    )
+                    continue
+
+                eff_ratio = str(preflight.get("aspect_ratio") or ratio_val)
+                eff_src_id = preflight.get("source_file_id") or src_fid
+                eff_src_name = preflight.get("source_filename")
+                resume_val = interrupt(
+                    {
+                        "kind": "image_confirm",
+                        "tool": "generate_image",
+                        "call_id": call_id,
+                        "prompt": prompt_val,
+                        "aspect_ratio": eff_ratio,
+                        "supported_ratios": preflight.get("supported_ratios") or ["1:1", "3:4", "4:3", "9:16", "16:9"],
+                        "model_name": preflight.get("model_name") or "默认生图模型",
+                        "credits_per_image": preflight.get("credits_per_image", 5),
+                        "mode": preflight.get("mode") or ("edit" if eff_src_id else "generate"),
+                        "source_file_id": eff_src_id,
+                        "source_filename": eff_src_name,
+                    }
+                )
+
+                parsed_resume: dict[str, Any] = {}
+                if isinstance(resume_val, dict):
+                    raw_ans = resume_val.get("answer")
+                    if isinstance(raw_ans, str) and raw_ans.strip().startswith("{"):
+                        try:
+                            parsed_resume = json.loads(raw_ans)
+                        except Exception:
+                            parsed_resume = {"action": "confirm", "feedback": raw_ans}
+                    else:
+                        parsed_resume = resume_val
+                elif isinstance(resume_val, str) and resume_val.strip().startswith("{"):
+                    try:
+                        parsed_resume = json.loads(resume_val)
+                    except Exception:
+                        parsed_resume = {"action": "confirm"}
+
+                action = str(parsed_resume.get("action") or "confirm").strip().lower()
+                if action == "cancel":
+                    out_msgs.append(
+                        ToolMessage(
+                            tool_call_id=call_id,
+                            name="generate_image",
+                            content=json.dumps({"status": "cancelled", "message": "用户已取消本次图片生成。"}, ensure_ascii=False),
+                        )
+                    )
+                    continue
+                if action == "revise":
+                    feedback = str(parsed_resume.get("feedback") or parsed_resume.get("answer") or "请优化提示词或调整比例").strip()
+                    out_msgs.append(
+                        ToolMessage(
+                            tool_call_id=call_id,
+                            name="generate_image",
+                            content=json.dumps(
+                                {
+                                    "status": "revise_requested",
+                                    "feedback": feedback,
+                                    "current_prompt": str(parsed_resume.get("prompt") or prompt_val),
+                                    "current_aspect_ratio": str(parsed_resume.get("aspect_ratio") or eff_ratio),
+                                    "source_file_id": eff_src_id,
+                                    "instruction": "用户选择由你调整生图参数，请根据 feedback 修改 prompt 或 aspect_ratio 后再次调用 generate_image 弹出新的确认卡片。",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        )
+                    )
+                    continue
+
+                final_prompt = str(parsed_resume.get("prompt") or prompt_val).strip() or prompt_val
+                final_ratio = str(parsed_resume.get("aspect_ratio") or eff_ratio).strip() or eff_ratio
+
+                try:
+                    from langgraph.config import get_stream_writer
+
+                    writer = get_stream_writer()
+                    writer(
+                        {
+                            "type": "image.generating",
+                            "call_id": call_id,
+                            "prompt": final_prompt,
+                            "aspect_ratio": final_ratio,
+                            "mode": preflight.get("mode") or "generate",
+                            "model_name": preflight.get("model_name"),
+                            "source_file_id": eff_src_id,
+                            "source_filename": eff_src_name,
+                        }
+                    )
+                except Exception:
+                    writer = None
+
+                gen_result: dict[str, Any] | None = None
+                gen_error: str | None = None
+                if not internal_url or not conv_id_val:
+                    gen_error = "内部图片生成服务未配置"
+                else:
+                    try:
+                        async with httpx.AsyncClient(timeout=httpx.Timeout(130.0, connect=5.0), trust_env=False) as hc:
+                            g_resp = await hc.post(
+                                f"{internal_url}/api/internal/images/generate",
+                                headers=bridge_headers,
+                                json={
+                                    "conversation_id": conv_id_val,
+                                    "prompt": final_prompt,
+                                    "aspect_ratio": final_ratio,
+                                    "source_file_id": eff_src_id,
+                                    "call_id": call_id,
+                                },
+                            )
+                            if g_resp.status_code == 200:
+                                gen_result = g_resp.json()
+                            else:
+                                try:
+                                    gen_error = str(g_resp.json().get("detail") or g_resp.text)
+                                except Exception:
+                                    gen_error = g_resp.text
+                    except Exception as exc:
+                        gen_error = f"生图请求失败: {exc}"
+
+                if gen_error or not gen_result:
+                    if writer is not None:
+                        try:
+                            writer(
+                                {
+                                    "type": "image.failed",
+                                    "call_id": call_id,
+                                    "aspect_ratio": final_ratio,
+                                    "error": gen_error or "生图失败",
+                                }
+                            )
+                        except Exception:
+                            pass
+                    out_msgs.append(
+                        ToolMessage(
+                            tool_call_id=call_id,
+                            name="generate_image",
+                            content=json.dumps({"status": "failed", "error": gen_error or "生图失败"}, ensure_ascii=False),
+                            status="error",
+                        )
+                    )
+                    continue
+
+                if writer is not None:
+                    try:
+                        writer({"type": "image.completed", "call_id": call_id, "prompt": final_prompt, **gen_result})
+                    except Exception:
+                        pass
+
+                out_msgs.append(
+                    ToolMessage(
+                        tool_call_id=call_id,
+                        name="generate_image",
+                        content=json.dumps(
+                            {
+                                "status": "completed",
+                                "file_id": gen_result.get("file_id"),
+                                "filename": gen_result.get("filename"),
+                                "aspect_ratio": gen_result.get("aspect_ratio"),
+                                "size": gen_result.get("size"),
+                                "mode": gen_result.get("mode"),
+                                "credits_charged": gen_result.get("credits_charged"),
+                                "message": "图片已生成并保存到本对话工作区，已在回复区直接展示。请简短告知用户即可，无需在正文中再输出 Markdown 图片链接。",
+                            },
+                            ensure_ascii=False,
+                        ),
                     )
                 )
             elif name == "execute_code":

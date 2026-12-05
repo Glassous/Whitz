@@ -1175,6 +1175,81 @@ export interface AdminModelPayload {
   sort_order: number;
 }
 
+export interface AdminImageModelItem {
+  id: string;
+  slug: string;
+  display_name: string;
+  description: string;
+  provider_name: string;
+  icon: string;
+  base_url: string;
+  upstream_model: string;
+  has_api_key: boolean;
+  api_key_hint: string;
+  min_tier: MembershipTier;
+  credits_per_image: number;
+  currency: "USD" | "CNY";
+  price_per_image: number;
+  supported_ratios: string[];
+  size_map: Record<string, string>;
+  supports_edits: boolean;
+  extra_params: Record<string, unknown>;
+  is_default: boolean;
+  is_user_selectable: boolean;
+  is_enabled: boolean;
+  sort_order: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AdminImageModelList {
+  items: AdminImageModelItem[];
+  default_id: string | null;
+}
+
+export interface AdminImageModelPayload {
+  slug?: string;
+  display_name: string;
+  description: string;
+  provider_name: string;
+  icon: string;
+  base_url: string;
+  upstream_model: string;
+  api_key?: string;
+  copy_api_key_from_model_id?: string | null;
+  clear_api_key?: boolean;
+  min_tier: MembershipTier;
+  credits_per_image: number;
+  currency: "USD" | "CNY";
+  price_per_image: number;
+  supported_ratios: string[];
+  size_map: Record<string, string>;
+  supports_edits: boolean;
+  extra_params?: Record<string, unknown>;
+  is_default: boolean;
+  is_user_selectable: boolean;
+  is_enabled: boolean;
+  sort_order: number;
+}
+
+export interface AdminImageStats {
+  days: number;
+  total_calls: number;
+  completed_calls: number;
+  failed_calls: number;
+  total_credits: number;
+  total_cost_usd: number;
+  total_cost_cny: number;
+  by_model: Array<{
+    model_slug: string;
+    calls: number;
+    completed_calls: number;
+    credits_charged: number;
+    cost_usd: number;
+    cost_cny: number;
+  }>;
+}
+
 export interface AdminModelProbeResult {
   ok: boolean;
   status_code?: number | null;

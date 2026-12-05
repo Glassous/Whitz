@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../api/client";
+import type { ImageModelItem } from "../types";
 import { clearChromeBack, isDesktopShell, setChromeBack } from "../host/chrome";
 import { useTheme, type ThemePreference } from "../lib/theme";
 import { useAuthStore } from "../stores/auth";
@@ -280,6 +281,9 @@ const phone = ref(auth.user?.phone ?? "");
 const website = ref(auth.user?.website ?? "");
 const preferredLanguage = ref(auth.user?.preferred_language || "zh-CN");
 const timezone = ref(auth.user?.timezone || "Asia/Shanghai");
+const preferredImageModelId = ref<string>(auth.user?.preferred_image_model_id || "");
+const imageModels = ref<ImageModelItem[]>([]);
+const imageDefaultModelId = ref<string | null>(null);
 const bio = ref(auth.user?.bio ?? "");
 
 const profileDirty = ref(false);
@@ -321,10 +325,32 @@ watch(
       website.value = u.website ?? "";
       preferredLanguage.value = u.preferred_language || "zh-CN";
       timezone.value = u.timezone || "Asia/Shanghai";
+      preferredImageModelId.value = u.preferred_image_model_id || "";
       bio.value = u.bio ?? "";
     }
   },
 );
+
+async function loadImageModels() {
+  try {
+    const imgData = await api.get<{
+      default_model_id: string | null;
+      preferred_model_id: string | null;
+      items: ImageModelItem[];
+    }>("/api/models/image");
+    imageModels.value = imgData.items ?? [];
+    imageDefaultModelId.value = imgData.default_model_id ?? null;
+    if (imgData.preferred_model_id) {
+      preferredImageModelId.value = imgData.preferred_model_id;
+    }
+  } catch {
+    // ignore if image models endpoint unavailable
+  }
+}
+
+onMounted(() => {
+  void loadImageModels();
+});
 
 function onProfileInput() {
   profileDirty.value = true;
@@ -384,6 +410,7 @@ async function saveProfile() {
       website: trimmedWebsite || null,
       preferred_language: preferredLanguage.value || "zh-CN",
       timezone: timezone.value || "Asia/Shanghai",
+      preferred_image_model_id: preferredImageModelId.value || null,
       bio: bio.value.trim(),
     });
     await auth.refreshUser();
@@ -1134,6 +1161,32 @@ async function disableShareSensitiveCheck() {
                 >
                   <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option>
                 </select>
+              </div>
+
+              <div v-if="imageModels.length" class="col-span-full min-w-0">
+                <label for="settings-image-model" class="mb-1.5 block text-[13px] font-medium text-fg-muted">
+                  默认生图模型
+                </label>
+                <select
+                  id="settings-image-model"
+                  v-model="preferredImageModelId"
+                  name="preferred_image_model_id"
+                  class="focus-ring h-10 w-full rounded-xl border border-line/80 bg-canvas px-3 text-[14px] text-fg transition-colors hover:border-line-strong"
+                  @change="onProfileInput"
+                >
+                  <option value="">跟随系统默认</option>
+                  <option
+                    v-for="m in imageModels"
+                    :key="m.id"
+                    :value="m.id"
+                    :disabled="!m.accessible"
+                  >
+                    {{ m.display_name }}（{{ m.credits_per_image }} 积分/次{{ !m.accessible ? ` · 需 ${m.min_tier.toUpperCase()} 会员` : "" }}）
+                  </option>
+                </select>
+                <p class="mt-1 text-[12px] text-fg-faint">
+                  对话中触发图片生成时将使用此处选定的模型，主页无需额外选择。
+                </p>
               </div>
 
               <div class="col-span-full min-w-0">

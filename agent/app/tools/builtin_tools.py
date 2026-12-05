@@ -20,7 +20,7 @@ from app.core.config import get_settings
 
 logger = logging.getLogger("whitz.agent.tools")
 
-HITL_TOOL_NAMES = frozenset({"execute_code", "clarify"})
+HITL_TOOL_NAMES = frozenset({"execute_code", "clarify", "generate_image"})
 SUBAGENT_TOOL_NAMES = frozenset({"delegate_subtask"})
 
 _VALID_TODO_STATUS = frozenset({"pending", "in_progress", "completed", "cancelled"})
@@ -979,6 +979,30 @@ async def execute_code(
 
 
 @tool
+async def generate_image(
+    prompt: str,
+    aspect_ratio: str = "1:1",
+    source_file_id: str | None = None,
+) -> str:
+    """内置图片生成与图像编辑工具（不走 MCP）。调用后系统会自动暂停并向用户展示可编辑的确认卡片，用户确认后直接开始生成并保存到本对话工作区。
+
+    使用规范：
+    - 提示词原话保留：除非用户明确要求“优化/润色/扩写提示词”，否则必须尽可能保留用户原话作为 `prompt`；若用户要求优化且涉及现实人物、地标、最新事件或特定真实细节，可先调用 `web_search` / `web_extract` 获取真实资料再组织 `prompt`。
+    - 比例选择：支持 `1:1`、`3:4`、`4:3`、`9:16`、`16:9`（竖屏/手机壁纸通常选 `9:16` 或 `3:4`，横屏/宽屏选 `16:9` 或 `4:3`，默认 `1:1`）。
+    - 隐式修改最新图片：如果用户在本轮或前几轮刚生成过图片后，未显式选中/附加文件而直接说“改一下/把背景换成…/再加点…”，请将 `source_file_id` 设为 `"latest"`，系统会自动定位本对话工作区最新的一张图片作为底图进行编辑。
+    """
+    # Handled inside hitl_gate node via LangGraph interrupt() + internal image gateway.
+    return json.dumps(
+        {
+            "prompt": prompt,
+            "aspect_ratio": aspect_ratio,
+            "source_file_id": source_file_id,
+        },
+        ensure_ascii=False,
+    )
+
+
+@tool
 async def request_deep_thinking(
     reason: str,
 ) -> str:
@@ -1270,7 +1294,7 @@ def get_builtin_tools(
     if include_cross_chat:
         tools.extend([search_chat_history, read_conversation_history])
     if include_hitl:
-        tools.extend([clarify, execute_code])
+        tools.extend([clarify, execute_code, generate_image])
     if include_delegation:
         tools.append(delegate_subtask)
     return tools
