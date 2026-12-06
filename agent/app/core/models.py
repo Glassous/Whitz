@@ -735,13 +735,28 @@ class ModelRouter:
         messages: Sequence[BaseMessage | dict[str, Any]] | None = None,
         *,
         has_images: bool = False,
+        locked_thinking: bool | None = None,
+        locked_route: str | None = None,
     ) -> tuple[bool, str, str]:
         """Autonomously decide whether to enable thinking mode and which route to use.
 
+        When ``locked_thinking`` is provided by the KV session state, it is preserved
+        strictly across turns so the prompt prefix + thinking switch never flip mid-session.
         Returns ``(thinking_enabled, route, reason)``.
         """
         req = (requested_route or "auto").strip().lower()
         mode_cfg = (self.settings.llm_thinking_mode or "auto").strip().lower()
+
+        if locked_thinking is not None and self.settings.kv_lock_thinking_per_session and req == "auto":
+            msgs = messages or []
+            if (has_images or self._has_image_content(msgs)) and self._has_vision_endpoint():
+                return locked_thinking, "vision", "kv_session_locked_vision"
+            resolved_r = locked_route or (
+                ("reasoning" if self._has_reasoning_endpoint() else "default")
+                if locked_thinking
+                else ("fast" if self._has_fast_endpoint() else "default")
+            )
+            return locked_thinking, resolved_r, "kv_session_locked"
 
         if self.requested_model_id and self._selected_entry() is not None:
             ep = self.endpoint_for("default")

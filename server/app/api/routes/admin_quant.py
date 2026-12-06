@@ -163,7 +163,10 @@ async def quant_summary(
                 RunTelemetry.estimated_cost,
                 RunTelemetry.cost_currency,
                 RunTelemetry.created_at,
-            ).where(RunTelemetry.created_at >= window_start)
+                RunTelemetry.conversation_id,
+            )
+            .where(RunTelemetry.created_at >= window_start)
+            .order_by(RunTelemetry.created_at.asc())
         )
     ).all()
 
@@ -180,9 +183,14 @@ async def quant_summary(
     offpeak_cost_cny = 0.0
     offpeak_savings_usd = 0.0
     offpeak_savings_cny = 0.0
+    cache_savings_usd = 0.0
+    cache_savings_cny = 0.0
+    followup_prompt_tokens = 0
+    followup_cached_tokens = 0
+    seen_summary_convs: set[Any] = set()
     daily_fallback_cost: dict[date, dict[str, float]] = {}
 
-    for mname, mroute, pt, cached_t, ct, tt, stored_c, stored_cur, created_at in tel_rows:
+    for mname, mroute, pt, cached_t, ct, tt, stored_c, stored_cur, created_at, conv_id in tel_rows:
         bd = pricing.compute_row_billing_breakdown(
             model_name=mname,
             model_route=mroute,
@@ -198,6 +206,19 @@ async def quant_summary(
         c = float(bd["cost"])
         cur = str(bd["currency"])
         row_tokens = int(tt or 0)
+        row_pt = max(0, int(pt or 0))
+        row_cached = min(row_pt, max(0, int(cached_t or 0)))
+        is_followup = (conv_id is not None and conv_id in seen_summary_convs) or row_cached > 0
+        if conv_id is not None:
+            seen_summary_convs.add(conv_id)
+        if is_followup:
+            followup_prompt_tokens += row_pt
+            followup_cached_tokens += row_cached
+        c_sav = float(bd.get("cache_savings") or 0.0)
+        if cur == "CNY":
+            cache_savings_cny += c_sav
+        else:
+            cache_savings_usd += c_sav
         if use_fallback_totals:
             if cur == "CNY":
                 computed_cny += c
@@ -361,6 +382,11 @@ async def quant_summary(
             "prompt_tokens": prompt_tokens,
             "cached_tokens": cached_tokens,
             "cache_hit_rate_pct": round((cached_tokens / prompt_tokens) * 100, 1) if prompt_tokens > 0 else 0.0,
+            "followup_prompt_tokens": followup_prompt_tokens,
+            "followup_cached_tokens": followup_cached_tokens,
+            "followup_cache_hit_rate_pct": round((followup_cached_tokens / followup_prompt_tokens) * 100, 1)
+            if followup_prompt_tokens > 0
+            else 0.0,
             "completion_tokens": completion_tokens,
             "prompt_ratio_pct": round((prompt_tokens / token_sum) * 100, 1) if token_sum > 0 else 0.0,
         },
@@ -378,6 +404,8 @@ async def quant_summary(
             "peak_tokens": peak_tokens,
             "offpeak_cost_usd": round(offpeak_cost_usd, 4),
             "offpeak_cost_cny": round(offpeak_cost_cny, 4),
+            "cache_savings_usd": round(cache_savings_usd, 4),
+            "cache_savings_cny": round(cache_savings_cny, 4),
             "offpeak_savings_usd": round(offpeak_savings_usd, 4),
             "offpeak_savings_cny": round(offpeak_savings_cny, 4),
             "baseline_reasoning_cost_usd": baseline_reasoning_cost_usd,
@@ -457,13 +485,17 @@ async def quant_models_tools(
                 RunTelemetry.estimated_cost,
                 RunTelemetry.cost_currency,
                 RunTelemetry.created_at,
-            ).where(RunTelemetry.created_at >= since)
+                RunTelemetry.conversation_id,
+            )
+            .where(RunTelemetry.created_at >= since)
+            .order_by(RunTelemetry.created_at.asc())
         )
     ).all()
 
     model_buckets: dict[str, dict[str, Any]] = {}
     daily_model_tokens: dict[str, dict[str, dict[str, Any]]] = {}
     total_all_model_tokens = 0
+    seen_model_convs: set[Any] = set()
 
     for (
         mname,
@@ -477,6 +509,7 @@ async def quant_models_tools(
         stored_c,
         stored_cur,
         created_at,
+        conv_id,
     ) in tel_model_rows:
         model_key = (mname or "").strip() or f"route:{(mroute or 'auto').strip() or 'auto'}"
         bd = pricing.compute_row_billing_breakdown(
@@ -506,11 +539,15 @@ async def quant_models_tools(
                 "failed": 0,
                 "prompt_tokens": 0,
                 "cached_tokens": 0,
+                "followup_prompt_tokens": 0,
+                "followup_cached_tokens": 0,
                 "completion_tokens": 0,
                 "total_tokens": 0,
                 "durations": [],
                 "cost_usd": 0.0,
                 "cost_cny": 0.0,
+                "cache_savings_usd": 0.0,
+                "cache_savings_cny": 0.0,
                 "usd_runs": 0,
                 "cny_runs": 0,
                 "peak_runs": 0,
@@ -542,14 +579,22 @@ async def quant_models_tools(
             bucket["failed"] += 1
         bucket["prompt_tokens"] += row_pt
         bucket["cached_tokens"] += row_cached
+        is_followup = (conv_id is not None and conv_id in seen_model_convs) or row_cached > 0
+        if conv_id is not None:
+            seen_model_convs.add(conv_id)
+        if is_followup:
+            bucket["followup_prompt_tokens"] += row_pt
+            bucket["followup_cached_tokens"] += row_cached
         bucket["completion_tokens"] += row_ct
         bucket["total_tokens"] += row_tt
         total_all_model_tokens += row_tt
         if dur_ms is not None:
             bucket["durations"].append(float(dur_ms))
 
+        c_sav = float(bd.get("cache_savings") or 0.0)
         if cur == "CNY":
             bucket["cost_cny"] += c
+            bucket["cache_savings_cny"] += c_sav
             bucket["cny_runs"] += 1
             if is_offpeak:
                 bucket["offpeak_cost_cny"] += c
@@ -558,6 +603,7 @@ async def quant_models_tools(
                 bucket["peak_cost_cny"] += c
         else:
             bucket["cost_usd"] += c
+            bucket["cache_savings_usd"] += c_sav
             bucket["usd_runs"] += 1
             if is_offpeak:
                 bucket["offpeak_cost_usd"] += c
@@ -611,6 +657,15 @@ async def quant_models_tools(
             "cache_hit_rate_pct": round((b["cached_tokens"] / b["prompt_tokens"]) * 100, 1)
             if b["prompt_tokens"] > 0
             else 0.0,
+            "followup_prompt_tokens": b["followup_prompt_tokens"],
+            "followup_cached_tokens": b["followup_cached_tokens"],
+            "followup_cache_hit_rate_pct": round(
+                (b["followup_cached_tokens"] / b["followup_prompt_tokens"]) * 100, 1
+            )
+            if b["followup_prompt_tokens"] > 0
+            else 0.0,
+            "cache_savings_usd": round(b["cache_savings_usd"], 4),
+            "cache_savings_cny": round(b["cache_savings_cny"], 4),
             "avg_tokens_per_run": round(b["total_tokens"] / max(1, b["runs"]), 1),
             "avg_ms": round(sum(b["durations"]) / len(b["durations"]), 1) if b["durations"] else None,
             "p95_ms": _percentile_opt(b["durations"], 0.95),

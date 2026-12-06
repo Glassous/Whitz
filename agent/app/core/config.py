@@ -117,6 +117,12 @@ class AgentSettings(BaseSettings):
     side_max_prompt_tokens: int = 20000
     recent_verbatim_messages: int = 16
 
+    # KV Prefix Cache & Dynamic State Sync
+    kv_cache_enabled: bool = True
+    kv_lock_thinking_per_session: bool = True
+    kv_state_refresh_interval: int = 4
+    kv_state_refresh_bytes: int = 16384
+
     # Security Guardrails (Prompt Injection / PII Vault / Tool Safety)
     guardrails_mode: Literal["off", "warn", "block"] = "block"
     guardrails_pii_redaction_enabled: bool = True

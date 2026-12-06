@@ -318,6 +318,13 @@ def compute_row_billing_breakdown(
     if is_offpeak and 0.0 < time_factor < 1.0 and cost > 0.0:
         offpeak_savings = round((cost / time_factor) - cost, 6)
 
+    safe_cached = min(max(0, int(prompt_tokens)), max(0, int(cached_tokens)))
+    eff_cached = _effective_cached_rate(profile["in_rate"], profile["cached_in_rate"])
+    cache_savings = round(
+        max(0.0, (float(profile["in_rate"]) - eff_cached) * (safe_cached / 1_000_000.0) * time_factor),
+        6,
+    )
+
     return {
         "cost": cost,
         "currency": currency,
@@ -325,6 +332,7 @@ def compute_row_billing_breakdown(
         "offpeak_discount_ratio": profile["offpeak_discount_ratio"],
         "is_offpeak": is_offpeak,
         "offpeak_savings": offpeak_savings,
+        "cache_savings": cache_savings,
         "display_name": profile["display_name"],
         "provider_name": profile["provider_name"],
         "icon": profile["icon"],

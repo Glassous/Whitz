@@ -440,6 +440,8 @@ async def _query_analytics_daily(
                 "total_tokens": 0,
                 "cost_usd": 0.0,
                 "cost_cny": 0.0,
+                "cache_savings_usd": 0.0,
+                "cache_savings_cny": 0.0,
             },
         )
         r_pt = max(0, int(pt or 0))
@@ -451,10 +453,13 @@ async def _query_analytics_daily(
         mb["cached_tokens"] += r_cached
         mb["completion_tokens"] += r_ct
         mb["total_tokens"] += r_tt
+        c_sav = float(bd.get("cache_savings") or 0.0)
         if cur == "CNY":
             mb["cost_cny"] += c
+            mb["cache_savings_cny"] += c_sav
         else:
             mb["cost_usd"] += c
+            mb["cache_savings_usd"] += c_sav
 
     daily: list[AdminAnalyticsDayOut] = []
     total_consumed_tokens = 0
@@ -487,10 +492,15 @@ async def _query_analytics_daily(
             runs=b["runs"],
             prompt_tokens=b["prompt_tokens"],
             cached_tokens=b["cached_tokens"],
+            cache_hit_rate_pct=round((b["cached_tokens"] / b["prompt_tokens"]) * 100, 1)
+            if b["prompt_tokens"] > 0
+            else 0.0,
             completion_tokens=b["completion_tokens"],
             total_tokens=b["total_tokens"],
             cost_usd=round(b["cost_usd"], 4),
             cost_cny=round(b["cost_cny"], 4),
+            cache_savings_usd=round(b["cache_savings_usd"], 4),
+            cache_savings_cny=round(b["cache_savings_cny"], 4),
         )
         for b in sorted(model_buckets.values(), key=lambda x: (-x["total_tokens"], -x["runs"]))[:10]
     ]

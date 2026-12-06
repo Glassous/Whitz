@@ -50,6 +50,22 @@ AGENT_SEMANTIC_CACHE_LOOKUP_SECONDS = Histogram(
     "Semantic cache lookup latency in seconds",
     buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25),
 )
+AGENT_KV_CACHE_PROMPT_TOKENS_TOTAL = Counter(
+    "whitz_agent_kv_cache_prompt_tokens_total",
+    "Total prompt tokens classified by KV prefix cache hit or miss",
+    ["route", "model", "turn_phase", "kind"],
+)
+AGENT_KV_CACHE_HIT_RATIO = Histogram(
+    "whitz_agent_kv_cache_hit_ratio",
+    "Per-run KV prefix cache hit ratio (cached_tokens / prompt_tokens)",
+    ["route", "model", "turn_phase"],
+    buckets=(0.0, 0.1, 0.25, 0.5, 0.7, 0.85, 0.9, 0.95, 0.99, 1.0),
+)
+AGENT_KV_CACHE_PREFIX_BREAKS_TOTAL = Counter(
+    "whitz_agent_kv_cache_prefix_breaks_total",
+    "Total KV prefix cache breaks by reason",
+    ["reason"],
+)
 
 
 def _route_label(request: Request) -> str:

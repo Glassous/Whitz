@@ -52,6 +52,8 @@ class AgentState(TypedDict, total=False):
     memory_extracted: bool
     guardrail_events: list[dict[str, Any]]
     cache_meta: dict[str, Any]
+    kv_prefix_state: dict[str, Any]
+    kv_cache_stats: dict[str, Any]
     dynamic_hitl_tools: list[str]
     external_mcp_summary: list[dict[str, Any]]
     final_output: str

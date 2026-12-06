@@ -1,3 +1,14 @@
+from app.cache.kv_prefix import (
+    MISSING_SECTION_SEMANTICS_RULE,
+    ContextSnapshot,
+    KvSessionState,
+    KvSessionStore,
+    build_append_only_compaction_instruction,
+    compute_longest_common_prefix_ratio,
+    format_sent_at,
+    hash_message_prefix,
+    prepend_sent_at_to_message,
+)
 from app.cache.semantic_cache import (
     CacheLookupResult,
     InMemoryCacheStore,
@@ -11,11 +22,20 @@ from app.cache.semantic_cache import (
 
 __all__ = [
     "CacheLookupResult",
+    "ContextSnapshot",
     "InMemoryCacheStore",
+    "KvSessionState",
+    "KvSessionStore",
+    "MISSING_SECTION_SEMANTICS_RULE",
     "RedisCacheStore",
     "SemanticCache",
     "SemanticCacheEntry",
     "SemanticCacheStore",
+    "build_append_only_compaction_instruction",
+    "compute_longest_common_prefix_ratio",
     "cosine_similarity",
+    "format_sent_at",
+    "hash_message_prefix",
     "normalize_query",
+    "prepend_sent_at_to_message",
 ]

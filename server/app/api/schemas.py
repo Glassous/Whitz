@@ -1048,10 +1048,13 @@ class AdminAnalyticsModelOut(BaseModel):
     runs: int = 0
     prompt_tokens: int = 0
     cached_tokens: int = 0
+    cache_hit_rate_pct: float = 0.0
     completion_tokens: int = 0
     total_tokens: int = 0
     cost_usd: float = 0.0
     cost_cny: float = 0.0
+    cache_savings_usd: float = 0.0
+    cache_savings_cny: float = 0.0
 
 
 class AdminAnalyticsOut(BaseModel):

@@ -219,10 +219,13 @@ export interface AdminAnalyticsModel {
   runs: number;
   prompt_tokens: number;
   cached_tokens: number;
+  cache_hit_rate_pct?: number;
   completion_tokens: number;
   total_tokens: number;
   cost_usd: number;
   cost_cny: number;
+  cache_savings_usd?: number;
+  cache_savings_cny?: number;
 }
 
 export interface AdminAnalyticsTopUser {
@@ -582,6 +585,9 @@ export interface QuantSummary {
     prompt_tokens: number;
     cached_tokens?: number;
     cache_hit_rate_pct?: number;
+    followup_prompt_tokens?: number;
+    followup_cached_tokens?: number;
+    followup_cache_hit_rate_pct?: number;
     completion_tokens: number;
     prompt_ratio_pct: number;
   };
@@ -601,6 +607,8 @@ export interface QuantSummary {
     offpeak_cost_cny?: number;
     offpeak_savings_usd?: number;
     offpeak_savings_cny?: number;
+    cache_savings_usd?: number;
+    cache_savings_cny?: number;
     baseline_reasoning_cost_usd: number;
     routing_savings_usd: number;
     routing_savings_pct: number;
@@ -652,6 +660,11 @@ export interface QuantModelBreakdownItem {
   total_tokens: number;
   token_share_pct?: number;
   cache_hit_rate_pct?: number;
+  followup_prompt_tokens?: number;
+  followup_cached_tokens?: number;
+  followup_cache_hit_rate_pct?: number;
+  cache_savings_usd?: number;
+  cache_savings_cny?: number;
   avg_tokens_per_run?: number;
   avg_ms: number | null;
   p95_ms?: number | null;

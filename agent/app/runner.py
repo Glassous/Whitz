@@ -14,10 +14,12 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.types import Command
 
-from app.cache import RedisCacheStore, SemanticCache
+from app.cache import KvSessionStore, RedisCacheStore, SemanticCache, format_sent_at, prepend_sent_at_to_message
 from app.core.config import AgentSettings, get_settings
 from app.core.metrics import (
     AGENT_GUARDRAIL_TRIGGERS_TOTAL,
+    AGENT_KV_CACHE_HIT_RATIO,
+    AGENT_KV_CACHE_PROMPT_TOKENS_TOTAL,
     AGENT_PII_REDACTED_TOTAL,
     AGENT_SEMANTIC_CACHE_LOOKUP_SECONDS,
     AGENT_SEMANTIC_CACHE_REQUESTS_TOTAL,
@@ -350,6 +352,7 @@ def _build_initial_messages(
     hydrated_media: HydratedTurnMedia | None = None,
 ) -> list[Any]:
     msgs: list[Any] = []
+    tz_name = str(payload.get("timezone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
     history = payload.get("conversation_history") or payload.get("history") or []
     if isinstance(history, list):
         for item in history:
@@ -360,7 +363,11 @@ def _build_initial_messages(
             if not content.strip():
                 continue
             if role == "user":
-                msgs.append(HumanMessage(content=content))
+                msg = HumanMessage(content=content)
+                sent_at_raw = item.get("sent_at") or item.get("created_at")
+                if sent_at_raw:
+                    msg = prepend_sent_at_to_message(msg, format_sent_at(sent_at_raw, tz_name=tz_name))
+                msgs.append(msg)
             elif role == "assistant":
                 msgs.append(AIMessage(content=content))
     input_text = str(payload.get("input") or payload.get("input_text") or "").strip()
@@ -492,6 +499,8 @@ async def _build_runtime_config(
             "rag_scope": rag_scope,
             "memory_manager": memory_manager,
             "sandbox_executor": sandbox_executor,
+            "redis": redis,
+            "kv_session_store": KvSessionStore(redis),
             "pool": pool,
             "store": store,
         }
@@ -1641,6 +1650,27 @@ async def execute_run(
 
         # --- Stage 3: Output Guardrail, PII Restore & Semantic Cache Write-Back ---
         if meta.get("status") == "completed":
+            usage_dict = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+            p_tok = int(usage_dict.get("prompt_tokens") or 0)
+            c_tok = min(p_tok, max(0, int(usage_dict.get("cached_tokens") or 0)))
+            if p_tok > 0:
+                r_label = str(meta.get("route") or req_route or "auto")
+                m_label = str(meta.get("model") or "unknown")
+                has_hist = bool(payload.get("conversation_history") or payload.get("history"))
+                turn_phase = "followup" if (has_hist or c_tok > 0) else "first"
+                if c_tok > 0:
+                    AGENT_KV_CACHE_PROMPT_TOKENS_TOTAL.labels(
+                        route=r_label, model=m_label, turn_phase=turn_phase, kind="hit"
+                    ).inc(c_tok)
+                miss_tok = max(0, p_tok - c_tok)
+                if miss_tok > 0:
+                    AGENT_KV_CACHE_PROMPT_TOKENS_TOTAL.labels(
+                        route=r_label, model=m_label, turn_phase=turn_phase, kind="miss"
+                    ).inc(miss_tok)
+                AGENT_KV_CACHE_HIT_RATIO.labels(route=r_label, model=m_label, turn_phase=turn_phase).observe(
+                    c_tok / p_tok
+                )
+
             raw_out = str(meta.get("output") or "")
             out_dec = guardrail_engine.inspect_output(raw_out, vault=pii_vault)
             if out_dec.action != "allow":

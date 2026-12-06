@@ -1076,7 +1076,14 @@ async def load_cursor_aligned_history(
         kept.append((m, rendered))
         used_tokens += t
     kept.reverse()
-    return [{"role": m.role, "content": rendered} for m, rendered in kept]
+    return [
+        (
+            {"role": m.role, "content": rendered, "sent_at": m.created_at.isoformat()}
+            if m.created_at is not None
+            else {"role": m.role, "content": rendered}
+        )
+        for m, rendered in kept
+    ]
 
 
 async def compact_main_conversation_if_needed(

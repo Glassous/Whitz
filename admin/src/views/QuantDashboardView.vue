@@ -403,12 +403,21 @@ onMounted(() => {
         </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
-        <p class="text-[12px] text-fg-muted">分时段节省 &amp; 缓存</p>
+        <p class="text-[12px] text-fg-muted">KV Cache 命中率</p>
+        <p class="mt-1 text-lg font-semibold text-success tabular-nums">
+          {{ summary.runs.cache_hit_rate_pct ?? 0 }}%
+        </p>
+        <p class="mt-0.5 text-[11px] text-fg-faint tabular-nums">
+          多轮 {{ summary.runs.followup_cache_hit_rate_pct ?? 0 }}% · 省 {{ fmtDualCost(summary.finops?.cache_savings_usd, summary.finops?.cache_savings_cny, 3) }}
+        </p>
+      </div>
+      <div class="rounded-2xl border border-line bg-surface p-4">
+        <p class="text-[12px] text-fg-muted">分时段节省</p>
         <p class="mt-1 text-base font-semibold text-success tabular-nums">
           {{ fmtDualCost(summary.finops?.offpeak_savings_usd, summary.finops?.offpeak_savings_cny, 3) }}
         </p>
         <p class="mt-0.5 text-[11px] text-fg-faint tabular-nums">
-          空闲 {{ summary.finops?.offpeak_share_pct ?? 0 }}% · 缓存 {{ summary.runs.cache_hit_rate_pct ?? 0 }}%
+          空闲占比 {{ summary.finops?.offpeak_share_pct ?? 0 }}%
         </p>
       </div>
       <div class="rounded-2xl border border-line bg-surface p-4">
@@ -776,7 +785,14 @@ onMounted(() => {
               <td class="py-2.5 text-right tabular-nums">
                 <span class="text-fg">{{ formatCompactTokens(m.prompt_tokens) }}</span>
                 <span class="block text-[11px] text-fg-faint">
-                  缓存 {{ formatCompactTokens(m.cached_tokens) }} ({{ m.cache_hit_rate_pct ?? 0 }}%)
+                  缓存 {{ formatCompactTokens(m.cached_tokens) }} ({{ m.cache_hit_rate_pct ?? 0 }}%
+                  <template v-if="(m.followup_prompt_tokens ?? 0) > 0"> · 多轮 {{ m.followup_cache_hit_rate_pct ?? 0 }}%</template>)
+                </span>
+                <span
+                  v-if="(m.cache_savings_usd ?? 0) > 0 || (m.cache_savings_cny ?? 0) > 0"
+                  class="block text-[11px] text-success"
+                >
+                  KV省 {{ fmtDualCost(m.cache_savings_usd, m.cache_savings_cny, 4) }}
                 </span>
               </td>
               <td class="py-2.5 text-right tabular-nums text-fg-muted">

@@ -19,7 +19,15 @@ from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from app.cache.kv_prefix import (
+    MISSING_SECTION_SEMANTICS_RULE,
+    ContextSnapshot,
+    KvSessionStore,
+    format_sent_at,
+    prepend_sent_at_to_message,
+)
 from app.core.config import get_settings
+from app.core.metrics import AGENT_KV_CACHE_PREFIX_BREAKS_TOTAL
 from app.core.models import ModelRouter
 from app.core.multimodal import (
     build_ephemeral_image_observation,
@@ -52,6 +60,7 @@ from whitz_rag.types import RagScope
 logger = logging.getLogger("whitz.agent.graph")
 
 SYSTEM_CONTEXT_MSG_ID = "whitz-system-context"
+KV_INIT_CONTEXT_MSG_ID = "whitz-kv-init-context"
 DEFAULT_MAX_TOOL_ITERATIONS = 30
 _NODE_LABELS = {n["id"]: n["label"] for n in GRAPH_NODES}
 _NUMBERED_PREFIX_RE = re.compile(r"^\s*\d+[.、)）]\s*")
@@ -276,8 +285,16 @@ def _base_agent_prompt(assistant_name: str = "Whitz", *, is_main_chat: bool = Fa
         "   - 当用户希望设置周期提醒或自动定时执行某项任务时，可调用 `list_scheduled_tasks`、`create_scheduled_task`、`update_scheduled_task`、`delete_scheduled_task` 管理定时任务（变更会生成待确认卡片由用户确认生效）；\n"
         "   - 当用户提出精彩见解、高质量背景描述或友好致谢且工具可用时，可适度调用 `react_to_user_message` 给出正向点赞（`like`/`love`/`sparkle`/`insightful`，严禁负面回应，勿每轮刷屏）。\n"
         "3. 思考模式自主升档：若当前处于常规非思考模式，但你在分析或工具返回中发现逻辑复杂、信息矛盾或需要深度推演，可调用 `request_deep_thinking` 立即开启深度思考模式再继续作答。\n"
-        "4. 回复质量规范：复杂调研、对比或技术方案采用「核心结论前置 + 清晰分点 + 来源引用」结构；简单问题直击要点、简明自然。"
+        "4. 回复质量规范：复杂调研、对比或技术方案采用「核心结论前置 + 清晰分点 + 来源引用」结构；简单问题直击要点、简明自然。\n"
+        f"{MISSING_SECTION_SEMANTICS_RULE}"
     )
+
+
+def build_static_system_prompt(state: AgentState, cfg: dict[str, Any]) -> str:
+    """Build Layer-1 globally stable System Prompt without per-minute clock or mutable turn state."""
+    is_main = str(state.get("conversation_kind") or cfg.get("conversation_kind") or "side") == "main"
+    assistant_name = str(state.get("assistant_name") or cfg.get("assistant_name") or "").strip() or "Whitz"
+    return _base_agent_prompt(assistant_name, is_main_chat=is_main)
 
 
 def _prepare_llm_messages(
@@ -290,11 +307,14 @@ def _prepare_llm_messages(
 ) -> list[BaseMessage]:
     """Keep fresh system context at index 0, fold stale tool outputs, and enforce a safe token budget."""
     sys_msg: SystemMessage | None = None
+    kv_init_msg: BaseMessage | None = None
     non_sys: list[BaseMessage] = []
     for m in messages:
         if isinstance(m, SystemMessage):
             if getattr(m, "id", None) == SYSTEM_CONTEXT_MSG_ID or sys_msg is None:
                 sys_msg = m
+        elif getattr(m, "id", None) == KV_INIT_CONTEXT_MSG_ID:
+            kv_init_msg = m
         else:
             non_sys.append(m)
 
@@ -320,8 +340,9 @@ def _prepare_llm_messages(
     # attached to the same turn so tool_call/ToolMessage/visual-observation sequences never split!)
     turns: list[list[BaseMessage]] = []
     for m in folded_non_sys:
+        add_kw = getattr(m, "additional_kwargs", None) or {}
         is_ephemeral = isinstance(m, HumanMessage) and bool(
-            (getattr(m, "additional_kwargs", None) or {}).get("whitz_ephemeral_media")
+            add_kw.get("whitz_ephemeral_media") or add_kw.get("whitz_kv_context_block")
         )
         if (isinstance(m, HumanMessage) and not is_ephemeral) or not turns:
             turns.append([m])
@@ -401,6 +422,8 @@ def _prepare_llm_messages(
     prepared: list[BaseMessage] = []
     if sys_msg is not None:
         prepared.append(sys_msg)
+    if kv_init_msg is not None:
+        prepared.append(kv_init_msg)
     prepared.extend(windowed)
     return prepared
 
@@ -685,29 +708,124 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
 
     async def context_loader(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         _emit_node_running("context_loader")
+        settings = get_settings()
         cfg = dict(config.get("configurable") or {})
         tz_name = str(state.get("timezone") or cfg.get("timezone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
         now_str = format_current_time(tz_name)
         if isinstance(config.get("configurable"), dict):
             config["configurable"]["current_time_str"] = now_str
 
-        prompt_text = _build_system_prompt(state, cfg, current_time_str=now_str)
-        sys_msg = SystemMessage(id=SYSTEM_CONTEXT_MSG_ID, content=prompt_text)
-
+        messages = list(state.get("messages") or [])
         router: ModelRouter = cfg.get("model_router") or ModelRouter()
         requested_route = str(state.get("requested_route") or cfg.get("requested_route") or "auto")
-        messages = list(state.get("messages") or [])
-        thinking_enabled, resolved_route, _ = await router.resolve_thinking_decision(
-            requested_route,
-            messages,
-        )
+        conv_session_id = str(state.get("conversation_id") or cfg.get("conversation_id") or state.get("thread_id") or "").strip()
+
+        out_messages: list[Any] = []
+        kv_prefix_state: dict[str, Any] = {}
+        locked_thinking: bool | None = None
+        locked_route: str | None = None
+
+        if settings.kv_cache_enabled:
+            kv_store: KvSessionStore = cfg.get("kv_session_store") or KvSessionStore(cfg.get("redis"))
+            kv_session = await kv_store.load(conv_session_id)
+            locked_thinking = kv_session.locked_thinking
+            locked_route = kv_session.locked_route
+
+            thinking_enabled, resolved_route, thinking_reason = await router.resolve_thinking_decision(
+                requested_route,
+                messages,
+                locked_thinking=locked_thinking,
+                locked_route=locked_route,
+            )
+            if kv_session.locked_thinking is None and requested_route.strip().lower() == "auto":
+                kv_session.locked_thinking = thinking_enabled
+                kv_session.locked_route = resolved_route
+
+            prompt_text = build_static_system_prompt(state, cfg)
+            sys_msg = SystemMessage(id=SYSTEM_CONTEXT_MSG_ID, content=prompt_text)
+            out_messages.append(sys_msg)
+
+            new_snap = ContextSnapshot.from_state(state, cfg)
+            delta_block = ""
+            if kv_session.snapshot is None or not kv_session.init_context_block:
+                init_block = new_snap.render_initial_context()
+                kv_session.init_context_block = init_block
+                kv_session.snapshot = new_snap
+            else:
+                delta_block, updated_snap = kv_session.snapshot.compute_delta(
+                    new_snap,
+                    refresh_interval=settings.kv_state_refresh_interval,
+                    refresh_bytes=settings.kv_state_refresh_bytes,
+                )
+                kv_session.snapshot = updated_snap
+
+            kv_session.turn_count += 1
+            await kv_store.save(conv_session_id, kv_session)
+
+            init_msg = HumanMessage(
+                id=KV_INIT_CONTEXT_MSG_ID,
+                content=kv_session.init_context_block,
+                additional_kwargs={"whitz_kv_context_block": True},
+            )
+            out_messages.append(init_msg)
+
+            # Attach <context_update> (Layer 7) and <sent_at> (Layer 8) to the current user message
+            sent_at_tag = format_sent_at(tz_name=tz_name)
+            last_human_idx = next(
+                (
+                    i
+                    for i in range(len(messages) - 1, -1, -1)
+                    if isinstance(messages[i], HumanMessage)
+                    and not (getattr(messages[i], "additional_kwargs", None) or {}).get("whitz_ephemeral_media")
+                    and not (getattr(messages[i], "additional_kwargs", None) or {}).get("whitz_kv_context_block")
+                ),
+                None,
+            )
+            if last_human_idx is not None:
+                cur_human = messages[last_human_idx]
+                updated_human = prepend_sent_at_to_message(cur_human, sent_at_tag)
+                if delta_block:
+                    if isinstance(updated_human.content, str):
+                        updated_human = HumanMessage(
+                            id=updated_human.id,
+                            name=updated_human.name,
+                            content=f"{delta_block}\n\n{updated_human.content}",
+                            additional_kwargs=dict(updated_human.additional_kwargs or {}),
+                        )
+                    elif isinstance(updated_human.content, list):
+                        blocks = [{"type": "text", "text": delta_block}, *list(updated_human.content)]
+                        updated_human = HumanMessage(
+                            id=updated_human.id,
+                            name=updated_human.name,
+                            content=blocks,
+                            additional_kwargs=dict(updated_human.additional_kwargs or {}),
+                        )
+                out_messages.append(updated_human)
+
+            kv_prefix_state = {
+                "enabled": True,
+                "session_id": conv_session_id,
+                "turn_count": kv_session.turn_count,
+                "locked_thinking": kv_session.locked_thinking,
+                "thinking_reason": thinking_reason,
+                "had_delta": bool(delta_block),
+                "diff_count_since_refresh": kv_session.snapshot.diff_count_since_refresh if kv_session.snapshot else 0,
+            }
+        else:
+            prompt_text = _build_system_prompt(state, cfg, current_time_str=now_str)
+            sys_msg = SystemMessage(id=SYSTEM_CONTEXT_MSG_ID, content=prompt_text)
+            out_messages.append(sys_msg)
+            thinking_enabled, resolved_route, _ = await router.resolve_thinking_decision(
+                requested_route,
+                messages,
+            )
 
         max_tool_iters = max(
             1,
             int(state.get("max_tool_iterations") or cfg.get("max_tool_iterations") or DEFAULT_MAX_TOOL_ITERATIONS),
         )
         return {
-            "messages": [sys_msg],
+            "messages": out_messages,
             "current_time_str": now_str,
             "tool_call_count": 0,
             "max_tool_iterations": max_tool_iters,
@@ -719,6 +837,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             "thinking_enabled": thinking_enabled,
             "thinking_escalated": False,
             "selected_route": resolved_route,
+            "kv_prefix_state": kv_prefix_state,
         }
 
     async def rag_prefetch(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
@@ -820,17 +939,27 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             "citations": reg.all_citations(),
         }
         if block:
-            # Append prefetched evidence to the dynamic suffix of SystemMessage (preserves static KV prefix!)
-            existing_sys = next(
-                (m for m in messages if isinstance(m, SystemMessage) and getattr(m, "id", None) == SYSTEM_CONTEXT_MSG_ID),
-                None,
-            )
-            if existing_sys is not None and isinstance(existing_sys.content, str):
-                updated_sys = SystemMessage(
-                    id=SYSTEM_CONTEXT_MSG_ID,
-                    content=f"{existing_sys.content}\n\n{block}",
+            if settings.kv_cache_enabled:
+                # Append prefetched evidence at the tail (Layer 7) so Layers 1-6 remain byte-identical!
+                run_id = str(state.get("run_id") or cfg.get("run_id") or "turn")
+                updates["messages"] = [
+                    HumanMessage(
+                        id=f"whitz-rag-prefetch-{run_id}",
+                        content=f"<rag_prefetch>\n{block}\n</rag_prefetch>",
+                        additional_kwargs={"whitz_kv_context_block": True},
+                    )
+                ]
+            else:
+                existing_sys = next(
+                    (m for m in messages if isinstance(m, SystemMessage) and getattr(m, "id", None) == SYSTEM_CONTEXT_MSG_ID),
+                    None,
                 )
-                updates["messages"] = [updated_sys]
+                if existing_sys is not None and isinstance(existing_sys.content, str):
+                    updated_sys = SystemMessage(
+                        id=SYSTEM_CONTEXT_MSG_ID,
+                        content=f"{existing_sys.content}\n\n{block}",
+                    )
+                    updates["messages"] = [updated_sys]
         return updates
 
     async def agent_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
@@ -862,6 +991,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             if t.name not in seen_names:
                 seen_names.add(t.name)
                 all_tools.append(t)
+        all_tools.sort(key=lambda t: t.name)
 
         max_tokens_budget = settings.main_max_prompt_tokens if is_main else settings.side_max_prompt_tokens
         messages = _prepare_llm_messages(
@@ -1268,6 +1398,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             and not bool(state.get("thinking_enabled"))
             and get_settings().llm_thinking_mode != "disabled"
         ):
+            AGENT_KV_CACHE_PREFIX_BREAKS_TOTAL.labels(reason="thinking_escalation").inc()
             updates["thinking_enabled"] = True
             updates["thinking_escalated"] = True
             cfg_tools = dict(config.get("configurable") or {})
@@ -1827,7 +1958,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         messages = list(state.get("messages") or [])
         last_human_idx = -1
         for i in range(len(messages) - 1, -1, -1):
-            if isinstance(messages[i], HumanMessage) and not (getattr(messages[i], "additional_kwargs", None) or {}).get("whitz_ephemeral_media"):
+            add_kw = getattr(messages[i], "additional_kwargs", None) or {}
+            if isinstance(messages[i], HumanMessage) and not add_kw.get("whitz_ephemeral_media") and not add_kw.get("whitz_kv_context_block"):
                 last_human_idx = i
                 break
         turn_msgs = messages[last_human_idx:] if last_human_idx >= 0 else messages[-4:]
@@ -1838,7 +1970,8 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         user_text = ""
         assistant_text = ""
         for m in turn_msgs:
-            if isinstance(m, HumanMessage) and not (getattr(m, "additional_kwargs", None) or {}).get("whitz_ephemeral_media"):
+            add_kw = getattr(m, "additional_kwargs", None) or {}
+            if isinstance(m, HumanMessage) and not add_kw.get("whitz_ephemeral_media") and not add_kw.get("whitz_kv_context_block"):
                 if isinstance(m.content, str):
                     user_text = m.content.strip()
                 elif isinstance(m.content, list):
@@ -1849,6 +1982,9 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
                         and b.get("type") in ("text", None)
                         and not str(b.get("text") or "").startswith("<attached_file ")
                     ).strip()
+                # Strip KV Cache wrapper tags (<context_update>, <sent_at>) before length/memory checks
+                user_text = re.sub(r"<context_update>[\s\S]*?</context_update>\s*", "", user_text).strip()
+                user_text = re.sub(r"<sent_at>[^<]*</sent_at>\s*", "", user_text).strip()
             elif isinstance(m, AIMessage):
                 txt = _extract_text(m.content).strip()
                 if txt:

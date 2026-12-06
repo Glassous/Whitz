@@ -756,8 +756,13 @@ onMounted(load);
                 </td>
                 <td class="px-4 py-2.5 text-right text-[12px] tabular-nums text-fg-muted">{{ fmt(m.runs) }}</td>
                 <td class="px-4 py-2.5 text-right text-[12px] tabular-nums text-fg-muted">
-                  {{ fmt(m.prompt_tokens) }}
-                  <span v-if="m.cached_tokens > 0" class="text-[11px] text-fg-faint">({{ fmt(m.cached_tokens) }})</span>
+                  <div>{{ fmt(m.prompt_tokens) }}</div>
+                  <div v-if="m.cached_tokens > 0" class="text-[11px] text-success">
+                    缓存 {{ fmt(m.cached_tokens) }} · {{ m.cache_hit_rate_pct ?? 0 }}%
+                    <span v-if="(m.cache_savings_usd ?? 0) > 0 || (m.cache_savings_cny ?? 0) > 0">
+                      (省 {{ m.currency === "CNY" ? `¥${(m.cache_savings_cny ?? 0).toFixed(4)}` : `$${(m.cache_savings_usd ?? 0).toFixed(4)}` }})
+                    </span>
+                  </div>
                 </td>
                 <td class="px-4 py-2.5 text-right text-[12px] tabular-nums text-fg-muted">{{ fmt(m.completion_tokens) }}</td>
                 <td class="px-4 py-2.5 text-right text-[12px] font-medium tabular-nums text-fg">{{ fmt(m.total_tokens) }}</td>
