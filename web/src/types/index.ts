@@ -478,6 +478,9 @@ export interface Message {
 
 export interface ConversationDetail extends Conversation {
   messages: Message[];
+  /** True when older messages exist beyond this page (paginated load). */
+  has_more_messages?: boolean;
+  next_before_id?: string | null;
 }
 
 export interface AgentStatus {

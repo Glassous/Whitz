@@ -169,9 +169,44 @@ async function scrollToLatestTurnTop() {
   }
 }
 
+const LOAD_OLDER_THRESHOLD_PX = 240;
+
+/** Load the next older page and keep the viewport anchored on what the user was reading. */
+async function loadOlderPreservingScroll() {
+  const el = container.value;
+  if (!el || !chat.hasMoreOlder || chat.loadingOlder) return;
+  const prevHeight = el.scrollHeight;
+  const prevTop = el.scrollTop;
+  const added = await chat.loadOlder();
+  if (!added) return;
+  await nextTick();
+  const cur = container.value;
+  if (cur) cur.scrollTop = prevTop + (cur.scrollHeight - prevHeight);
+  await nextTick();
+  void fillIfNotScrollable();
+}
+
+/** Short viewport (not scrollable yet) but older messages exist: keep loading. */
+async function fillIfNotScrollable() {
+  const el = container.value;
+  if (!el || !chat.hasMoreOlder || chat.loadingOlder) return;
+  if (el.scrollHeight <= el.clientHeight + LOAD_OLDER_THRESHOLD_PX) {
+    await loadOlderPreservingScroll();
+  }
+}
+
+function onContainerScroll() {
+  const el = container.value;
+  if (!el) return;
+  if (el.scrollTop < LOAD_OLDER_THRESHOLD_PX) void loadOlderPreservingScroll();
+}
+
 async function scrollToMessage(id: string) {
   smartScroll.disengage();
   turnRevealActive = false;
+  if (!props.messages.some((m) => m.id === id) && chat.hasMoreOlder) {
+    await chat.ensureMessageLoaded(id);
+  }
   await nextTick();
   const el = container.value;
   const idx = visibleMessages.value.findIndex((m) => m.id === id);
@@ -271,6 +306,7 @@ onMounted(async () => {
     await nextTick();
     smartScroll.jumpToBottom("instant");
   }
+  void fillIfNotScrollable();
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
       measureTurnSpacer();
@@ -305,6 +341,7 @@ defineExpose({
     tabindex="-1"
     class="custom-scrollbar relative h-full overflow-y-auto outline-none"
     @mouseup="onListMouseUp"
+    @scroll.passive="onContainerScroll"
   >
     <!-- Floating text-selection quote button -->
     <button
@@ -317,6 +354,17 @@ defineExpose({
       <span>+ 引用回复</span>
     </button>
     <div ref="wrapper" class="relative mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-[88px] sm:px-6">
+      <div v-if="chat.hasMoreOlder" class="flex justify-center">
+        <button
+          type="button"
+          class="focus-ring inline-flex items-center gap-2 rounded-full bg-surface/85 px-3 py-1 text-xs text-fg-faint transition-colors hover:bg-hover hover:text-fg"
+          :disabled="chat.loadingOlder"
+          @click="loadOlderPreservingScroll"
+        >
+          <span v-if="chat.loadingOlder" class="h-3 w-3 animate-spin rounded-full border-2 border-fg-faint/40 border-t-fg-faint" />
+          {{ chat.loadingOlder ? "正在加载更早的消息…" : "上滑或点击加载更早的消息" }}
+        </button>
+      </div>
       <div
         v-for="(m, idx) in visibleMessages"
         :key="chat.stableKeyOf(m.id)"

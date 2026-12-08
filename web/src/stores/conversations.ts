@@ -3,6 +3,13 @@ import { computed, ref } from "vue";
 import { api } from "../api/client";
 import type { Conversation, ConversationDetail } from "../types";
 
+/**
+ * Messages per page (initial load and each scroll-up load). Rows include tool/step
+ * messages (~4-6 per turn), so 60 rows ≈ 10-15 turns: enough to fill a tall screen
+ * and give scroll buffer, while keeping long scheduled-task chats light (server max 200).
+ */
+export const MESSAGE_PAGE_SIZE = 60;
+
 function timeMs(value: string | null | undefined): number {
   if (!value) return 0;
   const ms = new Date(value).getTime();
@@ -50,7 +57,7 @@ export const useConversationsStore = defineStore("conversations", () => {
   }
 
   async function openMain(): Promise<ConversationDetail> {
-    current.value = await api.get<ConversationDetail>("/conversations/main");
+    current.value = await api.get<ConversationDetail>(`/conversations/main?limit=${MESSAGE_PAGE_SIZE}`);
     return current.value;
   }
 
@@ -94,7 +101,9 @@ export const useConversationsStore = defineStore("conversations", () => {
   }
 
   async function open(id: string) {
-    current.value = await api.get<ConversationDetail>(`/conversations/${id}`);
+    current.value = await api.get<ConversationDetail>(
+      `/conversations/${id}?limit=${MESSAGE_PAGE_SIZE}`,
+    );
     return current.value;
   }
 

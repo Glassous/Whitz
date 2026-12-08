@@ -27,7 +27,7 @@ import type {
   UserReactionType,
   WorkspaceArtifactMeta,
 } from "../types";
-import { useConversationsStore } from "./conversations";
+import { MESSAGE_PAGE_SIZE, useConversationsStore } from "./conversations";
 import { useFilesStore } from "./files";
 import { useModelsStore } from "./models";
 
@@ -44,6 +44,8 @@ function apiErrorMessage(e: any, fallback: string): string {
 export const useChatStore = defineStore("chat", () => {
   const convId = ref<string | null>(null);
   const messages = ref<Message[]>([]);
+  const hasMoreOlder = ref(false);
+  const loadingOlder = ref(false);
   const streaming = ref(false);
   const waitingFirstByte = ref(false);
   const stopping = ref(false);
@@ -443,8 +445,21 @@ export const useChatStore = defineStore("chat", () => {
     deltaCoalescer.clear();
     controller?.abort();
     controller = null;
+    const sameConv = convId.value === detail.id;
+    let incoming = detail.messages.map((m) => ({ ...m }));
+    let hasMore = Boolean(detail.has_more_messages);
+    if (sameConv && hasMore && incoming.length) {
+      // Refresh of an already-open paginated conversation: keep older pages already loaded.
+      const idx = messages.value.findIndex((m) => m.id === incoming[0].id);
+      if (idx > 0) {
+        incoming = [...messages.value.slice(0, idx), ...incoming];
+        hasMore = hasMoreOlder.value;
+      }
+    }
     convId.value = detail.id;
-    messages.value = detail.messages.map((m) => ({ ...m }));
+    messages.value = incoming;
+    hasMoreOlder.value = hasMore;
+    loadingOlder.value = false;
     stableKeys.value = {};
     plan.value = detail.plan;
     const lastAssistant = detail.messages.findLast((m) => m.role === "assistant");
@@ -480,6 +495,43 @@ export const useChatStore = defineStore("chat", () => {
     void loadConversationPending(detail.id);
   }
 
+  /** Load the next page of older messages (scroll-up). Returns number of messages added. */
+  async function loadOlder(): Promise<number> {
+    const cid = convId.value;
+    const first = messages.value[0];
+    if (!cid || !first || !hasMoreOlder.value || loadingOlder.value) return 0;
+    loadingOlder.value = true;
+    try {
+      const page = await api.get<ConversationDetail>(
+        `/conversations/${cid}?before_id=${encodeURIComponent(first.id)}&limit=${MESSAGE_PAGE_SIZE}`,
+      );
+      if (convId.value !== cid) return 0;
+      const known = new Set(messages.value.map((m) => m.id));
+      const older = page.messages.filter((m) => !known.has(m.id)).map((m) => ({ ...m }));
+      messages.value = [...older, ...messages.value];
+      hasMoreOlder.value = Boolean(page.has_more_messages) && older.length > 0;
+      return older.length;
+    } catch {
+      return 0;
+    } finally {
+      if (convId.value === cid) loadingOlder.value = false;
+    }
+  }
+
+  /** Keep loading older pages until the message is present (for jump-to-message). */
+  async function ensureMessageLoaded(id: string, maxPages = 40): Promise<boolean> {
+    for (let i = 0; i < maxPages; i++) {
+      if (messages.value.some((m) => m.id === id)) return true;
+      if (!hasMoreOlder.value) return false;
+      if (loadingOlder.value) {
+        await new Promise((r) => setTimeout(r, 50));
+        continue;
+      }
+      if ((await loadOlder()) === 0 && !hasMoreOlder.value) break;
+    }
+    return messages.value.some((m) => m.id === id);
+  }
+
   function reset() {
     clearPendingPoll();
     deltaCoalescer.clear();
@@ -487,6 +539,8 @@ export const useChatStore = defineStore("chat", () => {
     controller = null;
     convId.value = null;
     messages.value = [];
+    hasMoreOlder.value = false;
+    loadingOlder.value = false;
     stableKeys.value = {};
     streaming.value = false;
     waitingFirstByte.value = false;
@@ -1188,7 +1242,12 @@ export const useChatStore = defineStore("chat", () => {
       try {
         const detail = await useConversationsStore().open(cid);
         if (convId.value === cid) {
-          const hasNewMsgs = detail.messages.length !== messages.value.length;
+          const curLast = messages.value[messages.value.length - 1];
+          const newLast = detail.messages[detail.messages.length - 1];
+          const hasNewMsgs =
+            curLast?.id !== newLast?.id ||
+            curLast?.status !== newLast?.status ||
+            (!detail.has_more_messages && detail.messages.length !== messages.value.length);
           const hasLiveRun = Boolean(detail.active_run_id && detail.active_run_status && ACTIVE_STATUS_SET.has(detail.active_run_status));
           if (hasNewMsgs || hasLiveRun) {
             loadFromConversation(detail);
@@ -1654,7 +1713,7 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   return {
-    convId, messages, stableKeys, stableKeyOf, latestTurnTriggerSeq, contextStateVersion,
+    convId, messages, hasMoreOlder, loadingOlder, loadOlder, ensureMessageLoaded, stableKeys, stableKeyOf, latestTurnTriggerSeq, contextStateVersion,
     streaming, waitingFirstByte, ragPrefetching, stopping, reconnecting, approvingChoice, submittingClarify,
     activeAssistantId, activeRunId, plan, reasoning, citations, ragScope, currentStep, runningTool,
     selectedTurnId, selectedTurn, assistantTurns, viewPlan, viewReasoning, viewCitations, viewStreaming, viewCurrentStep,

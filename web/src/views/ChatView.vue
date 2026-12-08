@@ -1135,16 +1135,7 @@ onBeforeUnmount(() => {
               <AppIcon name="external-link" class="h-3.5 w-3.5" :stroke-width="1.9" />
               <span class="hidden sm:inline">分享</span>
             </button>
-            <button
-              v-if="conversations.current?.id"
-              type="button"
-              class="focus-ring pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface/85 px-2.5 text-[12px] font-medium text-fg-muted backdrop-blur-sm transition-colors hover:bg-hover hover:text-fg"
-              title="查看对话上下文记忆与归档状态"
-              @click="contextStateOpen = true"
-            >
-              <AppIcon name="database" class="h-3.5 w-3.5" :stroke-width="1.9" />
-              <span class="hidden sm:inline">上下文</span>
-            </button>
+            <!-- 「上下文」按钮已隐藏（ContextStateModal 仍保留，可随时恢复） -->
           </div>
         </div>
 
@@ -1531,7 +1522,6 @@ onBeforeUnmount(() => {
       :conversation-id="shareTargetConv?.id ?? ''"
       :conversation-title="shareTargetConv?.kind === 'main' ? assistantName : (shareTargetConv?.title ?? '分享的对话')"
       :is-main="shareTargetConv?.kind === 'main'"
-      :messages="shareTargetConv?.id === conversations.current?.id ? chat.messages : []"
       @close="shareModalOpen = false"
     />
   </div>
