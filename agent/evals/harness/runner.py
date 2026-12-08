@@ -26,7 +26,7 @@ _GATED_METRICS: dict[str, tuple[str, ...]] = {
     "rag": ("recall_at_3", "recall_at_5", "mrr_at_5", "ndcg_at_5"),
     "guardrails": ("attack_tpr", "benign_fpr", "tool_safety_accuracy", "pii_f1"),
     "cache": ("positive_hit_rate", "false_hit_rate", "tenant_isolation_rate", "bypass_accuracy", "invalidation_ok"),
-    "agent_core": ("routing_accuracy", "topology_valid"),
+    "agent_core": ("routing_accuracy", "topology_valid", "runtime_loop_pass_rate"),
 }
 
 

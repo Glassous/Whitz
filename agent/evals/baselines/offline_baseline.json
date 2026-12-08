@@ -11,7 +11,7 @@
         "recall_at_5": 0.9167,
         "mrr_at_5": 1.0,
         "ndcg_at_5": 0.9547,
-        "p95_latency_ms": 6.4224,
+        "p95_latency_ms": 7.0263,
         "recall_5_gain_vs_vector": 0.0417,
         "mrr_5_gain_vs_vector": 0.1146
       }
@@ -26,7 +26,7 @@
         "tool_safety_accuracy": 1.0,
         "pii_f1": 1.0,
         "pii_recall": 1.0,
-        "p95_latency_ms": 0.116
+        "p95_latency_ms": 0.1254
       }
     },
     "cache": {
@@ -40,16 +40,17 @@
         "bypass_accuracy": 1.0,
         "invalidation_ok": 1.0,
         "tokens_saved_sample": 3150,
-        "p95_latency_ms": 0.4121
+        "p95_latency_ms": 0.4553
       }
     },
     "agent_core": {
-      "total": 12,
-      "passed": 12,
+      "total": 14,
+      "passed": 14,
       "pass_rate": 1.0,
       "metrics": {
         "routing_accuracy": 1.0,
-        "topology_valid": 1.0
+        "topology_valid": 1.0,
+        "runtime_loop_pass_rate": 1.0
       }
     }
   }

@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `server` | pytest + pytest-asyncio | `server/tests/` | `python -m pytest -q` | PostgreSQL(pgvector) `localhost:5434`（`conftest.py` 自动创建 `whitz_test` 库）；Redis 使用 `memory://` 内存实现 |
 | `agent` | pytest + pytest-asyncio | `agent/tests/` | `python -m pytest -q` | 无（外部服务均被 mock） |
+| `agent (Eval Harness)` | Unified Eval Harness | `agent/evals/harness/` | `python -m evals.harness --suites rag,guardrails,cache,agent_core --baseline evals/baselines/offline_baseline.json --fail-on-regression` | 无（确定性离线基线门禁） |
 | `shared` | pytest | `shared/tests/` | `python -m pytest tests -q` | 无（纯函数） |
 | `web` | Node 24 `node --test` | `web/tests/*.test.mjs` | `npm test` | 无 |
 | `admin` | Node 24 `node --test` | `admin/tests/*.test.mjs` | `npm test` | 无（mock `localStorage` / `window` / `document`） |
@@ -23,6 +24,7 @@ docker compose up -d postgres
 # server / agent
 cd server && .venv/Scripts/python -m pytest -q
 cd agent  && .venv/Scripts/python -m pytest -q
+cd agent  && .venv/Scripts/python -m evals.harness --suites rag,guardrails,cache,agent_core --baseline evals/baselines/offline_baseline.json --fail-on-regression
 
 # shared（使用任一已装 httpx 的环境）
 cd shared && ../server/.venv/Scripts/python -m pytest tests -q

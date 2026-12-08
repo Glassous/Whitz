@@ -213,7 +213,7 @@ async def test_dynamic_hitl_gate_for_external_mcp_tool():
             return AIMessage(content="ok")
 
     class _FakeRouter:
-        async def resolve_thinking_decision(self, route, msgs):
+        async def resolve_thinking_decision(self, route, msgs, **kwargs):
             return False, "default", "mock"
 
         async def select_candidates(self, route, msgs, task_hint=None):

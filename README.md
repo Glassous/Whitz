@@ -29,7 +29,7 @@ flowchart LR
 | 模块 | 技术栈 | 职责说明 | 文档 |
 | --- | --- | --- | --- |
 | `server/` | Python 3.12, FastAPI, SQLAlchemy, Alembic | 多租户后端控制面：认证鉴权、对话监督、文件/COS、记忆、定时任务、MCP、管理后台接口 | [server/README.md](server/README.md) |
-| `agent/` | Python 3.12, LangGraph, ARQ, FastAPI | 独立多智能体运行时：图编排、工具沙箱、MCP 客户端、混合 RAG 与后台 Worker | [agent/README.md](agent/README.md) |
+| `agent/` | Python 3.12, LangGraph, ARQ, FastAPI | 原生 Agent Harness 与 Eval Harness：图编排、KV/语义缓存、安全护栏、工具沙箱、混合 RAG 与 CI 回归门禁 | [agent/README.md](agent/README.md) |
 | `shared/` | Python 3.12 (`whitz_rag`) | 共享 RAG 检索包：双驱动 `DbAdapter`、CJK Bigram 分词、RRF 融合与 MMR 去重 | [shared/README.md](shared/README.md) |
 | `web/` | Vue 3, TypeScript, Vite, Pinia, Tailwind v4 | 主站 Web 应用：SSE 流式对话、文件工作区、记忆管理、动态帖、定时任务 | [web/README.md](web/README.md) |
 | `admin/` | Vue 3, TypeScript, Vite, Pinia, Tailwind v4 | 运营与运维管理后台：总览监控、用户与邀请码、审计日志、量化与运维面板 | [admin/README.md](admin/README.md) |

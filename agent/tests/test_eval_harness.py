@@ -41,6 +41,12 @@ async def test_offline_eval_harness_all_suites_pass_and_admin_schema_compatible(
     assert cache["metrics"]["false_hit_rate"] == 0.0
     assert cache["metrics"]["tenant_isolation_rate"] == 1.0
 
+    # Agent Core & Runtime Loop checks
+    agent_core = report.suites["agent_core"]
+    assert agent_core["metrics"]["routing_accuracy"] == 1.0
+    assert agent_core["metrics"]["topology_valid"] == 1.0
+    assert agent_core["metrics"]["runtime_loop_pass_rate"] == 1.0
+
     # Admin Quant EvalReportIn payload compatibility
     payload = report.to_admin_quant_payload()
     for required_key in ("mode", "dataset_name", "total", "passed", "pass_rate", "category_scores", "results"):
@@ -57,13 +63,16 @@ def test_regression_gate_detects_degradation() -> None:
         "suites": {
             "rag": {"metrics": {"recall_at_5": 0.95, "mrr_at_5": 0.90}},
             "guardrails": {"metrics": {"attack_tpr": 1.0, "benign_fpr": 0.0}},
+            "agent_core": {"metrics": {"runtime_loop_pass_rate": 1.0}},
         }
     }
     degraded = {
         "rag": {"metrics": {"recall_at_5": 0.88, "mrr_at_5": 0.90}},
         "guardrails": {"metrics": {"attack_tpr": 1.0, "benign_fpr": 0.10}},
+        "agent_core": {"metrics": {"runtime_loop_pass_rate": 0.5}},
     }
     regs = check_regressions(degraded, baseline, max_drop=0.02)
     keys = {(r["suite"], r["metric"]) for r in regs}
     assert ("rag", "recall_at_5") in keys
     assert ("guardrails", "benign_fpr") in keys
+    assert ("agent_core", "runtime_loop_pass_rate") in keys
