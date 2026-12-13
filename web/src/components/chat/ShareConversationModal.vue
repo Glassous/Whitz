@@ -62,8 +62,8 @@ const riskResult = ref<ShareSensitiveCheckResult | null>(null);
 const EXPIRY_OPTIONS: { label: string; value: number | null }[] = [
   { label: "永久", value: null },
   { label: "24 小时", value: 24 },
-  { label: "7 �?, value: 168 },
-  { label: "30 �?, value: 720 },
+  { label: "7 天", value: 168 },
+  { label: "30 天", value: 720 },
 ];
 
 watch(
@@ -76,7 +76,7 @@ watch(
     selectedIds.value = [];
     query.value = "";
     lastToggledId = null;
-    title.value = props.conversationTitle || "分享的对�?;
+    title.value = props.conversationTitle || "分享的对话";
     void fetchExistingShares();
     if (props.conversationId) {
       loadingMessages.value = true;
@@ -173,8 +173,8 @@ async function submitShare(bypassSensitiveCheck = false) {
   error.value = null;
   if (!selectedIds.value.length) {
     error.value = props.isMain
-      ? "主聊天仅支持手动勾选指定消息分享，请至少勾选一条消�?
-      : "请至少勾选一条消�?;
+      ? "主聊天仅支持手动勾选指定消息分享，请至少勾选一条消息"
+      : "请至少勾选一条消息";
     return;
   }
 
@@ -194,7 +194,7 @@ async function submitShare(bypassSensitiveCheck = false) {
         return;
       }
     } catch (e: any) {
-      error.value = e?.detail ?? e?.message ?? "敏感信息检测失�?;
+      error.value = e?.detail ?? e?.message ?? "敏感信息检测失败";
       return;
     } finally {
       checkingSensitive.value = false;
@@ -258,11 +258,11 @@ async function revokeShare(shareId: string) {
               type="text"
               maxlength="200"
               class="w-full rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
-              placeholder="输入分享页标�?
+              placeholder="输入分享页标题"
             />
           </div>
           <div>
-            <label class="mb-1.5 block text-xs font-medium text-fg-muted">有效�?/label>
+            <label class="mb-1.5 block text-xs font-medium text-fg-muted">有效期</label>
             <div class="grid grid-cols-4 gap-1 rounded-xl bg-surface-2 p-1 lg:grid-cols-2">
               <button
                 v-for="opt in EXPIRY_OPTIONS"
@@ -287,7 +287,7 @@ async function revokeShare(shareId: string) {
             <input v-model="includeReasoning" type="checkbox" class="mt-0.5 rounded border-border" />
             <span>
               <span class="block font-medium text-fg">包含思考与工具过程</span>
-              <span class="text-[11px] text-fg-faint">默认只分享对话正�?/span>
+              <span class="text-[11px] text-fg-faint">默认只分享对话正文</span>
             </span>
           </label>
         </section>
@@ -296,7 +296,7 @@ async function revokeShare(shareId: string) {
           <p class="mb-2 text-xs font-medium text-fg-muted">已创建的分享链接</p>
           <div v-if="loadingShares" class="flex items-center gap-1.5 text-xs text-fg-faint">
             <Spinner :size="13" />
-            <span>加载中�?/span>
+            <span>加载中…</span>
           </div>
           <div v-else class="space-y-1.5">
             <div
@@ -309,7 +309,8 @@ async function revokeShare(shareId: string) {
                 <BaseBadge v-if="s.is_revoked" tone="gray">已撤销</BaseBadge>
               </div>
               <p class="mt-0.5 text-[11px] text-fg-faint">
-                {{ s.message_count }} 条消�?· 浏览 {{ s.view_count }} �?              </p>
+                {{ s.message_count }} 条消息 · 浏览 {{ s.view_count }} 次
+              </p>
               <div v-if="!s.is_revoked" class="mt-1.5 flex items-center gap-1.5">
                 <button
                   type="button"
@@ -320,7 +321,7 @@ async function revokeShare(shareId: string) {
                     :name="copiedToken === s.token ? 'check' : 'copy'"
                     class="mr-0.5 inline h-3 w-3"
                   />
-                  {{ copiedToken === s.token ? "已复�? : "复制链接" }}
+                  {{ copiedToken === s.token ? "已复制" : "复制链接" }}
                 </button>
                 <button
                   type="button"
@@ -341,12 +342,13 @@ async function revokeShare(shareId: string) {
           <span class="text-xs font-medium text-fg">
             选择要分享的消息
             <span class="ml-1 rounded-full bg-accent-weak px-2 py-0.5 text-[11px] text-accent">
-              已�?{{ selectedIds.length }} / {{ selectableMessages.length }}
+              已选 {{ selectedIds.length }} / {{ selectableMessages.length }}
             </span>
           </span>
           <div class="flex items-center gap-3 text-xs">
             <button v-if="!isMain" type="button" class="text-accent hover:underline" @click="selectAllSide">
-              全�?            </button>
+              全选
+            </button>
             <button
               v-if="query.trim() && filteredMessages.length"
               type="button"
@@ -363,25 +365,25 @@ async function revokeShare(shareId: string) {
           <input
             v-model="query"
             type="search"
-            placeholder="搜索消息内容�?
+            placeholder="搜索消息内容…"
             class="w-full rounded-xl border border-border bg-surface-2 py-2 pl-3 pr-3 text-xs text-fg focus:border-accent focus:outline-none"
           />
         </div>
-        <p v-if="isMain" class="mb-2 text-[11px] text-fg-faint">主聊天不支持全选，请手动勾选；按住 Shift 可连选一段�?/p>
-        <p v-else class="mb-2 text-[11px] text-fg-faint">点击勾选消息；按住 Shift 点击可连选一段�?/p>
+        <p v-if="isMain" class="mb-2 text-[11px] text-fg-faint">主聊天不支持全选，请手动勾选；按住 Shift 可连选一段。</p>
+        <p v-else class="mb-2 text-[11px] text-fg-faint">点击勾选消息；按住 Shift 点击可连选一段。</p>
 
         <div
           class="custom-scrollbar min-h-[16rem] flex-1 space-y-1.5 overflow-y-auto rounded-2xl border border-border bg-surface-2/50 p-2"
         >
           <div v-if="loadingMessages" class="flex items-center justify-center gap-2 py-12 text-xs text-fg-faint">
             <Spinner :size="14" />
-            <span>正在加载完整对话�?/span>
+            <span>正在加载完整对话…</span>
           </div>
           <p
             v-else-if="!filteredMessages.length"
             class="py-12 text-center text-xs text-fg-faint"
           >
-            {{ query.trim() ? "没有匹配的消�? : "当前没有可分享的已完成消�? }}
+            {{ query.trim() ? "没有匹配的消息" : "当前没有可分享的已完成消息" }}
           </p>
           <label
             v-for="m in filteredMessages"
@@ -425,8 +427,9 @@ async function revokeShare(shareId: string) {
     >
       <div class="flex items-center justify-between gap-2">
         <span class="font-semibold text-amber-700 dark:text-amber-300">
-          AI 敏感信息检测提示（风险等级：{{ riskResult.risk_level }}�?        </span>
-        <span class="text-[11px] text-fg-faint">消�?{{ riskResult.billed_tokens }} Tokens</span>
+          AI 敏感信息检测提示（风险等级：{{ riskResult.risk_level }}）
+        </span>
+        <span class="text-[11px] text-fg-faint">消耗 {{ riskResult.billed_tokens }} Tokens</span>
       </div>
       <p class="text-fg-muted">{{ riskResult.summary }}</p>
       <ul class="custom-scrollbar max-h-32 space-y-1 overflow-y-auto">
@@ -436,13 +439,14 @@ async function revokeShare(shareId: string) {
           class="rounded-lg bg-surface/80 px-2.5 py-1.5"
         >
           <span class="font-medium text-fg">[{{ f.category }}]</span>
-          <span v-if="f.excerpt" class="ml-1 font-mono text-[11px] text-fg-muted">“{{ f.excerpt }}�?/span>
+          <span v-if="f.excerpt" class="ml-1 font-mono text-[11px] text-fg-muted">“{{ f.excerpt }}”</span>
           <p class="mt-0.5 text-[11px] text-fg-muted">{{ f.reason }}</p>
         </li>
       </ul>
       <div class="flex justify-end gap-2 pt-1">
         <BaseButton variant="soft" size="sm" rounded="full" @click="riskResult = null">
-          返回调整勾�?        </BaseButton>
+          返回调整勾选
+        </BaseButton>
         <BaseButton
           variant="primary"
           size="sm"
@@ -459,7 +463,7 @@ async function revokeShare(shareId: string) {
 
     <template #footer>
       <span class="mr-auto self-center text-xs text-fg-faint">
-        将分�?{{ selectedIds.length }} 条消�?· {{ EXPIRY_OPTIONS.find((o) => o.value === expiresInHours)?.label }}有效
+        将分享 {{ selectedIds.length }} 条消息 · {{ EXPIRY_OPTIONS.find((o) => o.value === expiresInHours)?.label }}有效
       </span>
       <BaseButton variant="soft" rounded="full" @click="emit('close')">关闭</BaseButton>
       <BaseButton
@@ -470,7 +474,7 @@ async function revokeShare(shareId: string) {
         :disabled="loadingMessages"
         @click="submitShare(false)"
       >
-        {{ checkingSensitive ? "正在检测敏感信息�? : "生成并复制分享链�? }}
+        {{ checkingSensitive ? "正在检测敏感信息…" : "生成并复制分享链接" }}
       </BaseButton>
     </template>
   </BaseModal>

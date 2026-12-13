@@ -509,8 +509,8 @@ async def test_regenerate_and_edit_truncate_preserve_credits_and_rotate_thread(
     assert run_calls[0]["thread_id"] != orig_thread
     assert run_calls[0]["input_text"] == "第二问"
     assert run_calls[0]["conversation_history"] == [
-        {"role": "user", "content": "第一问"},
-        {"role": "assistant", "content": "第一答"},
+        {"role": "user", "content": "第一问", "sent_at": t0.isoformat()},
+        {"role": "assistant", "content": "第一答", "sent_at": (t0 + timedelta(seconds=1)).isoformat()},
     ]
 
     detail1 = (await client.get(f"/api/conversations/{conv_id}", headers=headers)).json()
