@@ -18,7 +18,12 @@ from langchain_core.tools import BaseTool
 from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from pydantic import BaseModel, Field
 
+from app.cache.context_assembler import (
+    DEFAULT_CONTEXT_ASSEMBLER,
+    estimate_message_tokens as _estimate_message_tokens,
+)
 from app.cache.kv_prefix import (
     MISSING_SECTION_SEMANTICS_RULE,
     ContextSnapshot,
@@ -29,6 +34,7 @@ from app.cache.kv_prefix import (
 from app.core.config import get_settings
 from app.core.metrics import AGENT_KV_CACHE_PREFIX_BREAKS_TOTAL
 from app.core.models import ModelRouter
+from app.core.structured_output import invoke_structured
 from app.core.multimodal import (
     build_ephemeral_image_observation,
     downgrade_messages_native_pdf_to_text,
@@ -48,12 +54,15 @@ from app.graph.subgraphs import (
 )
 from app.graph.topology import GRAPH_NODES
 from app.rag.citations import CitationRegistry, emit_rag_context_event
+from app.rag.fallback import evaluate_rag_fallback, format_low_confidence_notice
 from app.rag.query_rewriter import build_query_plan
 from app.tools.builtin_tools import (
     HITL_TOOL_NAMES,
     SUBAGENT_TOOL_NAMES,
     get_builtin_tools,
 )
+from app.tools.catalog import DEFAULT_TOOL_CATALOG, ToolResult
+from app.tools.hooks import DEFAULT_TOOL_HOOK_PIPELINE, ToolHookContext
 from app.tools.sandbox import DisabledSandboxExecutor
 from whitz_rag.types import RagScope
 
@@ -217,34 +226,24 @@ def format_current_time(tz_name: str | None = None) -> str:
     return f"{now.strftime('%Y-%m-%d %H:%M')}（{weekday}，{cleaned}）"
 
 
-_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+class MemoryExtractionOutput(BaseModel):
+    """Structured schema for turn-end long-term memory extraction."""
+
+    should_save: bool = False
+    target: str = "memory"
+    collection_name: str | None = None
+    title: str = ""
+    tags: list[str] = Field(default_factory=list)
+    is_core: bool = False
+    content: str = ""
 
 
-def _estimate_message_tokens(msg: BaseMessage) -> int:
-    content = getattr(msg, "content", "")
-    media_tokens = 0
-    if isinstance(content, list):
-        text_parts: list[str] = []
-        for b in content:
-            if isinstance(b, dict):
-                btype = str(b.get("type") or "")
-                if btype in ("image_url", "image"):
-                    media_tokens += 1000
-                elif btype == "file":
-                    media_tokens += 2500
-                else:
-                    text_parts.append(str(b.get("text") or b.get("thinking") or ""))
-            else:
-                text_parts.append(str(b))
-        text = " ".join(text_parts)
-    else:
-        text = str(content or "")
-    cjk = len(_CJK_RE.findall(text))
-    other = len(text) - cjk
-    tc_overhead = 0
-    if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-        tc_overhead = len(json.dumps(msg.tool_calls, ensure_ascii=False, default=str)) // 3
-    return max(4, int(math.ceil(cjk * 0.72 + other * 0.28)) + tc_overhead + media_tokens + 6)
+class MemoryConsolidationOutput(BaseModel):
+    """Structured schema for semantic memory conflict consolidation."""
+
+    decision: str = "add"
+    replace_index: int = 1
+    content: str = ""
 
 
 def _base_agent_prompt(assistant_name: str = "Whitz", *, is_main_chat: bool = False) -> str:
@@ -306,125 +305,13 @@ def _prepare_llm_messages(
     max_verbatim_messages: int | None = None,
 ) -> list[BaseMessage]:
     """Keep fresh system context at index 0, fold stale tool outputs, and enforce a safe token budget."""
-    sys_msg: SystemMessage | None = None
-    kv_init_msg: BaseMessage | None = None
-    non_sys: list[BaseMessage] = []
-    for m in messages:
-        if isinstance(m, SystemMessage):
-            if getattr(m, "id", None) == SYSTEM_CONTEXT_MSG_ID or sys_msg is None:
-                sys_msg = m
-        elif getattr(m, "id", None) == KV_INIT_CONTEXT_MSG_ID:
-            kv_init_msg = m
-        else:
-            non_sys.append(m)
-
-    # Fold oversized ToolMessages older than the most recent few messages
-    cutoff = max(0, len(non_sys) - recent_keep)
-    folded_non_sys: list[BaseMessage] = []
-    for idx, m in enumerate(non_sys):
-        if idx < cutoff and isinstance(m, ToolMessage) and isinstance(m.content, str) and len(m.content) > old_tool_char_limit:
-            folded = m.content[:old_tool_char_limit] + f"\n... [历史工具输出已折叠，原长 {len(m.content)} 字符]"
-            folded_non_sys.append(
-                ToolMessage(
-                    content=folded,
-                    tool_call_id=m.tool_call_id,
-                    name=m.name,
-                    status=getattr(m, "status", "success"),
-                    id=m.id,
-                )
-            )
-        else:
-            folded_non_sys.append(m)
-
-    # Group into turn-aligned blocks starting at genuine user HumanMessages (keeping ephemeral visual observations
-    # attached to the same turn so tool_call/ToolMessage/visual-observation sequences never split!)
-    turns: list[list[BaseMessage]] = []
-    for m in folded_non_sys:
-        add_kw = getattr(m, "additional_kwargs", None) or {}
-        is_ephemeral = isinstance(m, HumanMessage) and bool(
-            add_kw.get("whitz_ephemeral_media") or add_kw.get("whitz_kv_context_block")
-        )
-        if (isinstance(m, HumanMessage) and not is_ephemeral) or not turns:
-            turns.append([m])
-        else:
-            turns[-1].append(m)
-
-    # Fold heavy multimodal / oversized inline document blocks in OLDER turns (keep latest turn intact,
-    # except fold older ephemeral visual observations if > 2 images were loaded within the same turn).
-    for turn_idx in range(max(0, len(turns) - 1)):
-        turns[turn_idx] = [
-            fold_multimodal_message_for_history(m) if isinstance(m, HumanMessage) else m
-            for m in turns[turn_idx]
-        ]
-    if turns:
-        latest = turns[-1]
-        ephemeral_indices = [
-            i
-            for i, m in enumerate(latest)
-            if isinstance(m, HumanMessage) and bool((getattr(m, "additional_kwargs", None) or {}).get("whitz_ephemeral_media"))
-        ]
-        if len(ephemeral_indices) > 2:
-            to_fold = set(ephemeral_indices[:-2])
-            turns[-1] = [
-                fold_multimodal_message_for_history(m) if (i in to_fold and isinstance(m, HumanMessage)) else m
-                for i, m in enumerate(latest)
-            ]
-
-    # Keep turns from newest backwards under max_verbatim_messages and max_prompt_tokens
-    sys_tokens = _estimate_message_tokens(sys_msg) if sys_msg is not None else 0
-    budget = max(2000, int(max_prompt_tokens) - sys_tokens) if max_prompt_tokens else None
-    msg_cap = max(2, int(max_verbatim_messages)) if max_verbatim_messages else None
-
-    kept_turns: list[list[BaseMessage]] = []
-    used_tokens = 0
-    used_msgs = 0
-
-    for idx in range(len(turns) - 1, -1, -1):
-        turn = turns[idx]
-        is_latest_turn = idx == len(turns) - 1
-        # Guard against multi-step single-turn context overflow by aggressively folding older ToolMessages
-        if is_latest_turn and budget is not None:
-            turn_tokens = sum(_estimate_message_tokens(m) for m in turn)
-            if turn_tokens > budget and len(turn) > 4:
-                compact_turn: list[BaseMessage] = []
-                tail_keep = max(0, len(turn) - 4)
-                for m_i, m in enumerate(turn):
-                    if m_i < tail_keep and isinstance(m, ToolMessage) and isinstance(m.content, str) and len(m.content) > 400:
-                        compact_turn.append(
-                            ToolMessage(
-                                content=m.content[:400] + f"\n... [同轮较早工具结果已压缩，原长 {len(m.content)} 字符]",
-                                tool_call_id=m.tool_call_id,
-                                name=m.name,
-                                status=getattr(m, "status", "success"),
-                                id=m.id,
-                            )
-                        )
-                    else:
-                        compact_turn.append(m)
-                turn = compact_turn
-        turn_tokens = sum(_estimate_message_tokens(m) for m in turn)
-        if not is_latest_turn:
-            if msg_cap is not None and used_msgs + len(turn) > msg_cap:
-                break
-            if budget is not None and used_tokens + turn_tokens > budget:
-                break
-        kept_turns.append(turn)
-        used_tokens += turn_tokens
-        used_msgs += len(turn)
-
-    kept_turns.reverse()
-    windowed: list[BaseMessage] = [m for turn in kept_turns for m in turn]
-
-    # Guard against leading orphaned ToolMessages if input history didn't begin with HumanMessage
-    while windowed and isinstance(windowed[0], ToolMessage):
-        windowed.pop(0)
-
-    prepared: list[BaseMessage] = []
-    if sys_msg is not None:
-        prepared.append(sys_msg)
-    if kv_init_msg is not None:
-        prepared.append(kv_init_msg)
-    prepared.extend(windowed)
+    prepared, _report = DEFAULT_CONTEXT_ASSEMBLER.assemble(
+        messages,
+        recent_keep=recent_keep,
+        old_tool_char_limit=old_tool_char_limit,
+        max_prompt_tokens=max_prompt_tokens,
+        max_verbatim_messages=max_verbatim_messages,
+    )
     return prepared
 
 
@@ -918,10 +805,17 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             reg.register(kept)
 
         evidence_dicts = [it.to_dict() for it in kept]
+        fallback_decision = evaluate_rag_fallback(
+            raw_items=items,
+            kept_items=kept,
+            rag_scope_mode=rag_scope.mode,
+            indexing_files=diag.indexing_files,
+        )
         diag_dict = diag.to_dict()
         diag_dict["used_llm_rewrite"] = plan.used_llm_rewrite
+        diag_dict["fallback"] = fallback_decision.model_dump()
 
-        if kept or diag.indexing_files:
+        if kept or diag.indexing_files or fallback_decision.triggered:
             emit_rag_context_event(
                 stage="prefetch",
                 citations=reg.all_citations(),
@@ -933,19 +827,22 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             indexing_files=diag.indexing_files,
             max_tokens=settings.rag_prefetch_max_tokens,
         )
+        fallback_notice = format_low_confidence_notice(fallback_decision) if not block else ""
         updates: dict[str, Any] = {
             "rag_evidence": evidence_dicts,
             "rag_diagnostics": diag_dict,
             "citations": reg.all_citations(),
         }
-        if block:
+        if block or fallback_notice:
+            tag_name = "rag_prefetch" if block else "rag_low_confidence"
+            payload_text = block or fallback_notice
             if settings.kv_cache_enabled:
-                # Append prefetched evidence at the tail (Layer 7) so Layers 1-6 remain byte-identical!
+                # Append prefetched evidence / fallback notice at the tail (Layer 7) so Layers 1-6 remain byte-identical!
                 run_id = str(state.get("run_id") or cfg.get("run_id") or "turn")
                 updates["messages"] = [
                     HumanMessage(
                         id=f"whitz-rag-prefetch-{run_id}",
-                        content=f"<rag_prefetch>\n{block}\n</rag_prefetch>",
+                        content=f"<{tag_name}>\n{payload_text}\n</{tag_name}>",
                         additional_kwargs={"whitz_kv_context_block": True},
                     )
                 ]
@@ -957,7 +854,7 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
                 if existing_sys is not None and isinstance(existing_sys.content, str):
                     updated_sys = SystemMessage(
                         id=SYSTEM_CONTEXT_MSG_ID,
-                        content=f"{existing_sys.content}\n\n{block}",
+                        content=f"{existing_sys.content}\n\n{payload_text}",
                     )
                     updates["messages"] = [updated_sys]
         return updates
@@ -1155,20 +1052,9 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
         name = str(tc.get("name") or "")
         call_id = str(tc.get("id") or name)
         args = dict(tc.get("args") or {})
-        if conv_id and name in (
-            "list_workspace_files",
-            "inspect_workspace_file",
-            "read_workspace_file",
-            "search_workspace_files",
-            "write_workspace_file",
-            "edit_workspace_file",
-            "create_scheduled_task",
-            "update_scheduled_task",
-            "delete_scheduled_task",
-        ):
-            args.setdefault("conversation_id", conv_id)
-
         tool_obj = tool_map.get(name)
+        spec = DEFAULT_TOOL_CATALOG.resolve(name, tool_obj)
+
         if tool_obj is None:
             return (
                 ToolMessage(
@@ -1183,42 +1069,33 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
                 None,
             )
 
-        # Tool-stage security guardrail (SSRF & sensitive path protection)
-        cfg_tool = dict(config.get("configurable") or {})
-        g_engine = cfg_tool.get("guardrail_engine")
-        if g_engine is not None and hasattr(g_engine, "inspect_tool_call"):
-            t_dec = g_engine.inspect_tool_call(name, args)
-            if not t_dec.allowed:
-                try:
-                    from app.core.metrics import AGENT_GUARDRAIL_TRIGGERS_TOTAL
+        hook_ctx = ToolHookContext(
+            tool_name=name,
+            call_id=call_id,
+            args=args,
+            spec=spec,
+            config=config,
+            conversation_id=conv_id,
+            tool_obj=tool_obj,
+        )
+        blocked_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_before(hook_ctx)
+        if blocked_res is not None:
+            return (
+                ToolMessage(
+                    tool_call_id=call_id,
+                    name=name,
+                    content=blocked_res.to_tool_message_content(),
+                    status="error",
+                ),
+                None,
+                False,
+                True,
+                None,
+            )
 
-                    cat = t_dec.matches[0].category if t_dec.matches else "tool_policy"
-                    AGENT_GUARDRAIL_TRIGGERS_TOTAL.labels(stage="tool", action=t_dec.action, category=cat).inc()
-                except Exception:
-                    pass
-                try:
-                    from langgraph.config import get_stream_writer
-
-                    get_stream_writer()({"type": "guardrail.event", **t_dec.to_event_payload(), "tool": name})
-                except Exception:
-                    pass
-                return (
-                    ToolMessage(
-                        tool_call_id=call_id,
-                        name=name,
-                        content=json.dumps(
-                            {"error": t_dec.reason or f"工具 {name} 参数触发安全护栏拦截", "guardrail": t_dec.to_event_payload()},
-                            ensure_ascii=False,
-                        ),
-                        status="error",
-                    ),
-                    None,
-                    False,
-                    True,
-                    None,
-                )
+        t0 = asyncio.get_running_loop().time()
         try:
-            res = await tool_obj.ainvoke(args, config=config)
+            res = await tool_obj.ainvoke(hook_ctx.args, config=config)
 
             # Unwrap structured image observation returned by read_workspace_file so we NEVER dump base64 into ToolMessage!
             visual_payload = try_extract_visual_tool_payload(res) if name == "read_workspace_file" else None
@@ -1278,58 +1155,89 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
                     if img_url
                     else None
                 )
+                dur_ms = round((asyncio.get_running_loop().time() - t0) * 1000.0, 1)
+                tool_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_after(
+                    hook_ctx,
+                    ToolResult(
+                        ok=bool(img_url),
+                        tool=name,
+                        domain=spec.domain,
+                        risk_level=spec.risk_level,
+                        trust_level=spec.trust_level,
+                        content=compact_tool_json,
+                        error=None if img_url else "visual_unavailable",
+                        duration_ms=dur_ms,
+                    ),
+                )
                 return (
-                    ToolMessage(tool_call_id=call_id, name=name, content=compact_tool_json),
+                    ToolMessage(tool_call_id=call_id, name=name, content=tool_res.to_tool_message_content()),
                     None,
                     False,
-                    not bool(img_url),
+                    not tool_res.ok,
                     visual_obs,
                 )
 
             content_str = unwrap_mcp_text_result(res)
-            tool_meta = getattr(tool_obj, "metadata", None) or {}
-            if (
-                tool_meta.get("whitz_external_mcp")
-                and g_engine is not None
-                and hasattr(g_engine, "inspect_tool_output")
-            ):
-                out_dec = g_engine.inspect_tool_output(name, content_str)
-                if out_dec.matches:
-                    try:
-                        from langgraph.config import get_stream_writer
-
-                        get_stream_writer()({"type": "guardrail.event", **out_dec.to_event_payload(), "tool": name})
-                    except Exception:
-                        pass
-                content_str = out_dec.sanitized_text or content_str
-            plan_update = None
-            if name == "todo_list":
-                try:
-                    parsed = json.loads(content_str)
-                    if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
-                        plan_update = {"items": parsed["items"]}
-                except (json.JSONDecodeError, ValueError):
-                    pass
+            dur_ms = round((asyncio.get_running_loop().time() - t0) * 1000.0, 1)
             had_err = False
+            err_text: str | None = None
             try:
                 parsed_res = json.loads(content_str)
                 if isinstance(parsed_res, dict) and parsed_res.get("error"):
                     had_err = True
+                    err_text = str(parsed_res.get("error"))
             except (json.JSONDecodeError, ValueError):
                 pass
+            tool_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_after(
+                hook_ctx,
+                ToolResult(
+                    ok=not had_err,
+                    tool=name,
+                    domain=spec.domain,
+                    risk_level=spec.risk_level,
+                    trust_level=spec.trust_level,
+                    content=content_str,
+                    error=err_text,
+                    duration_ms=dur_ms,
+                ),
+            )
+            final_content = tool_res.to_tool_message_content()
+            plan_update = None
+            if name == "todo_list":
+                try:
+                    parsed = json.loads(final_content)
+                    if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+                        plan_update = {"items": parsed["items"]}
+                except (json.JSONDecodeError, ValueError):
+                    pass
             return (
-                ToolMessage(tool_call_id=call_id, name=name, content=content_str),
+                ToolMessage(tool_call_id=call_id, name=name, content=final_content),
                 plan_update,
                 name == "request_deep_thinking",
-                had_err,
+                not tool_res.ok,
                 None,
             )
         except Exception as exc:
+            dur_ms = round((asyncio.get_running_loop().time() - t0) * 1000.0, 1)
+            err_msg = str(exc)
+            tool_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_after(
+                hook_ctx,
+                ToolResult(
+                    ok=False,
+                    tool=name,
+                    domain=spec.domain,
+                    risk_level=spec.risk_level,
+                    trust_level=spec.trust_level,
+                    content=json.dumps({"error": err_msg}, ensure_ascii=False),
+                    error=err_msg,
+                    duration_ms=dur_ms,
+                ),
+            )
             return (
                 ToolMessage(
                     tool_call_id=call_id,
                     name=name,
-                    content=json.dumps({"error": str(exc)}, ensure_ascii=False),
+                    content=tool_res.to_tool_message_content(),
                     status="error",
                 ),
                 None,
@@ -2017,81 +1925,81 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
                 f"{index_block}\n"
                 f"用户：{user_text[:1000]}\n助手：{assistant_text[:1000]}"
             )
-            resp = await llm.ainvoke([HumanMessage(content=prompt)])
-            raw = resp.content if isinstance(resp.content, str) else ""
-            start = raw.find("{")
-            end = raw.rfind("}")
-            if start >= 0 and end > start:
-                parsed = json.loads(raw[start : end + 1])
-                if parsed.get("should_save") and parsed.get("content"):
-                    cand_content = str(parsed["content"]).strip()
-                    cand_target = str(parsed.get("target") or "memory")
-                    cand_title = str(parsed.get("title") or "")
-                    cand_tags = list(parsed.get("tags") or []) if isinstance(parsed.get("tags"), list) else None
-                    cand_col_name = str(parsed.get("collection_name") or "").strip() or None
-                    cand_is_core = bool(parsed.get("is_core", False))
-                    final_action = "add"
-                    old_content_to_replace: str | None = None
+            parsed_mem, _used_native = await invoke_structured(
+                llm,
+                [HumanMessage(content=prompt)],
+                MemoryExtractionOutput,
+            )
+            if parsed_mem is not None and parsed_mem.should_save and parsed_mem.content.strip():
+                cand_content = parsed_mem.content.strip()
+                cand_target = (parsed_mem.target or "memory").strip() or "memory"
+                cand_title = (parsed_mem.title or "").strip()
+                cand_tags = list(parsed_mem.tags) if parsed_mem.tags else None
+                cand_col_name = (parsed_mem.collection_name or "").strip() or None
+                cand_is_core = bool(parsed_mem.is_core)
+                final_action = "add"
+                old_content_to_replace: str | None = None
 
-                    # Semantic Memory Consolidation: compare against Top-3 similar existing memories
-                    if get_settings().rag_memory_consolidation_enabled and cand_content:
-                        try:
-                            similar = await manager.search(
-                                user_id=str(state.get("user_id") or cfg.get("user_id") or ""),
-                                agent_namespace=str(state.get("agent_namespace") or cfg.get("agent_namespace") or ""),
-                                query=cand_content,
-                                memory_enabled=True,
-                                limit=3,
+                # Semantic Memory Consolidation: compare against Top-3 similar existing memories
+                if get_settings().rag_memory_consolidation_enabled and cand_content:
+                    try:
+                        similar = await manager.search(
+                            user_id=str(state.get("user_id") or cfg.get("user_id") or ""),
+                            agent_namespace=str(state.get("agent_namespace") or cfg.get("agent_namespace") or ""),
+                            query=cand_content,
+                            memory_enabled=True,
+                            limit=3,
+                        )
+                        if similar:
+                            sim_lines = "\n".join(
+                                f"- [{idx + 1}] (集:{m.get('collection')}) {m.get('content')}"
+                                for idx, m in enumerate(similar)
                             )
-                            if similar:
-                                sim_lines = "\n".join(
-                                    f"- [{idx + 1}] (集:{m.get('collection')}) {m.get('content')}"
-                                    for idx, m in enumerate(similar)
-                                )
-                                cons_prompt = (
-                                    "你是长期记忆冲突消解器。对比【新候选记忆】与【已有相似记忆】，判断应该如何处理：\n"
-                                    "- noop：已有记忆已经完整包含相同事实，无需重复写入；\n"
-                                    "- add：属于全新补充信息，与已有记忆不冲突；\n"
-                                    "- replace：新事实更新/推翻了某条旧记忆（例如用户更换技术栈、改变偏好），需给出被替换的旧记忆编号 index（1开始）与合并更新后的 content。\n"
-                                    '仅输出单行 JSON：{"decision":"noop"|"add"|"replace","replace_index":1,"content":"更新后的精炼记忆"}\n\n'
-                                    f"已有相似记忆：\n{sim_lines}\n\n新候选记忆：{cand_content}"
-                                )
-                                c_resp = await llm.ainvoke([HumanMessage(content=cons_prompt)])
-                                c_raw = c_resp.content if isinstance(c_resp.content, str) else ""
-                                cs, ce = c_raw.find("{"), c_raw.rfind("}")
-                                if cs >= 0 and ce > cs:
-                                    c_parsed = json.loads(c_raw[cs : ce + 1])
-                                    dec = str(c_parsed.get("decision") or "add").strip().lower()
-                                    if dec == "noop":
-                                        return {"memory_extracted": True}
-                                    if dec == "replace":
-                                        r_idx = int(c_parsed.get("replace_index") or 1) - 1
-                                        if 0 <= r_idx < len(similar):
-                                            final_action = "replace"
-                                            old_content_to_replace = str(similar[r_idx].get("content") or "")
-                                            cand_target = str(similar[r_idx].get("collection") or cand_target)
-                                            merged_txt = str(c_parsed.get("content") or "").strip()
-                                            if merged_txt:
-                                                cand_content = merged_txt
-                        except Exception as cons_exc:
-                            logger.debug("Memory semantic consolidation skipped: %s", cons_exc)
+                            cons_prompt = (
+                                "你是长期记忆冲突消解器。对比【新候选记忆】与【已有相似记忆】，判断应该如何处理：\n"
+                                "- noop：已有记忆已经完整包含相同事实，无需重复写入；\n"
+                                "- add：属于全新补充信息，与已有记忆不冲突；\n"
+                                "- replace：新事实更新/推翻了某条旧记忆（例如用户更换技术栈、改变偏好），需给出被替换的旧记忆编号 index（1开始）与合并更新后的 content。\n"
+                                '仅输出单行 JSON：{"decision":"noop"|"add"|"replace","replace_index":1,"content":"更新后的精炼记忆"}\n\n'
+                                f"已有相似记忆：\n{sim_lines}\n\n新候选记忆：{cand_content}"
+                            )
+                            c_parsed, _ = await invoke_structured(
+                                llm,
+                                [HumanMessage(content=cons_prompt)],
+                                MemoryConsolidationOutput,
+                            )
+                            if c_parsed is not None:
+                                dec = str(c_parsed.decision or "add").strip().lower()
+                                if dec == "noop":
+                                    return {"memory_extracted": True}
+                                if dec == "replace":
+                                    r_idx = int(c_parsed.replace_index or 1) - 1
+                                    if 0 <= r_idx < len(similar):
+                                        final_action = "replace"
+                                        old_content_to_replace = str(similar[r_idx].get("content") or "")
+                                        cand_target = str(similar[r_idx].get("collection") or cand_target)
+                                        merged_txt = str(c_parsed.content or "").strip()
+                                        if merged_txt:
+                                            cand_content = merged_txt
+                    except Exception as cons_exc:
+                        logger.debug("Memory semantic consolidation skipped: %s", cons_exc)
 
-                    await manager.propose(
-                        user_id=str(state.get("user_id") or cfg.get("user_id") or ""),
-                        agent_namespace=str(state.get("agent_namespace") or cfg.get("agent_namespace") or ""),
-                        conversation_id=str(state.get("conversation_id") or cfg.get("conversation_id") or "") or None,
-                        target=cand_target,
-                        action=final_action,
-                        old_content=old_content_to_replace,
-                        title=cand_title,
-                        tags=cand_tags,
-                        collection_name=cand_col_name,
-                        content=cand_content,
-                        is_pinned=cand_is_core,
-                        priority=1 if cand_is_core else 2,
-                        memory_enabled=True,
-                        memory_require_confirm=bool(state.get("memory_require_confirm", False)),
-                    )
+                await manager.propose(
+                    user_id=str(state.get("user_id") or cfg.get("user_id") or ""),
+                    agent_namespace=str(state.get("agent_namespace") or cfg.get("agent_namespace") or ""),
+                    conversation_id=str(state.get("conversation_id") or cfg.get("conversation_id") or "") or None,
+                    target=cand_target,
+                    action=final_action,
+                    old_content=old_content_to_replace,
+                    title=cand_title,
+                    tags=cand_tags,
+                    collection_name=cand_col_name,
+                    content=cand_content,
+                    is_pinned=cand_is_core,
+                    priority=1 if cand_is_core else 2,
+                    memory_enabled=True,
+                    memory_require_confirm=bool(state.get("memory_require_confirm", False)),
+                )
         except Exception as exc:
             logger.debug("Optional memory extraction skipped: %s", exc)
 

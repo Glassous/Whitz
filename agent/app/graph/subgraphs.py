@@ -25,6 +25,8 @@ from app.core.multimodal import (
 from app.graph.specialists import get_specialist_profile, select_specialist_tools
 from app.graph.state import SubagentState, empty_usage, merge_usage
 from app.tools import parse_tool_error
+from app.tools.catalog import DEFAULT_TOOL_CATALOG, ToolResult
+from app.tools.hooks import DEFAULT_TOOL_HOOK_PIPELINE, ToolHookContext
 
 logger = logging.getLogger("whitz.agent.subgraphs")
 
@@ -117,16 +119,8 @@ async def _invoke_single_tool(
     name = str(tc.get("name") or "")
     call_id = str(tc.get("id") or name)
     args = dict(tc.get("args") or {})
-    if conv_id and name in (
-        "list_workspace_files",
-        "inspect_workspace_file",
-        "read_workspace_file",
-        "search_workspace_files",
-        "write_workspace_file",
-        "edit_workspace_file",
-    ):
-        args.setdefault("conversation_id", conv_id)
     tool_obj = tool_map.get(name)
+    spec = DEFAULT_TOOL_CATALOG.resolve(name, tool_obj)
     if tool_obj is None:
         err_json = json.dumps({"error": f"子智能体无权调用工具: {name}"}, ensure_ascii=False)
         return (
@@ -139,31 +133,34 @@ async def _invoke_single_tool(
             None,
         )
 
-    cfg_tool = dict(config.get("configurable") or {})
-    g_engine = cfg_tool.get("guardrail_engine")
-    if g_engine is not None and hasattr(g_engine, "inspect_tool_call"):
-        t_dec = g_engine.inspect_tool_call(name, args)
-        if not t_dec.allowed:
-            err_json = json.dumps(
-                {"error": t_dec.reason or f"工具 {name} 参数触发安全护栏拦截", "guardrail": t_dec.to_event_payload()},
-                ensure_ascii=False,
-            )
-            return (
-                ToolMessage(
-                    tool_call_id=call_id,
-                    name=name,
-                    content=err_json,
-                    status="error",
-                ),
-                None,
-            )
+    hook_ctx = ToolHookContext(
+        tool_name=name,
+        call_id=call_id,
+        args=args,
+        spec=spec,
+        config=config,
+        conversation_id=conv_id,
+        tool_obj=tool_obj,
+        event_emitter=_emit_subagent_tool_event,
+    )
+    blocked_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_before(hook_ctx)
+    if blocked_res is not None:
+        return (
+            ToolMessage(
+                tool_call_id=call_id,
+                name=name,
+                content=blocked_res.to_tool_message_content(),
+                status="error",
+            ),
+            None,
+        )
 
     _emit_subagent_tool_event(
         {
             "type": "tool.started",
             "tool": name,
-            "preview": args,
-            "args": args,
+            "preview": hook_ctx.args,
+            "args": hook_ctx.args,
             "call_id": call_id,
             "parent_call_id": parent_call_id or None,
             "subagent_role": subagent_role or None,
@@ -172,7 +169,7 @@ async def _invoke_single_tool(
     )
     started = time.monotonic()
     try:
-        res = await tool_obj.ainvoke(args, config=config)
+        res = await tool_obj.ainvoke(hook_ctx.args, config=config)
         visual_payload = try_extract_visual_tool_payload(res) if name == "read_workspace_file" else None
         visual_obs: HumanMessage | None = None
         if visual_payload is not None:
@@ -226,47 +223,65 @@ async def _invoke_single_tool(
                 )
         else:
             text = unwrap_mcp_text_result(res)
-            tool_meta = getattr(tool_obj, "metadata", None) or {}
-            if (
-                tool_meta.get("whitz_external_mcp")
-                and g_engine is not None
-                and hasattr(g_engine, "inspect_tool_output")
-            ):
-                out_dec = g_engine.inspect_tool_output(name, text)
-                if out_dec.matches:
-                    _emit_subagent_tool_event({"type": "guardrail.event", **out_dec.to_event_payload(), "tool": name})
-                text = out_dec.sanitized_text or text
 
         dur_ms = round((time.monotonic() - started) * 1000.0, 1)
         err = parse_tool_error(text, None)
+        tool_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_after(
+            hook_ctx,
+            ToolResult(
+                ok=err is None,
+                tool=name,
+                domain=spec.domain,
+                risk_level=spec.risk_level,
+                trust_level=spec.trust_level,
+                content=text,
+                error=err,
+                duration_ms=dur_ms,
+            ),
+        )
+        final_text = tool_res.to_tool_message_content()
         _emit_subagent_tool_event(
             {
                 "type": "tool.completed",
                 "tool": name,
-                "preview": _clip_tool_str(text, 8000),
-                "args": args,
-                "result": _clip_tool_str(text, 24000),
-                "error": err,
+                "preview": _clip_tool_str(final_text, 8000),
+                "args": hook_ctx.args,
+                "result": _clip_tool_str(final_text, 24000),
+                "error": tool_res.error,
                 "duration": dur_ms,
                 "duration_ms": dur_ms,
                 "call_id": call_id,
                 "parent_call_id": parent_call_id or None,
                 "subagent_role": subagent_role or None,
-                "status": "failed" if err else "completed",
+                "status": "failed" if not tool_res.ok else "completed",
             }
         )
-        return ToolMessage(tool_call_id=call_id, name=name, content=text), visual_obs
+        return ToolMessage(tool_call_id=call_id, name=name, content=final_text), visual_obs
     except Exception as exc:
         dur_ms = round((time.monotonic() - started) * 1000.0, 1)
         err_msg = str(exc)
         err_json = json.dumps({"error": err_msg}, ensure_ascii=False)
+        tool_res = await DEFAULT_TOOL_HOOK_PIPELINE.run_after(
+            hook_ctx,
+            ToolResult(
+                ok=False,
+                tool=name,
+                domain=spec.domain,
+                risk_level=spec.risk_level,
+                trust_level=spec.trust_level,
+                content=err_json,
+                error=err_msg,
+                duration_ms=dur_ms,
+            ),
+        )
+        final_err = tool_res.to_tool_message_content()
         _emit_subagent_tool_event(
             {
                 "type": "tool.completed",
                 "tool": name,
-                "preview": err_json,
-                "args": args,
-                "result": err_json,
+                "preview": final_err,
+                "args": hook_ctx.args,
+                "result": final_err,
                 "error": err_msg,
                 "duration": dur_ms,
                 "duration_ms": dur_ms,
@@ -280,7 +295,7 @@ async def _invoke_single_tool(
             ToolMessage(
                 tool_call_id=call_id,
                 name=name,
-                content=err_json,
+                content=final_err,
                 status="error",
             ),
             None,

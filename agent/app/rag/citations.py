@@ -1,8 +1,50 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Sequence
 
+from pydantic import BaseModel, Field
 from whitz_rag.types import EvidenceItem
+
+_CITATION_TAG_RE = re.compile(r"\[([Ss]?\d+)\](?!\()")
+
+
+class CitationAudit(BaseModel):
+    """Audit result verifying whether inline citation markers in an answer match registered sources."""
+
+    referenced_ids: list[str] = Field(default_factory=list)
+    valid_ids: list[str] = Field(default_factory=list)
+    invalid_ids: list[str] = Field(default_factory=list)
+    is_consistent: bool = True
+
+
+def verify_citations(text: str, registry: CitationRegistry) -> CitationAudit:
+    """Verify that inline `[S1]` / `[1]` citations in generated text map to registered citations."""
+    if not text:
+        return CitationAudit()
+
+    known_ids = {
+        str(c.get("citation_id") or "").upper()
+        for c in registry.all_citations()
+        if c.get("citation_id")
+    }
+    referenced: list[str] = []
+    seen: set[str] = set()
+    for match in _CITATION_TAG_RE.finditer(text):
+        raw_tok = match.group(1).upper()
+        norm_id = raw_tok if raw_tok.startswith("S") else f"S{raw_tok}"
+        if norm_id not in seen:
+            seen.add(norm_id)
+            referenced.append(norm_id)
+
+    valid = [cid for cid in referenced if cid in known_ids]
+    invalid = [cid for cid in referenced if cid not in known_ids]
+    return CitationAudit(
+        referenced_ids=referenced,
+        valid_ids=valid,
+        invalid_ids=invalid,
+        is_consistent=len(invalid) == 0,
+    )
 
 
 class CitationRegistry:

@@ -8,10 +8,12 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from pydantic import BaseModel, Field
 from whitz_rag.types import RagScope
 
 from app.core.config import get_settings
 from app.core.models import ModelRouter
+from app.core.structured_output import invoke_structured
 
 logger = logging.getLogger("whitz.agent.rag_rewrite")
 
@@ -55,6 +57,13 @@ _CHAT_INTENT_RE = re.compile(
     r"(上次|之前|聊过|讨论过|旁聊|主聊|历史|那次|前几天|昨天|上周|上个月|earlier|last chat|discussed)",
     re.IGNORECASE,
 )
+
+
+class QueryRewriteOutput(BaseModel):
+    """Structured schema for L2 anaphora resolution and query decomposition."""
+
+    queries: list[str] = Field(default_factory=list, description="1-2 个清晰独立的检索查询语句")
+    sources: list[str] = Field(default_factory=list, description="需要检索的知识源列表，可选值: file, memory, chat")
 
 
 @dataclass
@@ -248,19 +257,21 @@ async def build_query_plan(
             '仅输出单行 JSON：{"queries":["独立检索词1"],"sources":["file","memory"]}\n\n'
             f"近期对话：\n{history_ctx}\n\n当前问题：{cleaned_query[:400]}"
         )
-        resp = await asyncio.wait_for(llm.ainvoke([HumanMessage(content=prompt)]), timeout=3.5)
-        raw = resp.content if isinstance(resp.content, str) else ""
-        s_idx, e_idx = raw.find("{"), raw.rfind("}")
-        if s_idx >= 0 and e_idx > s_idx:
-            parsed = json.loads(raw[s_idx : e_idx + 1])
-            rw_queries = [str(q).strip()[:300] for q in (parsed.get("queries") or []) if str(q).strip()][:2]
+        parsed_out, _used_native = await invoke_structured(
+            llm,
+            [HumanMessage(content=prompt)],
+            QueryRewriteOutput,
+            timeout_seconds=3.5,
+        )
+        if parsed_out is not None:
+            rw_queries = [str(q).strip()[:300] for q in (parsed_out.queries or []) if str(q).strip()][:2]
             if rw_queries:
                 plan.queries = rw_queries
                 plan.used_llm_rewrite = True
-            if rag_scope.mode != "files_only" and isinstance(parsed.get("sources"), list):
+            if rag_scope.mode != "files_only" and isinstance(parsed_out.sources, list):
                 allowed = set(sources)
                 # Keep original attached files always included
-                refined = [str(s).strip().lower() for s in parsed["sources"] if str(s).strip().lower() in allowed]
+                refined = [str(s).strip().lower() for s in parsed_out.sources if str(s).strip().lower() in allowed]
                 if searchable_attached_fids and "file" not in refined and "file" in allowed:
                     refined.insert(0, "file")
                 if refined:

@@ -66,6 +66,17 @@ AGENT_KV_CACHE_PREFIX_BREAKS_TOTAL = Counter(
     "Total KV prefix cache breaks by reason",
     ["reason"],
 )
+AGENT_TOOL_CALLS_TOTAL = Counter(
+    "whitz_agent_tool_calls_total",
+    "Total agent tool calls by tool name, domain, risk level, and status",
+    ["tool", "domain", "risk_level", "status"],
+)
+AGENT_TOOL_DURATION_SECONDS = Histogram(
+    "whitz_agent_tool_duration_seconds",
+    "Agent tool execution latency in seconds by domain and risk level",
+    ["domain", "risk_level"],
+    buckets=(0.005, 0.02, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 15.0, 30.0),
+)
 
 
 def _route_label(request: Request) -> str:
