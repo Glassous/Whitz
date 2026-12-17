@@ -107,15 +107,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -125,7 +122,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -207,6 +203,7 @@ import com.glassous.whitz.core.util.DateTimeUtils
 import com.glassous.whitz.ui.theme.AppMotion
 import com.glassous.whitz.ui.theme.FloatingBottomSheet
 import com.glassous.whitz.ui.theme.FloatingSheetSectionPosition
+import com.glassous.whitz.ui.theme.GaussianDrawerLayout
 import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.ModelProviderIcon
@@ -215,6 +212,7 @@ import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzBrandMark
 import com.glassous.whitz.ui.theme.pressClickable
 import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
+import com.glassous.whitz.ui.theme.rememberGaussianDrawerState
 import com.glassous.whitz.ui.theme.WhitzGlassCircleButton
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzLogoMark
@@ -393,7 +391,7 @@ fun ChatScreen(
     val authReady by vm.authReady.collectAsState()
     val colors = LocalWhitzColors.current
     val oneHanded = LocalOneHandedConfig.current
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerState = rememberGaussianDrawerState()
     val scope = rememberCoroutineScope()
     val conversationScrollKey = ui.currentConvId ?: "local-new"
     val listState = rememberSaveable(conversationScrollKey, saver = LazyListState.Saver) {
@@ -720,9 +718,6 @@ fun ChatScreen(
     BackHandler(enabled = showLibraryPicker) { showLibraryPicker = false }
     BackHandler(enabled = mainPanelOpen) { mainPanelOpen = false }
     BackHandler(enabled = composerExpanded) { composerExpanded = false }
-    BackHandler(enabled = drawerState.isOpen) {
-        scope.launch { drawerState.close() }
-    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(colors.canvas)) {
         val isExpandedScreen = maxWidth >= 840.dp
@@ -2406,81 +2401,90 @@ fun ChatScreen(
         if (isExpandedScreen) {
             mainStage()
         } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = !mainPanelOpen,
-                drawerContent = {
-                    ModalDrawerSheet(
-                        drawerContainerColor = colors.sidebar,
-                        windowInsets = WindowInsets(0),
-                        modifier = Modifier.width(332.dp),
-                    ) {
-                        SidebarContent(
-                            ui = ui,
-                            user = user,
-                            authReady = authReady,
-                            collapsed = false,
-                            showCloseButton = true,
-                            resolveAssetUrl = { vm.resolveAssetUrl(it) },
-                            onCloseDrawer = { scope.launch { drawerState.close() } },
-                            onSelectMain = {
-                                vm.openMainConversation()
-                                scope.launch { drawerState.close() }
-                            },
-                            onCreateSide = {
-                                vm.createSideConversation()
-                                scope.launch { drawerState.close() }
-                            },
-                            onOpenLibrary = {
-                                onOpenLibraryWithOrigin(SecondarySharedOrigin.SIDEBAR_LIBRARY)
-                            },
-                            onOpenSchedules = {
-                                onOpenSchedulesWithOrigin(SecondarySharedOrigin.SIDEBAR_SCHEDULES)
-                            },
-                            onOpenPosts = {
-                                vm.posts.markRead()
-                                onOpenPostsWithOrigin(SecondarySharedOrigin.SIDEBAR_POSTS)
-                            },
-                            hasUnreadPosts = postsUi.hasUnread,
-                            onOpenSearch = { showSearch = true },
-                            onRefreshConversations = { vm.refreshConversations() },
-                            onSelectConv = {
-                                vm.openConversation(it)
-                                scope.launch { drawerState.close() }
-                            },
-                            onTogglePin = { id, pin -> vm.togglePin(id, pin) },
-                            onRename = { renameTarget = it },
-                            onDelete = { deleteTarget = it },
-                            onCreateProject = {
-                                scope.launch { drawerState.close() }
-                                editingProject = null
-                                projectDialogOpen = true
-                            },
-                            onEditProject = { proj ->
-                                scope.launch { drawerState.close() }
-                                editingProject = proj
-                                projectDialogOpen = true
-                            },
-                            onCreateInProject = { pid ->
-                                vm.setActiveProject(pid)
-                                vm.createSideConversation()
-                                scope.launch { drawerState.close() }
-                            },
-                            onSelectProject = { pid -> vm.setActiveProject(pid) },
-                            onShareConv = { conv ->
-                                scope.launch { drawerState.close() }
-                                shareTargetConv = conv
-                            },
-                            onMoveToProject = { conv ->
-                                scope.launch { drawerState.close() }
-                                moveProjectTargetConv = conv
-                            },
-                            onOpenSettings = {
-                                onOpenSettingsWithOrigin(SecondarySharedOrigin.SIDEBAR_SETTINGS)
-                            },
-                            useSharedOrigin = true,
-                        )
-                    }
+            val hasBlockingOverlay = ui.deliverablePreview != null ||
+                ui.imageLightbox != null ||
+                ui.previewTarget != null ||
+                showCreateFile ||
+                fileRenameTarget != null ||
+                messageMenuVisible ||
+                selectingTextMessageId != null ||
+                editingMessage != null ||
+                showSearch ||
+                showLibraryPicker ||
+                mainPanelOpen ||
+                composerExpanded
+            GaussianDrawerLayout(
+                state = drawerState,
+                gesturesEnabled = !hasBlockingOverlay,
+                predictiveBackEnabled = !hasBlockingOverlay,
+                drawerContent = { bodyModifier, footerModifier ->
+                    SidebarContent(
+                        bodyModifier = bodyModifier,
+                        footerModifier = footerModifier,
+                        ui = ui,
+                        user = user,
+                        authReady = authReady,
+                        collapsed = false,
+                        showCloseButton = true,
+                        resolveAssetUrl = { vm.resolveAssetUrl(it) },
+                        onCloseDrawer = { scope.launch { drawerState.close() } },
+                        onSelectMain = {
+                            vm.openMainConversation()
+                            scope.launch { drawerState.close() }
+                        },
+                        onCreateSide = {
+                            vm.createSideConversation()
+                            scope.launch { drawerState.close() }
+                        },
+                        onOpenLibrary = {
+                            onOpenLibraryWithOrigin(SecondarySharedOrigin.SIDEBAR_LIBRARY)
+                        },
+                        onOpenSchedules = {
+                            onOpenSchedulesWithOrigin(SecondarySharedOrigin.SIDEBAR_SCHEDULES)
+                        },
+                        onOpenPosts = {
+                            vm.posts.markRead()
+                            onOpenPostsWithOrigin(SecondarySharedOrigin.SIDEBAR_POSTS)
+                        },
+                        hasUnreadPosts = postsUi.hasUnread,
+                        onOpenSearch = { showSearch = true },
+                        onRefreshConversations = { vm.refreshConversations() },
+                        onSelectConv = {
+                            vm.openConversation(it)
+                            scope.launch { drawerState.close() }
+                        },
+                        onTogglePin = { id, pin -> vm.togglePin(id, pin) },
+                        onRename = { renameTarget = it },
+                        onDelete = { deleteTarget = it },
+                        onCreateProject = {
+                            scope.launch { drawerState.close() }
+                            editingProject = null
+                            projectDialogOpen = true
+                        },
+                        onEditProject = { proj ->
+                            scope.launch { drawerState.close() }
+                            editingProject = proj
+                            projectDialogOpen = true
+                        },
+                        onCreateInProject = { pid ->
+                            vm.setActiveProject(pid)
+                            vm.createSideConversation()
+                            scope.launch { drawerState.close() }
+                        },
+                        onSelectProject = { pid -> vm.setActiveProject(pid) },
+                        onShareConv = { conv ->
+                            scope.launch { drawerState.close() }
+                            shareTargetConv = conv
+                        },
+                        onMoveToProject = { conv ->
+                            scope.launch { drawerState.close() }
+                            moveProjectTargetConv = conv
+                        },
+                        onOpenSettings = {
+                            onOpenSettingsWithOrigin(SecondarySharedOrigin.SIDEBAR_SETTINGS)
+                        },
+                        useSharedOrigin = true,
+                    )
                 },
             ) {
                 mainStage()
@@ -2843,6 +2847,8 @@ private fun SidebarContent(
     onMoveToProject: (Conversation) -> Unit,
     onOpenSettings: () -> Unit,
     useSharedOrigin: Boolean = false,
+    bodyModifier: Modifier = Modifier,
+    footerModifier: Modifier = Modifier,
 ) {
     val colors = LocalWhitzColors.current
     val oneHanded = LocalOneHandedConfig.current
@@ -2870,6 +2876,7 @@ private fun SidebarContent(
             .statusBarsPadding()
             .padding(horizontal = 10.dp),
     ) {
+        Column(modifier = Modifier.weight(1f).fillMaxWidth().then(bodyModifier)) {
         // Brand Header
         Row(
             modifier = Modifier
@@ -3350,6 +3357,8 @@ private fun SidebarContent(
             }
         }
 
+        }
+
         // Very Bottom: User profile (kept at the very bottom)
         val settingsProfileRow: @Composable () -> Unit = {
             Row(
@@ -3410,6 +3419,7 @@ private fun SidebarContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(footerModifier)
                 .padding(top = 8.dp, bottom = navBottom + 10.dp),
         ) {
             if (useSharedOrigin) {
