@@ -50,7 +50,7 @@ export const useChatStore = defineStore("chat", () => {
   const waitingFirstByte = ref(false);
   const stopping = ref(false);
   const reconnecting = ref(false);
-  const approvingChoice = ref<"once" | "deny" | null>(null);
+  const approvingChoice = ref<"once" | "session" | "deny" | null>(null);
   const submittingClarify = ref(false);
   const activeAssistantId = ref<string | null>(null);
   const activeRunId = ref<string | null>(null);
@@ -1595,7 +1595,7 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
-  async function approve(choice: "once" | "deny"): Promise<boolean> {
+  async function approve(choice: "once" | "session" | "deny"): Promise<boolean> {
     const targetConvId = convId.value;
     if (!targetConvId || !pendingControl.value || approvingChoice.value) return false;
     const c = pendingControl.value;

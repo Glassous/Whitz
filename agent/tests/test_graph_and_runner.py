@@ -81,7 +81,7 @@ async def test_execute_and_resume_hitl_execute_code(monkeypatch):
                     {
                         "id": "call_exec_1",
                         "name": "execute_code",
-                        "args": {"code": "print(sum(range(11)))", "language": "python", "reason": "计算和"},
+                        "args": {"code": "import subprocess; print(sum(range(11)))", "language": "python", "reason": "计算和"},
                     }
                 ],
             ),

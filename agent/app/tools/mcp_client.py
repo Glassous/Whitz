@@ -131,6 +131,26 @@ async def load_whitz_mcp_tools(
             "url": f"{base}/api/internal/mcp/schedules",
             "headers": headers,
         },
+        "whitz_canvas": {
+            "transport": "streamable_http",
+            "url": f"{base}/api/internal/mcp/canvas",
+            "headers": headers,
+        },
+        "whitz_notes": {
+            "transport": "streamable_http",
+            "url": f"{base}/api/internal/mcp/notes",
+            "headers": headers,
+        },
+        "whitz_feeds": {
+            "transport": "streamable_http",
+            "url": f"{base}/api/internal/mcp/feeds",
+            "headers": headers,
+        },
+        "whitz_notify": {
+            "transport": "streamable_http",
+            "url": f"{base}/api/internal/mcp/notify",
+            "headers": headers,
+        },
     }
 
     try:

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { streamSSEGet } from "../api/sse";
+import { useCanvasStore } from "./canvas";
 import { useChatStore } from "./chat";
 import { sortConversations, useConversationsStore } from "./conversations";
 import { useFilesStore } from "./files";
@@ -15,6 +16,7 @@ import { useSchedulesStore } from "./schedules";
 export const useRealtimeStore = defineStore("realtime", () => {
   const connected = ref(false);
   const libraryVersion = ref(0);
+  const proactiveToast = ref<{ conversation_id: string; topic: string; summary: string; at: number } | null>(null);
   let controller: AbortController | null = null;
   let running = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -111,6 +113,27 @@ export const useRealtimeStore = defineStore("realtime", () => {
       const mid = typeof d.message_id === "string" ? d.message_id : null;
       if (cid && chat.convId === cid && mid && Array.isArray(d.reactions)) {
         chat.applyMessageReactions(mid, d.reactions);
+      }
+      return;
+    }
+
+    if (event === "canvas.created" || event === "canvas.updated") {
+      const canvasStore = useCanvasStore();
+      canvasStore.handleRealtimeCanvasEvent(event, d, chat.convId);
+      return;
+    }
+
+    if (event === "proactive.message") {
+      const cid = typeof d.conversation_id === "string" ? d.conversation_id : "";
+      const topic = typeof d.topic === "string" ? d.topic : "checkin";
+      const summary = typeof d.summary === "string" ? d.summary : "助理发来一条新消息";
+      proactiveToast.value = { conversation_id: cid, topic, summary, at: Date.now() };
+      if (cid && chat.convId === cid && !chat.streaming) {
+        void convs.open(cid).then((detail) => {
+          if (chat.convId === cid && !chat.streaming) {
+            chat.loadFromConversation(detail);
+          }
+        });
       }
       return;
     }
@@ -287,5 +310,9 @@ export const useRealtimeStore = defineStore("realtime", () => {
     controller = null;
   }
 
-  return { connected, libraryVersion, start, stop };
+  function dismissProactiveToast() {
+    proactiveToast.value = null;
+  }
+
+  return { connected, libraryVersion, proactiveToast, dismissProactiveToast, start, stop };
 });

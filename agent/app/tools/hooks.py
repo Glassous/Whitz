@@ -94,21 +94,60 @@ class GuardrailBeforeToolHook:
 
 
 class UntrustedOutputSanitizeHook:
-    """Applies prompt-injection inspection & boundary wrapping to all untrusted external tool outputs."""
+    """Applies indirect prompt-injection inspection, random-Nonce Spotlighting, and taint tracking."""
 
     async def after_tool(self, ctx: ToolHookContext, result: ToolResult) -> ToolResult:
         if ctx.spec.trust_level != "untrusted_external" or not result.content or result.guardrail_blocked:
             return result
         cfg_tool = dict((ctx.config or {}).get("configurable") or {})
+        # Mark turn as tainted by untrusted external data for downstream privilege escalation checks
+        taint_tracker = cfg_tool.get("taint_tracker")
+        if isinstance(taint_tracker, dict):
+            taint_tracker["tainted"] = True
+            sources = taint_tracker.setdefault("sources", [])
+            if isinstance(sources, list) and ctx.tool_name not in sources:
+                sources.append(ctx.tool_name)
+
         g_engine = cfg_tool.get("guardrail_engine")
         if g_engine is None or not hasattr(g_engine, "inspect_tool_output"):
             return result
-        out_dec = g_engine.inspect_tool_output(ctx.tool_name, result.content)
+        nonce = str(cfg_tool.get("nonce_seed") or "").strip() or None
+        try:
+            out_dec = g_engine.inspect_tool_output(ctx.tool_name, result.content, nonce=nonce)
+        except TypeError:
+            out_dec = g_engine.inspect_tool_output(ctx.tool_name, result.content)
+
+        # Layer 4: optional fast-LLM semantic check on medium-suspicion outputs
+        if (
+            35 <= out_dec.risk_score < 70
+            and hasattr(g_engine, "inspect_tool_output_semantic")
+            and cfg_tool.get("model_router") is not None
+        ):
+            detected, sem_reason = await g_engine.inspect_tool_output_semantic(
+                ctx.tool_name,
+                result.content,
+                model_router=cfg_tool.get("model_router"),
+            )
+            if detected:
+                _emit_event(
+                    ctx,
+                    {
+                        "type": "guardrail.event",
+                        "stage": "tool",
+                        "allowed": True,
+                        "action": "warn",
+                        "risk_score": 80,
+                        "reason": f"语义防注入告警（{ctx.tool_name}）：{sem_reason}",
+                        "tool": ctx.tool_name,
+                    },
+                )
+
         if out_dec.matches:
             _emit_event(ctx, {"type": "guardrail.event", **out_dec.to_event_payload(), "tool": ctx.tool_name})
         sanitized = out_dec.sanitized_text or result.content
         result.content = sanitized
         result.sanitized = bool(out_dec.sanitized_text and out_dec.sanitized_text != "")
+        result.metadata["tainted_source"] = ctx.tool_name
         return result
 
 

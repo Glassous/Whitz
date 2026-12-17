@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -137,6 +138,51 @@ def _jaccard_sim(a: set[str], b: set[str]) -> float:
     return inter / float(len(a) + len(b) - inter)
 
 
+def _memory_salience_multiplier(row: dict[str, Any], *, now_utc: datetime | None = None) -> float:
+    """Compute time-decay & importance salience multiplier for smart memory ranking."""
+    importance = max(1, min(int(row.get("importance") or 3), 5))
+    imp_factor = 0.75 + 0.05 * importance
+    # Pinned/core memories do not decay with time
+    if row.get("is_pinned"):
+        return imp_factor * 1.1
+    ref_ts = row.get("last_accessed_at") or row.get("updated_at") or row.get("created_at")
+    days_old = 0.0
+    if isinstance(ref_ts, datetime):
+        now = now_utc or datetime.now(timezone.utc)
+        ref_aware = ref_ts if ref_ts.tzinfo else ref_ts.replace(tzinfo=timezone.utc)
+        days_old = max(0.0, (now - ref_aware).total_seconds() / 86400.0)
+    elif isinstance(ref_ts, str) and ref_ts.strip():
+        try:
+            dt = datetime.fromisoformat(ref_ts.strip().replace("Z", "+00:00"))
+            now = now_utc or datetime.now(timezone.utc)
+            dt_aware = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            days_old = max(0.0, (now - dt_aware).total_seconds() / 86400.0)
+        except ValueError:
+            days_old = 0.0
+    # Half-life ~45 days (lambda ~= 0.015), floor at 0.65 so old relevant facts stay discoverable
+    recency_factor = 0.65 + 0.35 * math.exp(-0.015 * days_old)
+    access_bonus = min(0.12, 0.02 * int(row.get("access_count") or 0))
+    return imp_factor * recency_factor + access_bonus
+
+
+def _is_memory_expired(row: dict[str, Any], *, now_utc: datetime | None = None) -> bool:
+    exp = row.get("expires_at")
+    if not exp:
+        return False
+    now = now_utc or datetime.now(timezone.utc)
+    if isinstance(exp, datetime):
+        exp_aware = exp if exp.tzinfo else exp.replace(tzinfo=timezone.utc)
+        return exp_aware <= now
+    if isinstance(exp, str) and exp.strip():
+        try:
+            dt = datetime.fromisoformat(exp.strip().replace("Z", "+00:00"))
+            dt_aware = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            return dt_aware <= now
+        except ValueError:
+            return False
+    return False
+
+
 def _rrf_fuse_memories(
     ranked_lists: Sequence[Sequence[dict[str, Any]]],
     *,
@@ -146,15 +192,18 @@ def _rrf_fuse_memories(
 ) -> list[dict[str, Any]]:
     scores: dict[str, float] = {}
     records: dict[str, dict[str, Any]] = {}
+    now_utc = datetime.now(timezone.utc)
     for leg_idx, rows in enumerate(ranked_lists):
         w = float(weights[leg_idx]) if leg_idx < len(weights) else 1.0
         for rank_0, row in enumerate(rows):
             eid = str(row.get("id") or "")
-            if not eid:
+            if not eid or _is_memory_expired(row, now_utc=now_utc):
                 continue
             scores[eid] = scores.get(eid, 0.0) + w / (rrf_k + rank_0 + 1)
             if eid not in records:
                 records[eid] = dict(row)
+    for eid in list(scores.keys()):
+        scores[eid] = scores[eid] * _memory_salience_multiplier(records[eid], now_utc=now_utc)
     ordered = sorted(scores.keys(), key=lambda eid: scores[eid], reverse=True)[:top_k]
     return [{**records[eid], "score": round(scores[eid], 6)} for eid in ordered]
 

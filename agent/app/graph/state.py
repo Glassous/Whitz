@@ -56,6 +56,10 @@ class AgentState(TypedDict, total=False):
     kv_cache_stats: dict[str, Any]
     dynamic_hitl_tools: list[str]
     external_mcp_summary: list[dict[str, Any]]
+    tainted_by_untrusted: bool
+    taint_sources: list[str]
+    session_approved_tools: list[str]
+    nonce_seed: str
     final_output: str
 
 

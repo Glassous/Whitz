@@ -582,6 +582,10 @@ class MemoryEntry(Base):
     embedding_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", index=True)
     priority: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    memory_type: Mapped[str] = mapped_column(String(24), default="fact", server_default="fact")
+    importance: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    source_conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     access_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -1392,4 +1396,158 @@ class ImageGenerationLog(Base):
     status: Mapped[str] = mapped_column(String(24), default="completed", server_default="completed")
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CanvasDocument(Base):
+    """Collaborative generative Canvas artifact bound to a conversation."""
+
+    __tablename__ = "canvas_documents"
+    __table_args__ = (
+        Index("ix_canvas_docs_user_conv", "user_id", "conversation_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(160), default="未命名画布", server_default="未命名画布")
+    kind: Mapped[str] = mapped_column(String(24), default="markdown", server_default="markdown")
+    language: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CanvasRevision(Base):
+    """Immutable version snapshot for a CanvasDocument."""
+
+    __tablename__ = "canvas_revisions"
+    __table_args__ = (
+        Index("ix_canvas_rev_canvas_ver", "canvas_id", "version", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    canvas_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("canvas_documents.id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    author: Mapped[str] = mapped_column(String(24), default="agent", server_default="agent")
+    summary: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserNote(Base):
+    """Structured personal notes and todo items exposed via whitz-notes MCP."""
+
+    __tablename__ = "user_notes"
+    __table_args__ = (
+        Index("ix_user_notes_user_kind_status", "user_id", "kind", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="note", server_default="note")
+    title: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")
+    priority: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UserFeed(Base):
+    """User RSS/Atom subscription exposed via whitz-feeds MCP."""
+
+    __tablename__ = "user_feeds"
+    __table_args__ = (
+        Index("ix_user_feeds_user_url", "user_id", "url", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    url: Mapped[str] = mapped_column(String(1024))
+    category: Mapped[str] = mapped_column(String(64), default="general", server_default="general")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserNotificationChannel(Base):
+    """Zero-OAuth external notification channel (Webhook/Bark/Feishu/DingTalk/WeCom/Email)."""
+
+    __tablename__ = "user_notification_channels"
+    __table_args__ = (
+        Index("ix_user_notify_channels_user", "user_id", "enabled"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    channel_type: Mapped[str] = mapped_column(String(24), default="webhook", server_default="webhook")
+    name: Mapped[str] = mapped_column(String(80))
+    encrypted_config: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_hint: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UserProactiveSetting(Base):
+    """Per-user proactivity preferences and anti-spam guardrails."""
+
+    __tablename__ = "user_proactive_settings"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    frequency: Mapped[str] = mapped_column(String(16), default="medium", server_default="medium")
+    quiet_hours_start: Mapped[str] = mapped_column(String(8), default="23:00", server_default="23:00")
+    quiet_hours_end: Mapped[str] = mapped_column(String(8), default="08:00", server_default="08:00")
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai", server_default="Asia/Shanghai")
+    daily_limit: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    min_interval_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+    topics: Mapped[list[str]] = mapped_column(
+        JSONB,
+        default=lambda: ["checkin", "todo_reminder", "feed_digest", "care_followup"],
+        server_default=text('\'["checkin", "todo_reminder", "feed_digest", "care_followup"]\'::jsonb'),
+    )
+    push_channel_ids: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    last_proactive_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ProactiveEvent(Base):
+    """Audit log of proactive messages generated for a user."""
+
+    __tablename__ = "proactive_events"
+    __table_args__ = (
+        Index("ix_proactive_events_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    topic: Mapped[str] = mapped_column(String(32), default="checkin", server_default="checkin")
+    status: Mapped[str] = mapped_column(String(24), default="sent", server_default="sent")
+    summary: Mapped[str] = mapped_column(String(300), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

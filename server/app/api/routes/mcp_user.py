@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.db.models import User
 from app.db.session import get_db
-from app.services import audit, external_mcp
+from app.services import audit, external_mcp, mcp_templates
 
 router = APIRouter(prefix="/api/mcp-servers", tags=["mcp-servers"])
 
@@ -74,7 +74,7 @@ class UserMcpServerUpdateRequest(BaseModel):
 
 
 class UserMcpServerProbeRequest(BaseModel):
-    transport: Literal["streamable_http", "sse"] = "streamable_http"
+    transport: Literal["auto", "streamable_http", "sse"] = "auto"
     url: str = Field(min_length=1, max_length=1024)
     auth_type: Literal["none", "bearer", "headers"] = "none"
     token: str | None = Field(default=None, max_length=4096)
@@ -83,8 +83,64 @@ class UserMcpServerProbeRequest(BaseModel):
 
 class UserMcpProbeOut(BaseModel):
     ok: bool
+    detected_transport: str | None = None
     tools: list[McpToolSchemaOut] = Field(default_factory=list)
     error: str | None = None
+
+
+class UserMcpJsonImportRequest(BaseModel):
+    raw_json: str = Field(min_length=2, max_length=32768)
+    sync_on_create: bool = True
+
+
+@router.get("/templates")
+async def list_mcp_templates(
+    user: User = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    return mcp_templates.MCP_TEMPLATES
+
+
+@router.post("/import-json", response_model=list[UserMcpServerOut], status_code=status.HTTP_201_CREATED)
+async def import_user_mcp_from_json(
+    body: UserMcpJsonImportRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[UserMcpServerOut]:
+    try:
+        items = mcp_templates.parse_mcp_json_snippet(body.raw_json)
+    except Exception as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"JSON 解析失败：{exc}") from exc
+
+    created_list: list[UserMcpServerOut] = []
+    for item in items[:5]:
+        try:
+            created = await external_mcp.create_server(
+                db,
+                user,
+                name=item["name"],
+                slug=item["slug"],
+                description=item["description"],
+                transport=item["transport"],
+                url=item["url"],
+                auth_type=item["auth_type"],
+                token=item["token"],
+                headers=item["headers"],
+                enabled=True,
+                sync_on_create=body.sync_on_create,
+            )
+            created_list.append(UserMcpServerOut(**created))
+        except external_mcp.ExternalMcpError as exc:
+            raise HTTPException(exc.status_code, f"{item['name']}: {exc.detail}") from exc
+    await audit.record(
+        "mcp_server.import_json",
+        actor=user,
+        target_type="mcp_server",
+        target_id=",".join(x.id for x in created_list),
+        request=request,
+        metadata={"count": len(created_list)},
+    )
+    return created_list
 
 
 @router.get("", response_model=list[UserMcpServerOut])
@@ -110,12 +166,38 @@ async def probe_user_mcp_server(
                 headers=body.headers,
             )
             plain_headers = external_mcp.decrypt_credentials_to_headers(body.auth_type, encrypted)
+        if body.transport == "auto":
+            last_err: str | None = None
+            for candidate in ("streamable_http", "sse"):
+                try:
+                    tools = await external_mcp.probe_remote_mcp(
+                        url=body.url,
+                        transport=candidate,
+                        headers=plain_headers,
+                    )
+                    return UserMcpProbeOut(
+                        ok=True,
+                        detected_transport=candidate,
+                        tools=[McpToolSchemaOut(**t) for t in tools],
+                    )
+                except external_mcp.ExternalMcpError as exc:
+                    if exc.status_code == 400:
+                        raise
+                    last_err = exc.detail
+                except Exception as exc:
+                    last_err = str(exc)[:300]
+            return UserMcpProbeOut(ok=False, error=last_err or "自动探测 streamable_http / sse 均未连通")
+
         tools = await external_mcp.probe_remote_mcp(
             url=body.url,
             transport=body.transport,
             headers=plain_headers,
         )
-        return UserMcpProbeOut(ok=True, tools=[McpToolSchemaOut(**t) for t in tools])
+        return UserMcpProbeOut(
+            ok=True,
+            detected_transport=body.transport,
+            tools=[McpToolSchemaOut(**t) for t in tools],
+        )
     except external_mcp.ExternalMcpError as exc:
         if exc.status_code == 400:
             raise HTTPException(exc.status_code, exc.detail) from exc

@@ -1,13 +1,23 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { PendingControl } from "../../types";
 import BaseButton from "../ui/BaseButton.vue";
 import AppIcon from "../ui/AppIcon.vue";
 
-defineProps<{
+const props = defineProps<{
   control: PendingControl;
-  submittingChoice?: "once" | "deny" | null;
+  submittingChoice?: "once" | "session" | "deny" | null;
 }>();
-const emit = defineEmits<{ decide: ["once" | "deny"] }>();
+const emit = defineEmits<{ decide: ["once" | "session" | "deny"] }>();
+
+const riskReason = computed(() => {
+  const detail = props.control.detail;
+  return typeof detail?.risk_reason === "string" ? detail.risk_reason : "";
+});
+const riskLevel = computed(() => {
+  const detail = props.control.detail;
+  return typeof detail?.risk_level === "string" ? detail.risk_level : "";
+});
 </script>
 
 <template>
@@ -17,15 +27,29 @@ const emit = defineEmits<{ decide: ["once" | "deny"] }>();
         <AppIcon name="alert-triangle" class="h-4 w-4" :stroke-width="1.95" />
       </div>
       <div class="min-w-0 flex-1">
-        <p class="text-sm font-semibold text-fg">需要你的批准</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <p class="text-sm font-semibold text-fg">需要你的批准</p>
+          <span
+            v-if="riskLevel"
+            class="rounded-full bg-warning-weak px-2 py-0.5 text-[11px] font-medium text-warning"
+          >
+            风险：{{ riskLevel }}
+          </span>
+        </div>
         <p class="mt-1 text-[13px] leading-relaxed text-fg-muted">
           助理请求执行操作<span v-if="control.tool" class="font-medium text-fg">「{{ control.tool }}」</span>，是否允许？
+        </p>
+        <p
+          v-if="riskReason"
+          class="mt-1.5 rounded-lg bg-surface-muted px-2.5 py-1.5 text-[12px] leading-relaxed text-fg-muted"
+        >
+          风控说明：{{ riskReason }}
         </p>
         <pre
           v-if="control.preview"
           class="mt-3 max-h-40 overflow-auto rounded-lg bg-surface p-2.5 font-mono text-[12px] leading-relaxed text-fg-muted"
         >{{ control.preview }}</pre>
-        <div class="mt-3 flex gap-2">
+        <div class="mt-3 flex flex-wrap gap-2">
           <BaseButton
             size="sm"
             :loading="submittingChoice === 'once'"
@@ -33,6 +57,15 @@ const emit = defineEmits<{ decide: ["once" | "deny"] }>();
             @click="emit('decide', 'once')"
           >
             {{ submittingChoice === "once" ? "批准中…" : "允许一次" }}
+          </BaseButton>
+          <BaseButton
+            size="sm"
+            variant="secondary"
+            :loading="submittingChoice === 'session'"
+            :disabled="!!submittingChoice"
+            @click="emit('decide', 'session')"
+          >
+            {{ submittingChoice === "session" ? "授权中…" : "本会话同类放行" }}
           </BaseButton>
           <BaseButton
             size="sm"

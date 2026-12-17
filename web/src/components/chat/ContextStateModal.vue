@@ -16,7 +16,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   "jump-message": [messageId: string];
-  "open-memory-settings": [];
 }>();
 
 const loading = ref(false);
@@ -149,15 +148,7 @@ function formatDate(iso?: string | null): string {
       <!-- Top Architecture Summary Strip -->
       <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface/80 px-4 py-3 text-[12.5px]">
         <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="focus-ring inline-flex items-center gap-1.5 rounded-full bg-accent-weak px-2.5 py-1 font-medium text-accent transition-opacity hover:opacity-80"
-            @click="emit('open-memory-settings')"
-          >
-            <span>L0 常驻核心记忆</span>
-            <span class="tabular-nums font-semibold">{{ state?.pinned_memories_count ?? 0 }}</span>
-          </button>
-          <BaseBadge tone="gray">L2 已归档情景 {{ state?.episodes.length ?? 0 }} 段</BaseBadge>
+          <BaseBadge tone="gray">已归档情景 {{ state?.episodes.length ?? 0 }} 段</BaseBadge>
         </div>
         <div class="flex items-center gap-1.5">
           <BaseButton variant="soft" size="sm" rounded="full" :loading="archiving" @click="triggerArchiveNow">

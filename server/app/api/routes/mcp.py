@@ -8,7 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 from app.db.session import get_db
-from app.services import external_mcp, mcp_files, mcp_schedules, mcp_skills
+from app.services import (
+    external_mcp,
+    mcp_canvas,
+    mcp_feeds,
+    mcp_files,
+    mcp_notes,
+    mcp_notify,
+    mcp_schedules,
+    mcp_skills,
+)
 
 router = APIRouter(prefix="/api/internal/mcp", tags=["internal-mcp"])
 
@@ -195,6 +204,126 @@ async def mcp_schedules_get():
 
 @router.delete("/schedules")
 async def mcp_schedules_delete():
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/canvas")
+async def mcp_canvas_post(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_whitz_profile: str | None = Header(default=None),
+    x_whitz_namespace: str | None = Header(default=None),
+    mcp_session_id: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _handle_mcp_post(
+        request=request,
+        authorization=authorization,
+        namespace_header=x_whitz_namespace or x_whitz_profile,
+        mcp_session_id=mcp_session_id,
+        db=db,
+        server_name="whitz-canvas",
+        service_mod=mcp_canvas,
+    )
+
+
+@router.get("/canvas")
+async def mcp_canvas_get():
+    return Response(status_code=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+@router.delete("/canvas")
+async def mcp_canvas_delete():
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/notes")
+async def mcp_notes_post(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_whitz_profile: str | None = Header(default=None),
+    x_whitz_namespace: str | None = Header(default=None),
+    mcp_session_id: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _handle_mcp_post(
+        request=request,
+        authorization=authorization,
+        namespace_header=x_whitz_namespace or x_whitz_profile,
+        mcp_session_id=mcp_session_id,
+        db=db,
+        server_name="whitz-notes",
+        service_mod=mcp_notes,
+    )
+
+
+@router.get("/notes")
+async def mcp_notes_get():
+    return Response(status_code=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+@router.delete("/notes")
+async def mcp_notes_delete():
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/feeds")
+async def mcp_feeds_post(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_whitz_profile: str | None = Header(default=None),
+    x_whitz_namespace: str | None = Header(default=None),
+    mcp_session_id: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _handle_mcp_post(
+        request=request,
+        authorization=authorization,
+        namespace_header=x_whitz_namespace or x_whitz_profile,
+        mcp_session_id=mcp_session_id,
+        db=db,
+        server_name="whitz-feeds",
+        service_mod=mcp_feeds,
+    )
+
+
+@router.get("/feeds")
+async def mcp_feeds_get():
+    return Response(status_code=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+@router.delete("/feeds")
+async def mcp_feeds_delete():
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/notify")
+async def mcp_notify_post(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_whitz_profile: str | None = Header(default=None),
+    x_whitz_namespace: str | None = Header(default=None),
+    mcp_session_id: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _handle_mcp_post(
+        request=request,
+        authorization=authorization,
+        namespace_header=x_whitz_namespace or x_whitz_profile,
+        mcp_session_id=mcp_session_id,
+        db=db,
+        server_name="whitz-notify",
+        service_mod=mcp_notify,
+    )
+
+
+@router.get("/notify")
+async def mcp_notify_get():
+    return Response(status_code=status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+@router.delete("/notify")
+async def mcp_notify_delete():
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

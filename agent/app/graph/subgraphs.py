@@ -566,3 +566,15 @@ def build_coder_subgraph():
 
 def build_reviewer_subgraph():
     return _build_specialist_subgraph("reviewer")
+
+
+def build_analyst_subgraph():
+    return _build_specialist_subgraph("analyst")
+
+
+def build_writer_subgraph():
+    return _build_specialist_subgraph("writer")
+
+
+def build_custom_subgraph():
+    return _build_specialist_subgraph("custom")

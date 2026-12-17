@@ -21,7 +21,7 @@ def test_tool_catalog_resolves_builtin_and_external_mcp() -> None:
     exec_spec = DEFAULT_TOOL_CATALOG.resolve("execute_code")
     assert exec_spec.domain == "hitl"
     assert exec_spec.risk_level == "high_risk"
-    assert exec_spec.requires_hitl is True
+    assert exec_spec.governance_tier == "auto"
 
     ws_spec = DEFAULT_TOOL_CATALOG.resolve("read_workspace_file")
     assert ws_spec.domain == "workspace"
@@ -87,7 +87,7 @@ async def test_hook_pipeline_injects_conversation_id_and_sanitizes_untrusted_web
     web_res = await pipeline.execute(web_ctx, _fake_web)
     assert web_res.ok is True
     assert web_res.sanitized is True
-    assert "<untrusted_tool_result" in web_res.to_tool_message_content()
+    assert "<untrusted_data" in web_res.to_tool_message_content()
     assert any(e.get("type") == "guardrail.event" for e in events)
 
     metrics_text = generate_latest().decode("utf-8")

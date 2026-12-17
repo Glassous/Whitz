@@ -50,7 +50,6 @@ const SOURCE_TABS: { key: SourceTab; label: string }[] = [
   { key: "all", label: "全部" },
   { key: "chat", label: "对话" },
   { key: "file", label: "资料库正文" },
-  { key: "memory", label: "长期记忆" },
 ];
 
 const recentConversations = computed(() => {
@@ -72,11 +71,6 @@ const flatItems = computed<OmniboxItem[]>(() => {
       items.push({ kind: "file", key: `file:${f.file_id}:${f.locator}`, hit: f });
     }
   }
-  if (activeTab.value === "all" || activeTab.value === "memory") {
-    for (const m of res.memories ?? []) {
-      items.push({ kind: "memory", key: `memory:${m.entry_id}`, hit: m });
-    }
-  }
   if (activeTab.value === "all" || activeTab.value === "chat") {
     for (const c of res.chats ?? []) {
       items.push({ kind: "chat", key: `chat:${c.conversation_id}:${c.message_id ?? c.match_in}`, hit: c });
@@ -88,9 +82,8 @@ const flatItems = computed<OmniboxItem[]>(() => {
 function tabCount(tab: SourceTab): number | null {
   const res = results.value;
   if (!res || !query.value.trim()) return null;
-  if (tab === "all") return (res.files?.length ?? 0) + (res.memories?.length ?? 0) + (res.chats?.length ?? 0);
+  if (tab === "all") return (res.files?.length ?? 0) + (res.chats?.length ?? 0);
   if (tab === "file") return res.files?.length ?? 0;
-  if (tab === "memory") return res.memories?.length ?? 0;
   return res.chats?.length ?? 0;
 }
 

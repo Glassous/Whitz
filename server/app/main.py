@@ -18,6 +18,7 @@ from app.api.routes import (
     admin_quant,
     agent,
     auth,
+    canvas,
     chat,
     conversations,
     desktop,
@@ -31,6 +32,7 @@ from app.api.routes import (
     memory,
     models as models_routes,
     posts,
+    proactive,
     projects,
     schedules,
     search,
@@ -48,6 +50,7 @@ from app.services import (
     llm_gateway,
     ops_service,
     posts_service,
+    proactive_service,
     rag_jobs,
     realtime_bus,
     run_supervisor,
@@ -79,11 +82,13 @@ async def lifespan(app: FastAPI):
     run_supervisor.start_reconciler()
     scheduler_service.start_scheduler()
     posts_service.start_post_scheduler()
+    proactive_service.start_proactive_scheduler()
     rag_jobs.start_rag_job_worker()
     ops_service.start_alert_evaluator()
     yield
     await ops_service.stop_alert_evaluator()
     await rag_jobs.stop_rag_job_worker()
+    await proactive_service.stop_proactive_scheduler()
     await posts_service.stop_post_scheduler()
     await scheduler_service.stop_scheduler()
     await run_supervisor.stop_reconciler_and_supervisors()
@@ -150,6 +155,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_quant.router)
     app.include_router(models_routes.router)
     app.include_router(conversations.router)
+    app.include_router(canvas.router)
     app.include_router(projects.router)
     app.include_router(shares.router)
     app.include_router(files.router)
@@ -158,6 +164,7 @@ def create_app() -> FastAPI:
     app.include_router(search.router)
     app.include_router(skills.router)
     app.include_router(schedules.router)
+    app.include_router(proactive.router)
     app.include_router(posts.router)
     app.include_router(mcp.router)
     app.include_router(mcp_user.router)

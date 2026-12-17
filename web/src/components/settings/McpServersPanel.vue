@@ -9,12 +9,35 @@ import BaseModal from "../ui/BaseModal.vue";
 import FormError from "../ui/FormError.vue";
 import Spinner from "../ui/Spinner.vue";
 
+interface McpTemplateItem {
+  id: string;
+  name: string;
+  slug: string;
+  category: string;
+  description: string;
+  transport: "streamable_http" | "sse";
+  url: string;
+  auth_type: "none" | "bearer" | "headers";
+  header_key?: string;
+  credential_label?: string;
+  docs_hint?: string;
+}
+
 const servers = ref<UserMcpServer[]>([]);
+const templates = ref<McpTemplateItem[]>([]);
+const templatesExpanded = ref(true);
 const loading = ref(true);
 const error = ref<string | null>(null);
 const feedback = ref<string | null>(null);
 const expandedIds = ref<Record<string, boolean>>({});
 const busyId = ref<string | null>(null);
+
+// JSON quick import modal state
+const jsonModalOpen = ref(false);
+const jsonRawInput = ref("");
+const jsonImporting = ref(false);
+const jsonError = ref<string | null>(null);
+const activeTemplateHint = ref<string | null>(null);
 
 // Create / Edit modal state
 const modalOpen = ref(false);
@@ -59,7 +82,12 @@ async function fetchServers() {
   loading.value = true;
   error.value = null;
   try {
-    servers.value = await api.get<UserMcpServer[]>("/mcp-servers");
+    const [srvList, tplList] = await Promise.all([
+      api.get<UserMcpServer[]>("/mcp-servers"),
+      api.get<McpTemplateItem[]>("/mcp-servers/templates").catch(() => []),
+    ]);
+    servers.value = srvList;
+    templates.value = tplList;
   } catch (e) {
     error.value = extractError(e, "加载外部 MCP 服务列表失败");
   } finally {
@@ -67,8 +95,47 @@ async function fetchServers() {
   }
 }
 
+function applyTemplate(tpl: McpTemplateItem) {
+  editingId.value = null;
+  formName.value = tpl.name;
+  formSlug.value = tpl.slug;
+  formDesc.value = tpl.description;
+  formTransport.value = tpl.transport === "sse" ? "sse" : "streamable_http";
+  formUrl.value = tpl.url;
+  formAuthType.value = tpl.auth_type;
+  formToken.value = "";
+  formHeadersRaw.value = tpl.auth_type === "headers" && tpl.header_key ? `${tpl.header_key}: ` : "";
+  formEnabled.value = true;
+  probeResult.value = null;
+  formError.value = null;
+  activeTemplateHint.value = [tpl.credential_label, tpl.docs_hint].filter(Boolean).join(" — ");
+  modalOpen.value = true;
+}
+
+async function importFromJson() {
+  if (!jsonRawInput.value.trim()) return;
+  jsonImporting.value = true;
+  jsonError.value = null;
+  feedback.value = null;
+  try {
+    const created = await api.post<UserMcpServer[]>("/mcp-servers/import-json", {
+      raw_json: jsonRawInput.value,
+      sync_on_create: true,
+    });
+    servers.value.push(...created);
+    feedback.value = `已通过 JSON 导入 ${created.length} 个远程 MCP 服务`;
+    jsonModalOpen.value = false;
+    jsonRawInput.value = "";
+  } catch (e) {
+    jsonError.value = extractError(e, "JSON 导入失败");
+  } finally {
+    jsonImporting.value = false;
+  }
+}
+
 function openCreateModal() {
   editingId.value = null;
+  activeTemplateHint.value = null;
   formName.value = "";
   formSlug.value = "";
   formDesc.value = "";
@@ -105,14 +172,17 @@ async function testConnection() {
   probeResult.value = null;
   formError.value = null;
   try {
-    const res = await api.post<UserMcpProbeResult>("/mcp-servers/probe", {
-      transport: formTransport.value,
+    const res = await api.post<UserMcpProbeResult & { detected_transport?: string }>("/mcp-servers/probe", {
+      transport: "auto",
       url: formUrl.value.trim(),
       auth_type: formAuthType.value,
       token: formAuthType.value === "bearer" ? formToken.value.trim() || null : null,
       headers: formAuthType.value === "headers" ? parseHeaderLines(formHeadersRaw.value) : undefined,
     });
     probeResult.value = res;
+    if (res.ok && (res.detected_transport === "sse" || res.detected_transport === "streamable_http")) {
+      formTransport.value = res.detected_transport;
+    }
   } catch (e) {
     formError.value = extractError(e, "测试连接失败");
   } finally {
@@ -267,10 +337,60 @@ onMounted(() => {
           安全挂载外部 HTTP/SSE MCP 工具（支持 SSRF 防护、加密凭据存储与单工具人工审批策略）。本地 stdio 服务请使用桌面端 OpenCode。
         </p>
       </div>
-      <BaseButton size="sm" rounded="full" @click="openCreateModal">
-        <AppIcon name="plus" class="h-4 w-4" :stroke-width="2" />
-        接入 Remote MCP
-      </BaseButton>
+      <div class="flex flex-wrap items-center gap-2">
+        <BaseButton
+          size="sm"
+          variant="soft"
+          rounded="full"
+          @click="jsonError = null; jsonModalOpen = true"
+        >
+          粘贴 JSON 导入
+        </BaseButton>
+        <BaseButton size="sm" rounded="full" @click="openCreateModal">
+          <AppIcon name="plus" class="h-4 w-4" :stroke-width="2" />
+          接入 Remote MCP
+        </BaseButton>
+      </div>
+    </div>
+
+    <!-- Recommended Zero-OAuth MCP Template Gallery -->
+    <div v-if="templates.length > 0" class="rounded-[24px] bg-sidebar p-5 dark:bg-surface">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <p class="text-[13.5px] font-semibold text-fg">精选免 OAuth MCP 模板（一键接入）</p>
+          <p class="mt-0.5 text-[12px] text-fg-muted">点击模板自动填充地址与协议，仅需填入 API Key（部分完全免密钥）</p>
+        </div>
+        <button
+          type="button"
+          class="text-[12px] text-fg-muted hover:text-fg"
+          @click="templatesExpanded = !templatesExpanded"
+        >
+          {{ templatesExpanded ? "收起" : "展开" }}
+        </button>
+      </div>
+      <div v-if="templatesExpanded" class="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div
+          v-for="tpl in templates"
+          :key="tpl.id"
+          class="flex flex-col justify-between rounded-2xl bg-canvas p-3.5 transition-colors hover:bg-hover dark:bg-sidebar"
+        >
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[13.5px] font-semibold text-fg">{{ tpl.name }}</span>
+              <BaseBadge tone="gray">{{ tpl.category }}</BaseBadge>
+            </div>
+            <p class="mt-1 text-[12px] leading-relaxed text-fg-muted">{{ tpl.description }}</p>
+          </div>
+          <div class="mt-3 flex items-center justify-between gap-2">
+            <span class="truncate text-[11.5px] text-fg-faint">
+              {{ tpl.auth_type === "none" ? "免密钥" : "仅需 API Key" }} · {{ tpl.transport }}
+            </span>
+            <BaseButton size="sm" variant="soft" rounded="full" @click="applyTemplate(tpl)">
+              使用模板
+            </BaseButton>
+          </div>
+        </div>
+      </div>
     </div>
 
     <FormError v-if="error" :message="error" />
@@ -526,6 +646,10 @@ onMounted(() => {
           <p v-else class="text-danger">连接失败：{{ probeResult.error || "未知错误" }}</p>
         </div>
 
+        <div v-if="activeTemplateHint" class="rounded-2xl bg-canvas px-3.5 py-2.5 text-[12px] text-fg-muted">
+          {{ activeTemplateHint }}
+        </div>
+
         <FormError v-if="formError" :message="formError" />
       </div>
 
@@ -549,6 +673,36 @@ onMounted(() => {
           @click="saveServer"
         >
           保存
+        </BaseButton>
+      </template>
+    </BaseModal>
+
+    <!-- JSON Quick Import Modal -->
+    <BaseModal :open="jsonModalOpen" title="粘贴 JSON 一键导入 MCP" @close="jsonModalOpen = false">
+      <div class="space-y-3">
+        <p class="text-[12.5px] leading-relaxed text-fg-muted">
+          直接粘贴 Claude Desktop / Cursor / Windsurf 风格的 <code class="font-mono">mcpServers</code> JSON 配置片段（仅支持远程 HTTP/SSE URL，自动识别 Bearer Token 与 Headers）。
+        </p>
+        <textarea
+          v-model="jsonRawInput"
+          rows="8"
+          placeholder='{
+  "mcpServers": {
+    "context7": {
+      "url": "https://mcp.context7.com/mcp"
+    }
+  }
+}'
+          class="w-full rounded-2xl bg-surface p-3 font-mono text-[12.5px] text-fg outline-none ring-1 ring-border focus:ring-brand"
+        />
+        <FormError v-if="jsonError" :message="jsonError" />
+      </div>
+      <template #footer>
+        <BaseButton variant="ghost" rounded="full" :disabled="jsonImporting" @click="jsonModalOpen = false">
+          取消
+        </BaseButton>
+        <BaseButton rounded="full" :loading="jsonImporting" :disabled="!jsonRawInput.trim()" @click="importFromJson">
+          解析并导入
         </BaseButton>
       </template>
     </BaseModal>

@@ -3,6 +3,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { APP_SHELL_KEY } from "../layouts/AppShellLayout.vue";
 import { useConversationsStore } from "../stores/conversations";
+import { useCanvasStore } from "../stores/canvas";
 import { useChatStore } from "../stores/chat";
 import { useAuthStore } from "../stores/auth";
 import { useCreditsStore } from "../stores/credits";
@@ -21,8 +22,8 @@ import ChatInput from "../components/chat/ChatInput.vue";
 import PlanPanel from "../components/chat/PlanPanel.vue";
 import ApprovalCard from "../components/chat/ApprovalCard.vue";
 import ClarifyCard from "../components/chat/ClarifyCard.vue";
+import CanvasPane from "../components/chat/CanvasPane.vue";
 import ImageConfirmCard from "../components/chat/ImageConfirmCard.vue";
-import MemoryPendingCard from "../components/chat/MemoryPendingCard.vue";
 import SkillPendingCard from "../components/chat/SkillPendingCard.vue";
 import SchedulePendingCard from "../components/chat/SchedulePendingCard.vue";
 import SearchModal from "../components/chat/SearchModal.vue";
@@ -36,6 +37,7 @@ const route = useRoute();
 const router = useRouter();
 const shell = inject(APP_SHELL_KEY, null);
 const conversations = useConversationsStore();
+const canvasStore = useCanvasStore();
 const chat = useChatStore();
 const auth = useAuthStore();
 const credits = useCreditsStore();
@@ -496,9 +498,62 @@ function onSelectFileFromSearch(fileId: string, filename: string, conversationId
   onPreviewFile(buildSyntheticFile(fileId, filename, conversationId));
 }
 
-function onSelectMemoryFromSearch(_entryId: string) {
-  void router.push({ path: "/settings", query: { tab: "memory" } });
+async function onToggleCanvas() {
+  const cid = chat.convId ?? conversations.current?.id ?? null;
+  if (!cid) return;
+  if (canvasStore.open) {
+    canvasStore.close();
+    return;
+  }
+  await canvasStore.fetchForConversation(cid);
+  if (canvasStore.canvases.length > 0) {
+    await canvasStore.openCanvas(canvasStore.canvases[0].id);
+  } else {
+    await canvasStore.createCanvas(cid, {
+      title: "协同画布",
+      kind: "markdown",
+      content: "# 新画布\n\n在此输入内容，或选中片段让 AI 局部协同改写。",
+    });
+  }
+  showPlan.value = true;
+  if (panelWidth.value < 520) {
+    panelWidth.value = Math.min(maxPanelWidth(), 600);
+  }
 }
+
+async function onCanvasAiRewrite(payload: {
+  canvasId: string;
+  title: string;
+  version: number;
+  selectedText: string;
+  instruction: string;
+}) {
+  const prompt =
+    `请使用 patch_canvas 工具对画布「${payload.title}」（canvas_id=${payload.canvasId}，当前版本 v${payload.version}）中的以下选中片段执行局部协同修改：\n` +
+    `修改要求：${payload.instruction}\n\n` +
+    `选中原文：\n\`\`\`\n${payload.selectedText}\n\`\`\``;
+  await chat.send(prompt, []);
+}
+
+watch(
+  () => chat.convId,
+  (cid) => {
+    canvasStore.close();
+    if (cid) void canvasStore.fetchForConversation(cid);
+  },
+);
+
+watch(
+  () => canvasStore.open,
+  (isOpen) => {
+    if (isOpen) {
+      showPlan.value = true;
+      if (panelWidth.value < 520) {
+        panelWidth.value = Math.min(maxPanelWidth(), 600);
+      }
+    }
+  },
+);
 
 function onJumpContextMessage(messageId: string) {
   contextStateOpen.value = false;
@@ -813,26 +868,6 @@ async function onEditMessage(userMessageId: string, content: string) {
   }
 }
 
-async function onResolveMemory(id: string, action: "approve" | "reject", content?: string) {
-  const nextBusy = new Set(pendingBusyIds.value);
-  nextBusy.add(id);
-  pendingBusyIds.value = nextBusy;
-  const { [id]: _, ...restErrors } = pendingErrors.value;
-  pendingErrors.value = restErrors;
-  try {
-    await chat.resolvePendingMemory(id, action, content);
-  } catch (e: any) {
-    pendingErrors.value = {
-      ...pendingErrors.value,
-      [id]: e?.detail?.detail ?? e?.message ?? "操作失败，请重试",
-    };
-  } finally {
-    const afterBusy = new Set(pendingBusyIds.value);
-    afterBusy.delete(id);
-    pendingBusyIds.value = afterBusy;
-  }
-}
-
 async function onResolveSkill(id: string, action: "approve" | "reject") {
   const nextBusy = new Set(pendingBusyIds.value);
   nextBusy.add(id);
@@ -1135,8 +1170,51 @@ onBeforeUnmount(() => {
               <AppIcon name="external-link" class="h-3.5 w-3.5" :stroke-width="1.9" />
               <span class="hidden sm:inline">分享</span>
             </button>
+            <button
+              v-if="conversations.current?.id"
+              type="button"
+              class="focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors"
+              :class="canvasStore.open ? 'bg-brand-weak text-brand' : 'text-fg-muted hover:bg-hover hover:text-fg'"
+              title="打开协同生成式画布"
+              @click="onToggleCanvas"
+            >
+              <AppIcon name="file-text" class="h-3.5 w-3.5" :stroke-width="1.9" />
+              <span class="hidden sm:inline">画布</span>
+              <span
+                v-if="canvasStore.canvases.length > 0"
+                class="rounded-full bg-surface px-1.5 text-[10.5px] tabular-nums text-fg-muted"
+              >
+                {{ canvasStore.canvases.length }}
+              </span>
+            </button>
             <!-- 「上下文」按钮已隐藏（ContextStateModal 仍保留，可随时恢复） -->
           </div>
+        </div>
+
+        <div
+          v-if="realtime.proactiveToast"
+          class="mx-4 mt-2 flex items-center justify-between gap-2 rounded-2xl bg-brand-weak/70 px-3.5 py-2 text-[12.5px] text-fg"
+        >
+          <button
+            type="button"
+            class="min-w-0 flex-1 truncate text-left hover:underline"
+            @click="
+              if (realtime.proactiveToast?.conversation_id) {
+                void router.push({ name: 'chat-conversation', params: { id: realtime.proactiveToast.conversation_id } });
+              }
+              realtime.dismissProactiveToast();
+            "
+          >
+            <span class="font-semibold text-brand">助理主动消息：</span>
+            <span>{{ realtime.proactiveToast.summary }}</span>
+          </button>
+          <button
+            type="button"
+            class="shrink-0 rounded-full p-1 text-fg-muted hover:bg-hover hover:text-fg"
+            @click="realtime.dismissProactiveToast()"
+          >
+            <AppIcon name="close" class="h-3.5 w-3.5" />
+          </button>
         </div>
 
         <div class="relative min-h-0 flex-1">
@@ -1239,15 +1317,6 @@ onBeforeUnmount(() => {
                 @submit="chat.clarify"
               />
             </Transition>
-
-            <MemoryPendingCard
-              v-for="item in chat.pendingMemory"
-              :key="`mem-${item.id}`"
-              :item="item"
-              :busy="pendingBusyIds.has(item.id)"
-              :error="pendingErrors[item.id] ?? null"
-              @resolve="onResolveMemory"
-            />
 
             <SkillPendingCard
               v-for="item in chat.pendingSkills"
@@ -1369,7 +1438,13 @@ onBeforeUnmount(() => {
           />
         </div>
         <div class="h-full" :style="{ width: `${panelWidth}px` }">
+          <CanvasPane
+            v-if="canvasStore.open"
+            @close="canvasStore.close()"
+            @ai-rewrite="onCanvasAiRewrite"
+          />
           <PlanPanel
+            v-else
             v-model:active-tab="planTab"
             :file-scope="mainFileScope"
             :mode="isMainChat ? 'main' : 'side'"
@@ -1489,7 +1564,6 @@ onBeforeUnmount(() => {
       @close="searchOpen = false"
       @select="onSelectFromSearch"
       @select-file="onSelectFileFromSearch"
-      @select-memory="onSelectMemoryFromSearch"
     />
     <ContextStateModal
       :open="contextStateOpen"
@@ -1497,7 +1571,6 @@ onBeforeUnmount(() => {
       :conversation-title="headerTitle"
       @close="contextStateOpen = false"
       @jump-message="onJumpContextMessage"
-      @open-memory-settings="contextStateOpen = false; router.push({ path: '/settings', query: { tab: 'memory' } })"
     />
     <DeliverableModal
       :target="deliverableTarget"

@@ -140,6 +140,7 @@ async def _run_runtime_loop_checks() -> list[dict[str, Any]]:
             "conversation_id": tid2,
             "user_id": "eval-user",
             "memory_enabled": False,
+            "dynamic_hitl_tools": ["execute_code"],
         },
         config=cfg2,
     )

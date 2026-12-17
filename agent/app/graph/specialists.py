@@ -16,6 +16,21 @@ from app.tools.builtin_tools import (
     web_extract,
     web_search,
 )
+from app.tools.utility_tools import (
+    arxiv_search,
+    calculate_math,
+    csv_analyze,
+    datetime_toolkit,
+    github_public_inspect,
+    json_query,
+    mermaid_validate,
+    regex_extract,
+    rss_read,
+    text_diff,
+    unit_convert,
+    weather_forecast,
+    wikipedia_search,
+)
 
 ExternalMcpAccess = Literal["none", "non_hitl", "all"]
 
@@ -41,6 +56,9 @@ _RESEARCHER_INTERNAL_MCP = frozenset(
         "read_workspace_file",
         "search_workspace_files",
         "list_user_skills",
+        "list_feeds",
+        "fetch_feed_digest",
+        "list_notes_and_todos",
     }
 )
 _CODER_INTERNAL_MCP = frozenset(
@@ -51,6 +69,40 @@ _CODER_INTERNAL_MCP = frozenset(
         "search_workspace_files",
         "write_workspace_file",
         "edit_workspace_file",
+        "create_canvas",
+        "read_canvas",
+        "update_canvas",
+        "patch_canvas",
+        "list_canvases",
+    }
+)
+_ANALYST_INTERNAL_MCP = frozenset(
+    {
+        "list_workspace_files",
+        "inspect_workspace_file",
+        "read_workspace_file",
+        "search_workspace_files",
+        "write_workspace_file",
+        "create_canvas",
+        "read_canvas",
+        "update_canvas",
+        "patch_canvas",
+        "list_notes_and_todos",
+    }
+)
+_WRITER_INTERNAL_MCP = frozenset(
+    {
+        "list_workspace_files",
+        "inspect_workspace_file",
+        "read_workspace_file",
+        "write_workspace_file",
+        "edit_workspace_file",
+        "create_canvas",
+        "read_canvas",
+        "update_canvas",
+        "patch_canvas",
+        "list_canvases",
+        "list_notes_and_todos",
     }
 )
 _REVIEWER_INTERNAL_MCP = frozenset(
@@ -59,6 +111,8 @@ _REVIEWER_INTERNAL_MCP = frozenset(
         "inspect_workspace_file",
         "read_workspace_file",
         "search_workspace_files",
+        "read_canvas",
+        "list_canvases",
     }
 )
 
@@ -84,23 +138,27 @@ SPECIALIST_PROFILES: dict[str, SpecialistProfile] = {
                 "memory_search",
                 "memory_list",
                 "search_chat_history",
+                "wikipedia_search",
+                "arxiv_search",
+                "rss_read",
+                "github_public_inspect",
+                "weather_forecast",
+                "datetime_toolkit",
             }
         ),
         allowed_internal_mcp=_RESEARCHER_INTERNAL_MCP,
         external_mcp_access="non_hitl",
-        max_iterations=8,
+        max_iterations=10,
         allow_sandbox_proposal=False,
     ),
     "coder": SpecialistProfile(
         role="coder",
-        label="Coder 工程与分析子图",
-        description="工作区文件读写、数据分析与代码产出，支持返回可执行验证代码供主图 HITL 审批门运行",
+        label="Coder 工程与代码子图",
+        description="工作区文件读写、协同画布代码产出、文本 Diff 与脚本设计",
         system_prompt=(
-            "你是 Whitz 的 Coder 工程与数据分析子智能体。专注于阅读工作区数据/代码、编写高质量代码、"
-            "产出工作区文件并给出清晰实现说明。若代码需要实际运行验证，请在最终结论末尾附带一个 "
-            "```execute_proposal\n{\"language\": \"python\", \"reason\": \"验证原因\", \"code\": \"...\"}\n``` "
-            "代码块，主控智能体会立即通过安全审批门调用 `execute_code` 执行验证。调用 `web_search` 时"
-            "可根据资料来源自主选择 `provider=\"bocha\"`（国内/中文）或 `provider=\"tavily\"`（海外/英文）。"
+            "你是 Whitz 的 Coder 工程与代码子智能体。专注于阅读工作区代码/数据、编写高质量可运行实现、"
+            "使用工作区或协同画布（`create_canvas` / `patch_canvas`）产出代码与文档。"
+            "优先使用 `calculate_math`、`json_query`、`csv_analyze`、`text_diff`、`regex_extract`、`mermaid_validate` 等轻量工具做快速验证。"
         ),
         task_hint="code",
         allowed_builtin_names=frozenset(
@@ -110,12 +168,70 @@ SPECIALIST_PROFILES: dict[str, SpecialistProfile] = {
                 "web_extract",
                 "http_request",
                 "skill_view",
+                "calculate_math",
+                "json_query",
+                "csv_analyze",
+                "text_diff",
+                "regex_extract",
+                "mermaid_validate",
+                "github_public_inspect",
             }
         ),
         allowed_internal_mcp=_CODER_INTERNAL_MCP,
         external_mcp_access="non_hitl",
-        max_iterations=8,
+        max_iterations=10,
         allow_sandbox_proposal=True,
+    ),
+    "analyst": SpecialistProfile(
+        role="analyst",
+        label="Analyst 数据与决策分析子图",
+        description="结构化数据分析（CSV/JSON/统计计算）、对比综合与可视化画布产出",
+        system_prompt=(
+            "你是 Whitz 的 Analyst 数据与决策分析子智能体。擅长对 CSV/JSON/指标数据进行统计分析、单位与时间换算、"
+            "构建严谨的量化对比结论，并在需要时通过 `create_canvas` 输出 Markdown 报告或 HTML/Mermaid 可视化画布。"
+        ),
+        task_hint="reasoning",
+        allowed_builtin_names=frozenset(
+            {
+                "knowledge_search",
+                "web_search",
+                "web_extract",
+                "calculate_math",
+                "datetime_toolkit",
+                "unit_convert",
+                "json_query",
+                "csv_analyze",
+                "mermaid_validate",
+                "memory_search",
+            }
+        ),
+        allowed_internal_mcp=_ANALYST_INTERNAL_MCP,
+        external_mcp_access="non_hitl",
+        max_iterations=8,
+        allow_sandbox_proposal=False,
+    ),
+    "writer": SpecialistProfile(
+        role="writer",
+        label="Writer 长文与协同画布子图",
+        description="高质量长文起草、技术方案撰写与协同画布（Canvas）结构化精修",
+        system_prompt=(
+            "你是 Whitz 的 Writer 写作与协同画布子智能体。专注于产出结构清晰、表达凝练的长文、技术文档、邮件或演示稿，"
+            "优先使用 `create_canvas` / `patch_canvas` 在右侧画布交付内容，并保证引用准确、风格贴合用户偏好。"
+        ),
+        task_hint="default",
+        allowed_builtin_names=frozenset(
+            {
+                "knowledge_search",
+                "memory_search",
+                "web_search",
+                "mermaid_validate",
+                "text_diff",
+            }
+        ),
+        allowed_internal_mcp=_WRITER_INTERNAL_MCP,
+        external_mcp_access="none",
+        max_iterations=8,
+        allow_sandbox_proposal=False,
     ),
     "reviewer": SpecialistProfile(
         role="reviewer",
@@ -133,11 +249,48 @@ SPECIALIST_PROFILES: dict[str, SpecialistProfile] = {
                 "web_extract",
                 "memory_search",
                 "skill_view",
+                "text_diff",
+                "calculate_math",
+                "mermaid_validate",
             }
         ),
         allowed_internal_mcp=_REVIEWER_INTERNAL_MCP,
         external_mcp_access="none",
         max_iterations=6,
+        allow_sandbox_proposal=False,
+    ),
+    "custom": SpecialistProfile(
+        role="custom",
+        label="Custom 动态专家子图",
+        description="按主智能体动态指定的角色目标与工具范围执行独立子任务",
+        system_prompt=(
+            "你是 Whitz 的动态专家子智能体。请严格围绕主智能体分派的角色定位与子任务目标，合理调用可用工具，"
+            "在有限步数内交付结构化、可验证的精炼结论。"
+        ),
+        task_hint="default",
+        allowed_builtin_names=frozenset(
+            {
+                "knowledge_search",
+                "web_search",
+                "web_extract",
+                "calculate_math",
+                "datetime_toolkit",
+                "unit_convert",
+                "json_query",
+                "csv_analyze",
+                "text_diff",
+                "regex_extract",
+                "mermaid_validate",
+                "wikipedia_search",
+                "arxiv_search",
+                "rss_read",
+                "weather_forecast",
+                "memory_search",
+            }
+        ),
+        allowed_internal_mcp=_RESEARCHER_INTERNAL_MCP | _WRITER_INTERNAL_MCP,
+        external_mcp_access="non_hitl",
+        max_iterations=8,
         allow_sandbox_proposal=False,
     ),
 }
@@ -153,6 +306,19 @@ _BUILTIN_TOOL_BY_NAME: dict[str, BaseTool] = {
         memory_search,
         memory_list,
         search_chat_history,
+        calculate_math,
+        datetime_toolkit,
+        unit_convert,
+        json_query,
+        csv_analyze,
+        text_diff,
+        regex_extract,
+        mermaid_validate,
+        weather_forecast,
+        wikipedia_search,
+        arxiv_search,
+        rss_read,
+        github_public_inspect,
     )
 }
 

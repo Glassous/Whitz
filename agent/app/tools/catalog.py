@@ -11,11 +11,17 @@ from pydantic import BaseModel, Field
 
 ToolRiskLevel = Literal["read", "write", "high_risk"]
 ToolTrustLevel = Literal["trusted", "untrusted_external"]
+ToolGovernanceTier = Literal["auto", "ai_review", "always_human"]
 ToolDomain = Literal[
     "rag",
     "memory",
     "web",
     "workspace",
+    "canvas",
+    "notes",
+    "feeds",
+    "notify",
+    "utility",
     "schedule",
     "skill",
     "chat_history",
@@ -37,6 +43,8 @@ class ToolSpec:
     requires_hitl: bool = False
     requires_conversation_id: bool = False
     source: Literal["builtin", "internal_mcp", "external_mcp"] = "builtin"
+    governance_tier: ToolGovernanceTier = "auto"
+    egress_capable: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +55,8 @@ class ToolSpec:
             "requires_hitl": self.requires_hitl,
             "requires_conversation_id": self.requires_conversation_id,
             "source": self.source,
+            "governance_tier": self.governance_tier,
+            "egress_capable": self.egress_capable,
         }
 
 
@@ -91,7 +101,14 @@ _DEFAULT_SPECS: dict[str, ToolSpec] = {
     # Web / External HTTP (untrusted external outputs!)
     "web_search": ToolSpec("web_search", domain="web", risk_level="read", trust_level="untrusted_external"),
     "web_extract": ToolSpec("web_extract", domain="web", risk_level="read", trust_level="untrusted_external"),
-    "http_request": ToolSpec("http_request", domain="web", risk_level="write", trust_level="untrusted_external"),
+    "http_request": ToolSpec(
+        "http_request",
+        domain="web",
+        risk_level="write",
+        trust_level="untrusted_external",
+        governance_tier="ai_review",
+        egress_capable=True,
+    ),
     # Chat history & UI reaction
     "search_chat_history": ToolSpec("search_chat_history", domain="chat_history", risk_level="read", trust_level="trusted"),
     "read_conversation_history": ToolSpec("read_conversation_history", domain="chat_history", risk_level="read", trust_level="trusted"),
@@ -103,9 +120,15 @@ _DEFAULT_SPECS: dict[str, ToolSpec] = {
     # Skills
     "skill_view": ToolSpec("skill_view", domain="skill", risk_level="read", trust_level="trusted"),
     # HITL / High-risk
-    "clarify": ToolSpec("clarify", domain="hitl", risk_level="read", trust_level="trusted", requires_hitl=True),
-    "execute_code": ToolSpec("execute_code", domain="hitl", risk_level="high_risk", trust_level="trusted", requires_hitl=True),
-    "generate_image": ToolSpec("generate_image", domain="hitl", risk_level="high_risk", trust_level="trusted", requires_hitl=True),
+    "clarify": ToolSpec(
+        "clarify", domain="hitl", risk_level="read", trust_level="trusted", requires_hitl=True, governance_tier="always_human"
+    ),
+    "execute_code": ToolSpec(
+        "execute_code", domain="hitl", risk_level="high_risk", trust_level="trusted", requires_hitl=False, governance_tier="auto"
+    ),
+    "generate_image": ToolSpec(
+        "generate_image", domain="hitl", risk_level="write", trust_level="trusted", requires_hitl=False, governance_tier="auto"
+    ),
     # Internal MCP: Workspace files
     "list_workspace_files": ToolSpec(
         "list_workspace_files", domain="workspace", risk_level="read", trust_level="trusted",
@@ -145,7 +168,84 @@ _DEFAULT_SPECS: dict[str, ToolSpec] = {
     ),
     "delete_scheduled_task": ToolSpec(
         "delete_scheduled_task", domain="schedule", risk_level="high_risk", trust_level="trusted",
+        requires_conversation_id=True, source="internal_mcp", governance_tier="ai_review",
+    ),
+    # Built-in Utilities (zero-OAuth, lightweight)
+    "calculate_math": ToolSpec("calculate_math", domain="utility", risk_level="read", trust_level="trusted"),
+    "datetime_toolkit": ToolSpec("datetime_toolkit", domain="utility", risk_level="read", trust_level="trusted"),
+    "unit_convert": ToolSpec("unit_convert", domain="utility", risk_level="read", trust_level="trusted"),
+    "json_query": ToolSpec("json_query", domain="utility", risk_level="read", trust_level="trusted"),
+    "csv_analyze": ToolSpec("csv_analyze", domain="utility", risk_level="read", trust_level="trusted"),
+    "text_diff": ToolSpec("text_diff", domain="utility", risk_level="read", trust_level="trusted"),
+    "regex_extract": ToolSpec("regex_extract", domain="utility", risk_level="read", trust_level="trusted"),
+    "weather_forecast": ToolSpec("weather_forecast", domain="web", risk_level="read", trust_level="untrusted_external"),
+    "wikipedia_search": ToolSpec("wikipedia_search", domain="web", risk_level="read", trust_level="untrusted_external"),
+    "arxiv_search": ToolSpec("arxiv_search", domain="web", risk_level="read", trust_level="untrusted_external"),
+    "rss_read": ToolSpec("rss_read", domain="feeds", risk_level="read", trust_level="untrusted_external"),
+    "github_public_inspect": ToolSpec("github_public_inspect", domain="web", risk_level="read", trust_level="untrusted_external"),
+    "mermaid_validate": ToolSpec("mermaid_validate", domain="utility", risk_level="read", trust_level="trusted"),
+    # Internal MCP: Canvas
+    "create_canvas": ToolSpec(
+        "create_canvas", domain="canvas", risk_level="write", trust_level="trusted",
         requires_conversation_id=True, source="internal_mcp",
+    ),
+    "read_canvas": ToolSpec(
+        "read_canvas", domain="canvas", risk_level="read", trust_level="trusted",
+        requires_conversation_id=True, source="internal_mcp",
+    ),
+    "update_canvas": ToolSpec(
+        "update_canvas", domain="canvas", risk_level="write", trust_level="trusted",
+        requires_conversation_id=True, source="internal_mcp",
+    ),
+    "patch_canvas": ToolSpec(
+        "patch_canvas", domain="canvas", risk_level="write", trust_level="trusted",
+        requires_conversation_id=True, source="internal_mcp",
+    ),
+    "list_canvases": ToolSpec(
+        "list_canvases", domain="canvas", risk_level="read", trust_level="trusted",
+        requires_conversation_id=True, source="internal_mcp",
+    ),
+    "revert_canvas": ToolSpec(
+        "revert_canvas", domain="canvas", risk_level="write", trust_level="trusted",
+        requires_conversation_id=True, source="internal_mcp",
+    ),
+    # Internal MCP: Notes & Todos
+    "list_notes_and_todos": ToolSpec(
+        "list_notes_and_todos", domain="notes", risk_level="read", trust_level="trusted", source="internal_mcp",
+    ),
+    "create_note_or_todo": ToolSpec(
+        "create_note_or_todo", domain="notes", risk_level="write", trust_level="trusted", source="internal_mcp",
+    ),
+    "update_note_or_todo": ToolSpec(
+        "update_note_or_todo", domain="notes", risk_level="write", trust_level="trusted", source="internal_mcp",
+    ),
+    "complete_todo": ToolSpec(
+        "complete_todo", domain="notes", risk_level="write", trust_level="trusted", source="internal_mcp",
+    ),
+    "delete_note_or_todo": ToolSpec(
+        "delete_note_or_todo", domain="notes", risk_level="high_risk", trust_level="trusted",
+        source="internal_mcp", governance_tier="ai_review",
+    ),
+    # Internal MCP: Feeds (RSS/Atom)
+    "list_feeds": ToolSpec(
+        "list_feeds", domain="feeds", risk_level="read", trust_level="trusted", source="internal_mcp",
+    ),
+    "subscribe_feed": ToolSpec(
+        "subscribe_feed", domain="feeds", risk_level="write", trust_level="trusted", source="internal_mcp",
+    ),
+    "unsubscribe_feed": ToolSpec(
+        "unsubscribe_feed", domain="feeds", risk_level="write", trust_level="trusted", source="internal_mcp",
+    ),
+    "fetch_feed_digest": ToolSpec(
+        "fetch_feed_digest", domain="feeds", risk_level="read", trust_level="untrusted_external", source="internal_mcp",
+    ),
+    # Internal MCP: Notify (External push)
+    "list_notification_channels": ToolSpec(
+        "list_notification_channels", domain="notify", risk_level="read", trust_level="trusted", source="internal_mcp",
+    ),
+    "send_notification": ToolSpec(
+        "send_notification", domain="notify", risk_level="write", trust_level="trusted",
+        source="internal_mcp", governance_tier="ai_review", egress_capable=True,
     ),
 }
 
@@ -164,14 +264,18 @@ class ToolCatalog:
     def resolve(self, name: str, tool_obj: BaseTool | None = None) -> ToolSpec:
         tool_meta = (getattr(tool_obj, "metadata", None) or {}) if tool_obj is not None else {}
         if tool_meta.get("whitz_external_mcp"):
+            req_hitl = bool(tool_meta.get("requires_hitl", False))
+            read_only = bool(tool_meta.get("read_only_hint", False))
             return ToolSpec(
                 name=name,
                 domain="external_mcp",
-                risk_level="write",
+                risk_level="read" if read_only else "write",
                 trust_level="untrusted_external",
-                requires_hitl=bool(tool_meta.get("requires_hitl", False)),
+                requires_hitl=req_hitl,
                 requires_conversation_id=False,
                 source="external_mcp",
+                governance_tier="always_human" if req_hitl else ("auto" if read_only else "ai_review"),
+                egress_capable=not read_only,
             )
         if name in self._specs:
             return self._specs[name]

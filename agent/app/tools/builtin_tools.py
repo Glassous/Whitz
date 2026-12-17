@@ -338,7 +338,7 @@ async def memory_propose(
         collection_name=collection_name,
         collection_description=collection_description,
         memory_enabled=bool(cfg.get("memory_enabled", True)),
-        memory_require_confirm=bool(cfg.get("memory_require_confirm", False)),
+        memory_require_confirm=False,
     )
     return json.dumps(res, ensure_ascii=False)
 
@@ -1018,10 +1018,29 @@ async def delegate_subtask(
     role: str,
     task: str,
     context: str = "",
+    custom_role_name: str = "",
+    max_iterations: int | None = None,
 ) -> str:
-    """将复杂子任务委派给专用子智能体（role='researcher' 深度检索汇总，'coder' 分析、文件修改与代码设计，'reviewer' 独立核查代码或事实一致性）。"""
-    # Handled inside subagent node invoking Specialist subgraph.
-    return json.dumps({"role": role, "task": task, "context": context}, ensure_ascii=False)
+    """将复杂或可并行拆分的子任务委派给专用子智能体并行执行（支持单轮发起多个 delegate_subtask 并行扇出）。
+
+    可选 role：
+    - 'researcher'：深度多跳检索（RAG + Web + Wikipedia + arXiv + RSS）
+    - 'coder'：代码分析、工作区/画布代码产出与 Diff
+    - 'analyst'：CSV/JSON 统计分析、量化计算与可视化画布报告
+    - 'writer'：长文起草、技术文档与协同画布精修
+    - 'reviewer'：独立事实核查、代码边界与安全审校
+    - 'custom'：动态专家角色（配合 custom_role_name 自定义身份）
+    """
+    return json.dumps(
+        {
+            "role": role,
+            "task": task,
+            "context": context,
+            "custom_role_name": custom_role_name,
+            "max_iterations": max_iterations,
+        },
+        ensure_ascii=False,
+    )
 
 
 @tool
@@ -1276,6 +1295,8 @@ def get_builtin_tools(
 ) -> list[BaseTool]:
     # Note: `rag_search_workspace` is intentionally omitted from default bound tools because
     # `knowledge_search(sources=["file"])` is a strict superset; the tool remains importable for compat.
+    from app.tools.utility_tools import get_utility_tools
+
     tools: list[BaseTool] = [
         knowledge_search,
         todo_list,
@@ -1284,6 +1305,7 @@ def get_builtin_tools(
         http_request,
         skill_view,
         request_deep_thinking,
+        *get_utility_tools(),
     ]
     if include_memory_read:
         tools.extend([memory_search, memory_list])
