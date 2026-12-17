@@ -65,6 +65,8 @@ fun AnimatedVisibilityScope.SecondaryPageSurface(
     predictiveSwipeEdge: Int = 0,
     predictiveTouchYOffsetPx: () -> Float = { 0f },
     modifier: Modifier = Modifier,
+    // 未贴顶的任务卡自行绘制透明头部，贴顶后沿用完整的页面投影、裁切和返回手势。
+    floating: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val sharedScope = LocalSharedTransitionScope.current
@@ -145,7 +147,7 @@ fun AnimatedVisibilityScope.SecondaryPageSurface(
                 val pred = predictiveProgress()
                 val enterVal = enterProgressState?.value ?: 0f
                 val exitVal = exitProgressState?.value ?: 0f
-                val cornerPx = if (hasOrigin) {
+                val cornerPx = if (floating) 0f else if (hasOrigin) {
                     predictiveExitCornerPx * pred
                 } else {
                     maxOf(
@@ -166,16 +168,16 @@ fun AnimatedVisibilityScope.SecondaryPageSurface(
                     shape = RectangleShape
                     clip = false
                 }
-                shadowElevation = maxElevationPx * maxOf(pred, if (hasOrigin) 0f else exitVal)
+                shadowElevation = if (floating) 0f else maxElevationPx * maxOf(pred, if (hasOrigin) 0f else exitVal)
             }
-            .background(LocalWhitzColors.current.canvas)
+            .background(if (floating) androidx.compose.ui.graphics.Color.Transparent else LocalWhitzColors.current.canvas)
             .drawWithContent {
                 drawContent()
                 val pred = predictiveProgress()
                 val enterVal = enterProgressState?.value ?: 0f
                 val exit = if (hasOrigin) 0f else (exitProgressState?.value ?: 0f)
                 val outlineAlpha = (maxOf(pred, exit) * 0.45f).coerceIn(0f, 0.45f)
-                if (outlineAlpha > 0.01f) {
+                if (!floating && outlineAlpha > 0.01f) {
                     val cornerPx = if (hasOrigin) {
                         predictiveExitCornerPx * pred
                     } else {

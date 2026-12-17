@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -145,6 +146,7 @@ fun GaussianDrawerLayout(
     modifier: Modifier = Modifier,
     gesturesEnabled: Boolean = true,
     predictiveBackEnabled: Boolean = true,
+    retainOpen: Boolean = false,
     drawerContent: @Composable (bodyModifier: Modifier, footerModifier: Modifier) -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -156,6 +158,10 @@ fun GaussianDrawerLayout(
     val hardwareAccelerated = LocalView.current.isHardwareAccelerated
 
     val currentGesturesEnabled by rememberUpdatedState(gesturesEnabled)
+    val retained by rememberUpdatedState(retainOpen)
+    androidx.compose.runtime.LaunchedEffect(retainOpen) {
+        if (retainOpen) state.open()
+    }
 
     val minDragRangePx = with(density) { 260.dp.toPx() }
 
@@ -167,7 +173,7 @@ fun GaussianDrawerLayout(
     }
 
     // 侧栏展开时的系统预测性返回：跟手降低进度，提交则关闭、取消则弹回打开态
-    PredictiveBackHandler(enabled = predictiveBackEnabled && state.isVisible) { backEvents ->
+    PredictiveBackHandler(enabled = !retainOpen && predictiveBackEnabled && state.isVisible) { backEvents ->
         val startProgress = state.progress.coerceIn(0f, 1f)
         state.dragTo(startProgress)
         try {
@@ -192,7 +198,7 @@ fun GaussianDrawerLayout(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val opening = !state.isVisible
-                    if (opening && !currentGesturesEnabled) return@awaitEachGesture
+                    if (retained || (opening && !currentGesturesEnabled)) return@awaitEachGesture
 
                     val range = (size.width * 0.72f).coerceAtLeast(minDragRangePx)
                     val tracker = VelocityTracker()
@@ -204,7 +210,7 @@ fun GaussianDrawerLayout(
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
+                            if (retained || !change.pressed) break
 
                             val delta = change.positionChange()
                             dx += delta.x
@@ -234,7 +240,7 @@ fun GaussianDrawerLayout(
                         }
                     } finally {
                         state.preview = 0f
-                        if (locked) {
+                        if (locked && !retained) {
                             val velocity = tracker.calculateVelocity().x
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 state.settle(velocity, range)
@@ -244,11 +250,11 @@ fun GaussianDrawerLayout(
                 }
             },
     ) {
-        val visible = state.isVisible
+        val visible = retainOpen || state.isVisible
         // 提前建立绘制缓存，首次右滑不再临时挂载整条模糊链。静止时只绘制原内容。
         val background = remember(state, colors, hardwareAccelerated) {
             if (hardwareAccelerated) {
-                Modifier.progressiveDrawerBlur(state, colors)
+                Modifier.progressiveChatBlur(colors) { state.backgroundProgress }
             } else {
                 Modifier.graphicsLayer { alpha = 1f - state.backgroundProgress.coerceIn(0f, 1f) }
             }
@@ -301,9 +307,11 @@ private const val BlurSteps = 5
  * 每层将上一层缩小一半，再以固定半径滤波。拖动只改变相邻层的混合权重，
  * 不改变采样网格。所有层都引用同一份聊天绘制内容，不截屏，也不复制聊天组件。
  */
-private fun Modifier.progressiveDrawerBlur(
-    state: GaussianDrawerState,
+internal fun Modifier.progressiveChatBlur(
     colors: WhitzExtendedColors,
+    blurRadius: Dp = 26.dp,
+    shadeStrength: Float = 1f,
+    progress: () -> Float,
 ) = drawWithCache {
     val fullSize = IntSize(size.width.toInt(), size.height.toInt())
     val sizes = List(BlurSteps + 1) { level ->
@@ -314,7 +322,7 @@ private fun Modifier.progressiveDrawerBlur(
         )
     }
     // 各层方差相加。五级折回原尺寸后的标准差约为 37 倍单层半径。
-    val radius = 26.dp.toPx() / 37f
+    val radius = blurRadius.toPx() / 37f
     val blur = BlurEffect(radius, radius, TileMode.Clamp)
     val levels = List(BlurSteps + 1) { index ->
         obtainGraphicsLayer().apply {
@@ -358,7 +366,7 @@ private fun Modifier.progressiveDrawerBlur(
     }
 
     onDrawWithContent {
-        val p = state.backgroundProgress.coerceIn(0f, 1f)
+        val p = progress().coerceIn(0f, 1f)
         if (p == 0f || size.isEmpty()) {
             drawContent()
             return@onDrawWithContent
@@ -399,6 +407,6 @@ private fun Modifier.progressiveDrawerBlur(
                 drawLayer(layer)
             }
         }
-        drawRect(shade, alpha = p)
+        drawRect(shade, alpha = p * shadeStrength)
     }
 }

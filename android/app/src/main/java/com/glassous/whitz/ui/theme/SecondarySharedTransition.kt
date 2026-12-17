@@ -41,7 +41,7 @@ enum class SecondarySharedOrigin(
     val cornerRadius: Dp,
     val scaleOriginContent: Boolean = true
 ) {
-    // 宽屏常驻侧栏一级入口
+    // 手机抽屉和宽屏常驻侧栏的一级入口
     SIDEBAR_POSTS("card_sidebar_posts", "title_sidebar_posts", 12.dp),
     SIDEBAR_LIBRARY("card_sidebar_library", "title_sidebar_library", 12.dp),
     SIDEBAR_SCHEDULES("card_sidebar_schedules", "title_sidebar_schedules", 12.dp),
@@ -76,6 +76,13 @@ enum class SecondarySharedOrigin(
     POSTS_GUIDE_MEMORY("card_posts_guide_memory", "title_posts_guide_memory", 14.dp),
     SCHEDULES_ADD("card_schedules_add", null, 20.dp, scaleOriginContent = false),
 }
+
+internal val SecondarySharedOrigin.isSidebar: Boolean
+    get() = when (this) {
+        SecondarySharedOrigin.SIDEBAR_SETTINGS, SecondarySharedOrigin.SIDEBAR_LIBRARY,
+        SecondarySharedOrigin.SIDEBAR_SCHEDULES, SecondarySharedOrigin.SIDEBAR_POSTS -> true
+        else -> false
+    }
 
 /** 顶层 [androidx.compose.animation.SharedTransitionLayout] 提供的共享作用域。 */
 @OptIn(ExperimentalSharedTransitionApi::class)

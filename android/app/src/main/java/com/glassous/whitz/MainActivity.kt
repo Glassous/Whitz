@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,6 +42,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -102,6 +104,7 @@ import com.glassous.whitz.ui.theme.LocalSuppressedReturnOriginState
 import com.glassous.whitz.ui.theme.SecondaryPageNavigator
 import com.glassous.whitz.ui.theme.SecondaryPageSurface
 import com.glassous.whitz.ui.theme.SecondarySharedOrigin
+import com.glassous.whitz.ui.theme.isSidebar
 import com.glassous.whitz.ui.theme.WhitzTheme
 import com.glassous.whitz.ui.theme.isWhitzDarkTheme
 import kotlin.coroutines.cancellation.CancellationException
@@ -549,13 +552,20 @@ private fun WhitzMainWithSecondaryHost(
         val anyLevelRunning by remember {
             derivedStateOf { levelTransitionRunning.any { it } }
         }
-        LaunchedEffect(sharedTransitionActive, anyLevelRunning) {
+        LaunchedEffect(sharedTransitionActive, anyLevelRunning, returningOrigin) {
+            // 出栈与共享层首次布局之间可能有一帧空档。无动画时也要释放返回保护。
+            if (returningOrigin != null && !sharedTransitionActive && !anyLevelRunning) {
+                withFrameNanos { }
+            }
             if (!sharedTransitionActive && !anyLevelRunning) {
                 returningOrigin = null
                 suppressedReturnOriginState.value = null
             }
         }
 
+        // 保留整个次级栈的根入口，并覆盖出栈后共享元素飞回的时间。
+        val retainSidebar = secondaryStack.firstOrNull()?.origin?.isSidebar == true ||
+            returningOrigin?.isSidebar == true
         val activeReturningOrigin by rememberUpdatedState(
             returningOrigin.takeIf {
                 it != null && suppressedReturnOriginState.value == null && (sharedTransitionActive || anyLevelRunning)
@@ -574,7 +584,7 @@ private fun WhitzMainWithSecondaryHost(
                     .fillMaxSize()
                     .detectDragWithoutConsuming {
                         activeReturningOrigin?.let { targetOrigin ->
-                            suppressedReturnOriginState.value = targetOrigin
+                            if (!targetOrigin.isSidebar) suppressedReturnOriginState.value = targetOrigin
                         }
                     },
             ) {
@@ -597,10 +607,11 @@ private fun WhitzMainWithSecondaryHost(
                                 drawRect(ComposeColor.Black.copy(alpha = 0.18f * depth))
                             }
                         }
-                        .then(if (hasActiveSecondary) Modifier.blockPointerInput() else Modifier),
+                        .then(if (hasActiveSecondary || retainSidebar) Modifier.blockPointerInput() else Modifier),
                 ) {
                     ChatScreen(
                         vm = chatVm,
+                        retainSidebar = retainSidebar,
                         onOpenSettings = {
                             openSecondary(SettingsRoutes.HOME, null)
                         },
@@ -633,6 +644,9 @@ private fun WhitzMainWithSecondaryHost(
                         },
                     )
                 }
+
+                // 共享元素还在飞回时避免连续返回提前移除下方入口。
+                BackHandler(enabled = retainSidebar && !hasActiveSecondary) { }
 
                 // 两阶段预测性返回手势监听：位于次级页面内容之前，确保页面内部 BackHandler（如文件预览/灯箱）优先
                 PredictiveBackHandler(enabled = activeSecondary != null) { progressFlow ->

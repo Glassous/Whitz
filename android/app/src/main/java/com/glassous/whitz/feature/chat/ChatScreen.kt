@@ -373,6 +373,7 @@ private class FileTokenVisualTransformation(
 @Composable
 fun ChatScreen(
     vm: ChatViewModel,
+    retainSidebar: Boolean = false,
     onOpenSettings: () -> Unit,
     onOpenSettingsWithOrigin: (SecondarySharedOrigin?) -> Unit = { onOpenSettings() },
     onOpenSettingsRoute: (String) -> Unit = {},
@@ -391,7 +392,7 @@ fun ChatScreen(
     val authReady by vm.authReady.collectAsState()
     val colors = LocalWhitzColors.current
     val oneHanded = LocalOneHandedConfig.current
-    val drawerState = rememberGaussianDrawerState()
+    val drawerState = rememberGaussianDrawerState(initialOpen = retainSidebar)
     val scope = rememberCoroutineScope()
     val conversationScrollKey = ui.currentConvId ?: "local-new"
     val listState = rememberSaveable(conversationScrollKey, saver = LazyListState.Saver) {
@@ -705,6 +706,12 @@ fun ChatScreen(
         }
     }
 
+    // 注册在预览和弹窗之前，让它们优先消费返回事件。
+    val taskMotion = rememberTaskPanelMotion(
+        open = mainPanelOpen && ui.isMainChat,
+        onDismiss = { mainPanelOpen = false },
+    )
+
     // Back key handling: overlays & drawer close before exiting
     BackHandler(enabled = ui.deliverablePreview != null) { vm.closeDeliverable() }
     BackHandler(enabled = ui.imageLightbox != null) { vm.closeImageLightbox() }
@@ -716,7 +723,6 @@ fun ChatScreen(
     BackHandler(enabled = editingMessage != null) { cancelEdit() }
     BackHandler(enabled = showSearch) { showSearch = false }
     BackHandler(enabled = showLibraryPicker) { showLibraryPicker = false }
-    BackHandler(enabled = mainPanelOpen) { mainPanelOpen = false }
     BackHandler(enabled = composerExpanded) { composerExpanded = false }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(colors.canvas)) {
@@ -821,6 +827,8 @@ fun ChatScreen(
                         val statusTop = statusTopDp
                         val navBottom = navBottomDp
 
+                    // 共享元素在 SharedTransitionLayout 的上层绘制，只对下方聊天内容采样。
+                    Box(modifier = Modifier.fillMaxSize().taskPanelBackdrop(taskMotion)) {
                     // 1. Messages or Empty State (also the blur source for the floating header)
                     Box(
                         modifier = Modifier
@@ -1081,14 +1089,14 @@ fun ChatScreen(
 
                         if (ui.isMainChat) {
                             val mainAvatarUrl = vm.resolveAssetUrl(user?.assistantAvatarUrl)
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = !mainPanelOpen,
-                                enter = fadeIn(tween(220)),
-                                exit = fadeOut(tween(180)),
+                            taskMotion.transition.AnimatedVisibility(
+                                visible = { !it },
+                                enter = androidx.compose.animation.EnterTransition.None,
+                                exit = androidx.compose.animation.ExitTransition.None,
                                 modifier = Modifier.align(Alignment.TopCenter),
                             ) {
                                 val avatarSharedModifier = with(this@SharedTransitionLayout) {
-                                    Modifier.sharedBounds(
+                                    Modifier.sharedElement(
                                         sharedContentState = rememberSharedContentState(key = SHARED_KEY_ASSISTANT_AVATAR),
                                         animatedVisibilityScope = this@AnimatedVisibility,
                                         boundsTransform = MainAssistantBoundsTransform,
@@ -1138,6 +1146,7 @@ fun ChatScreen(
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Surface(
+                                        modifier = nameSharedModifier,
                                         shape = CircleShape,
                                         color = colors.surface.copy(alpha = 0.80f),
                                         border = BorderStroke(0.5.dp, colors.line.copy(alpha = 0.65f)),
@@ -1149,7 +1158,7 @@ fun ChatScreen(
                                             color = colors.fg,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = nameSharedModifier
+                                            modifier = Modifier
                                                 .padding(horizontal = 14.dp, vertical = 4.dp)
                                                 .widthIn(max = 200.dp),
                                         )
@@ -2257,13 +2266,16 @@ fun ChatScreen(
                             .padding(bottom = 90.dp),
                     )
 
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = ui.isMainChat && mainPanelOpen,
-                        enter = fadeIn(tween(240)),
-                        exit = fadeOut(tween(280)),
+                    } // Chat backdrop
+
+                    taskMotion.transition.AnimatedVisibility(
+                        visible = { it },
+                        enter = androidx.compose.animation.EnterTransition.None,
+                        exit = androidx.compose.animation.ExitTransition.None,
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         MainChatTaskPanelOverlay(
+                            motion = taskMotion,
                             sharedTransitionScope = this@SharedTransitionLayout,
                             animatedVisibilityScope = this@AnimatedVisibility,
                             assistantName = assistantName,
@@ -2411,10 +2423,11 @@ fun ChatScreen(
                 editingMessage != null ||
                 showSearch ||
                 showLibraryPicker ||
-                mainPanelOpen ||
+                taskMotion.active ||
                 composerExpanded
             GaussianDrawerLayout(
                 state = drawerState,
+                retainOpen = retainSidebar,
                 gesturesEnabled = !hasBlockingOverlay,
                 predictiveBackEnabled = !hasBlockingOverlay,
                 drawerContent = { bodyModifier, footerModifier ->
@@ -2613,7 +2626,6 @@ fun ChatScreen(
                 scope.launch { drawerState.close() }
             },
             onSelectMemoryHit = {
-                scope.launch { drawerState.close() }
                 onOpenSettingsRoute("settings/memory")
             },
             onDismiss = { showSearch = false },
