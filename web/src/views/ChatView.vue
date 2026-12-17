@@ -506,15 +506,8 @@ async function onToggleCanvas() {
     return;
   }
   await canvasStore.fetchForConversation(cid);
-  if (canvasStore.canvases.length > 0) {
-    await canvasStore.openCanvas(canvasStore.canvases[0].id);
-  } else {
-    await canvasStore.createCanvas(cid, {
-      title: "协同画布",
-      kind: "markdown",
-      content: "# 新画布\n\n在此输入内容，或选中片段让 AI 局部协同改写。",
-    });
-  }
+  if (canvasStore.canvases.length === 0) return;
+  await canvasStore.openCanvas(canvasStore.canvases[0].id);
   showPlan.value = true;
   if (panelWidth.value < 520) {
     panelWidth.value = Math.min(maxPanelWidth(), 600);
@@ -1161,7 +1154,7 @@ onBeforeUnmount(() => {
           </button>
           <div class="ml-auto flex shrink-0 items-center gap-1.5">
             <button
-              v-if="conversations.current?.id"
+              v-if="conversations.current?.id && canvasStore.canvases.length > 0"
               type="button"
               class="focus-ring pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-surface/85 px-2.5 text-[12px] font-medium text-fg-muted backdrop-blur-sm transition-colors hover:bg-hover hover:text-fg"
               title="生成只读分享链接"
@@ -1171,7 +1164,7 @@ onBeforeUnmount(() => {
               <span class="hidden sm:inline">分享</span>
             </button>
             <button
-              v-if="conversations.current?.id"
+              v-if="conversations.current?.id && canvasStore.canvases.length > 0"
               type="button"
               class="focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors"
               :class="canvasStore.open ? 'bg-brand-weak text-brand' : 'text-fg-muted hover:bg-hover hover:text-fg'"

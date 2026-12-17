@@ -32,11 +32,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -394,6 +396,8 @@ fun McpServersSettingsScreen(
     var editorOpen by remember { mutableStateOf(false) }
     var editingServer by remember { mutableStateOf<McpServerItem?>(null) }
     var deleteTarget by remember { mutableStateOf<McpServerItem?>(null) }
+    var jsonImportOpen by remember { mutableStateOf(false) }
+    var jsonRawInput by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         vm.clearFeedback()
@@ -439,10 +443,92 @@ fun McpServersSettingsScreen(
             }
 
             Text(
-                text = "接入支持 Streamable HTTP 或 SSE 的外部 MCP 服务器，支持单独开关工具与人工确认（HITL）。",
+                text = "接入支持 Streamable HTTP 或 SSE 的外部 MCP 服务器，支持精选免 OAuth 模板、JSON 一键导入与单工具策略。",
                 fontSize = 13.sp,
                 color = colors.fgMuted,
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { jsonImportOpen = true },
+                    shapes = ButtonDefaults.shapesFor(36.dp),
+                ) {
+                    Text("粘贴 JSON 导入", fontSize = 12.5.sp)
+                }
+            }
+
+            if (ui.mcpTemplates.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "精选免 OAuth MCP 模板（一键接入）",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.fg,
+                        )
+                        ui.mcpTemplates.forEach { tpl ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tpl.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                                    Text(
+                                        tpl.description,
+                                        fontSize = 11.5.sp,
+                                        color = colors.fgMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (tpl.authType == "none") {
+                                            vm.saveMcpServer(
+                                                editingId = null,
+                                                name = tpl.name,
+                                                slug = tpl.slug,
+                                                description = tpl.description,
+                                                transport = tpl.transport,
+                                                url = tpl.url,
+                                                authType = "none",
+                                                token = null,
+                                                headers = null,
+                                                enabled = true,
+                                            )
+                                        } else {
+                                            jsonRawInput = """
+                                                {
+                                                  "mcpServers": {
+                                                    "${tpl.slug}": {
+                                                      "url": "${tpl.url}",
+                                                      "headers": {
+                                                        "${if (tpl.authType == "bearer") "Authorization" else (tpl.headerKey ?: "x-api-key")}": "${if (tpl.authType == "bearer") "Bearer YOUR_API_KEY" else "YOUR_API_KEY"}"
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                            """.trimIndent()
+                                            jsonImportOpen = true
+                                        }
+                                    },
+                                ) {
+                                    Text(if (tpl.authType == "none") "一键接入" else "填入 Key", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if (ui.mcpLoading && ui.mcpServers.isEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -778,6 +864,48 @@ fun McpServersSettingsScreen(
         )
     }
 
+    if (jsonImportOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!ui.mcpSaving) jsonImportOpen = false },
+            containerColor = colors.canvas,
+            title = { Text("粘贴 JSON 一键导入 MCP", fontWeight = FontWeight.SemiBold, color = colors.fg) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "粘贴 Claude Desktop / Cursor 风格的 mcpServers JSON 配置片段（仅支持远程 HTTP/SSE URL）。",
+                        fontSize = 12.sp,
+                        color = colors.fgMuted,
+                    )
+                    OutlinedTextField(
+                        value = jsonRawInput,
+                        onValueChange = { jsonRawInput = it },
+                        minLines = 6,
+                        maxLines = 12,
+                        placeholder = { Text("{\"mcpServers\":{\"context7\":{\"url\":\"https://mcp.context7.com/mcp\"}}}") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !ui.mcpSaving, onClick = { jsonImportOpen = false }) { Text("取消") }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !ui.mcpSaving && jsonRawInput.isNotBlank(),
+                    shapes = ButtonDefaults.shapesFor(36.dp),
+                    onClick = {
+                        vm.importMcpJson(jsonRawInput) {
+                            jsonImportOpen = false
+                            jsonRawInput = ""
+                        }
+                    },
+                ) {
+                    Text(if (ui.mcpSaving) "导入中…" else "解析并导入")
+                }
+            },
+        )
+    }
+
     deleteTarget?.let { srv ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -959,4 +1087,261 @@ private fun McpServerEditorDialog(
             }
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun ProactiveSettingsScreen(
+    vm: SettingsViewModel,
+    onBack: () -> Unit,
+) {
+    val ui by vm.ui.collectAsState()
+    val colors = LocalWhitzColors.current
+
+    var enabled by remember { mutableStateOf(true) }
+    var frequency by remember { mutableStateOf("medium") }
+    var quietStart by remember { mutableStateOf("23:00") }
+    var quietEnd by remember { mutableStateOf("08:00") }
+    var topics by remember { mutableStateOf(listOf("checkin", "todo_reminder", "feed_digest", "care_followup")) }
+
+    var chName by remember { mutableStateOf("") }
+    var chType by remember { mutableStateOf("bark") }
+    var chUrl by remember { mutableStateOf("") }
+    var chEmail by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        vm.clearFeedback()
+        vm.loadProactive()
+    }
+
+    LaunchedEffect(ui.proactiveSettings) {
+        val s = ui.proactiveSettings
+        enabled = s.enabled
+        frequency = s.frequency
+        quietStart = s.quietHoursStart
+        quietEnd = s.quietHoursEnd
+        topics = s.topics
+    }
+
+    WhitzCollapsibleTopBarLayout(
+        title = "主动触达与通知",
+        onBack = onBack,
+        applyImePadding = true,
+        actions = {
+            IconButton(onClick = { vm.loadProactive() }) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = colors.fgMuted)
+            }
+        },
+        overlay = { WhitzOneHandedBackDock(onBack = onBack) },
+    ) { topPadding ->
+        Column(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .padding(top = topPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!ui.error.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.dangerWeak, modifier = Modifier.fillMaxWidth()) {
+                    Text(ui.error!!, color = colors.danger, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+            if (!ui.message.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = colors.active, modifier = Modifier.fillMaxWidth()) {
+                    Text(ui.message!!, color = colors.fg, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                }
+            }
+
+            if (ui.proactiveLoading) {
+                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    WhitzLoadingIndicator()
+                }
+            } else {
+                // Proactive settings card
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("启用助理主动消息", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.fg)
+                                Text("在合适时机向主对话主动问候、提醒待办或跟进话题", fontSize = 12.sp, color = colors.fgMuted)
+                            }
+                            Switch(checked = enabled, onCheckedChange = { enabled = it })
+                        }
+
+                        Text("主动频率", fontSize = 12.5.sp, color = colors.fgMuted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("off" to "关闭", "low" to "低(1条/日)", "medium" to "适中(2条/日)", "high" to "活跃(4条/日)")
+                                .forEach { (k, label) ->
+                                    FilterChip(
+                                        selected = frequency == k,
+                                        onClick = { frequency = k },
+                                        label = { Text(label, fontSize = 12.sp) },
+                                    )
+                                }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = quietStart,
+                                onValueChange = { quietStart = it },
+                                label = { Text("免打扰开始 (HH:MM)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = quietEnd,
+                                onValueChange = { quietEnd = it },
+                                label = { Text("免打扰结束 (HH:MM)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Text("允许话题", fontSize = 12.5.sp, color = colors.fgMuted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "checkin" to "日常问候",
+                                "todo_reminder" to "待办提醒",
+                                "feed_digest" to "订阅精选",
+                                "care_followup" to "话题跟进",
+                            ).forEach { (k, label) ->
+                                val selected = k in topics
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        topics = if (selected) topics - k else topics + k
+                                    },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    vm.updateProactive(
+                                        com.glassous.whitz.core.network.ProactiveSettingsUpdateRequest(
+                                            enabled = enabled,
+                                            frequency = frequency,
+                                            quietHoursStart = quietStart,
+                                            quietHoursEnd = quietEnd,
+                                            topics = topics,
+                                        ),
+                                    )
+                                },
+                                enabled = !ui.proactiveSaving,
+                                shapes = ButtonDefaults.shapesFor(38.dp),
+                            ) {
+                                Text(if (ui.proactiveSaving) "保存中…" else "保存设置")
+                            }
+                            OutlinedButton(
+                                onClick = { vm.triggerProactiveTest() },
+                                enabled = !ui.proactiveTesting,
+                                shapes = ButtonDefaults.shapesFor(38.dp),
+                            ) {
+                                Text(if (ui.proactiveTesting) "发送中…" else "试发一条问候")
+                            }
+                        }
+                    }
+                }
+
+                // Zero-OAuth External Notification Channels
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.line),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("外部通知渠道（免 OAuth）", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.fg)
+                        Text(
+                            "支持 Bark、飞书/钉钉/企业微信 Webhook 或邮件，主动消息将同步推送。",
+                            fontSize = 12.sp,
+                            color = colors.fgMuted,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("bark" to "Bark", "feishu" to "飞书", "dingtalk" to "钉钉", "wecom" to "企微", "webhook" to "Webhook", "email" to "邮件")
+                                .forEach { (k, label) ->
+                                    FilterChip(
+                                        selected = chType == k,
+                                        onClick = { chType = k },
+                                        label = { Text(label, fontSize = 11.5.sp) },
+                                    )
+                                }
+                        }
+                        OutlinedTextField(
+                            value = chName,
+                            onValueChange = { chName = it },
+                            label = { Text("渠道名称") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (chType == "email") {
+                            OutlinedTextField(
+                                value = chEmail,
+                                onValueChange = { chEmail = it },
+                                label = { Text("收件邮箱") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = chUrl,
+                                onValueChange = { chUrl = it },
+                                label = { Text("Bark / Webhook URL") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                vm.addNotificationChannel(chName, chType, chUrl, chEmail) {
+                                    chName = ""
+                                    chUrl = ""
+                                    chEmail = ""
+                                }
+                            },
+                            enabled = !ui.addingChannel && chName.isNotBlank(),
+                            shapes = ButtonDefaults.shapesFor(38.dp),
+                        ) {
+                            Text(if (ui.addingChannel) "添加中…" else "添加通知渠道")
+                        }
+
+                        ui.notificationChannels.forEach { ch ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${ch.name} (${ch.channelType})", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                                    if (!ch.configHint.isNullOrBlank()) {
+                                        Text(ch.configHint, fontSize = 11.sp, color = colors.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                TextButton(onClick = { vm.testNotificationChannel(ch.id, ch.name) }) {
+                                    Text("测试", fontSize = 12.sp)
+                                }
+                                TextButton(onClick = { vm.deleteNotificationChannel(ch.id) }) {
+                                    Text("删除", fontSize = 12.sp, color = colors.danger)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(72.dp))
+        }
+    }
 }

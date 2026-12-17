@@ -76,6 +76,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.glassous.whitz.ui.theme.Description
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -1210,6 +1211,36 @@ fun ChatScreen(
                                     }
                                 }
                                 androidx.compose.animation.AnimatedVisibility(
+                                    visible = ui.currentConvId != null && ui.canvases.isNotEmpty(),
+                                    enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                    exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                ) {
+                                    Box {
+                                        WhitzGlassCircleButton(
+                                            hazeState = headerHazeState,
+                                            showBorder = true,
+                                            onClick = { vm.toggleCanvas() },
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Description,
+                                                contentDescription = "协同画布",
+                                                tint = if (ui.canvasOpen) MaterialTheme.colorScheme.primary else colors.fgMuted,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                        if (ui.canvases.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 6.dp, end = 6.dp)
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                            )
+                                        }
+                                    }
+                                }
+                                androidx.compose.animation.AnimatedVisibility(
                                     visible = ui.currentConvId != null && visibleMessages.isNotEmpty(),
                                     enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
                                     exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
@@ -1467,12 +1498,46 @@ fun ChatScreen(
                                 }
                             }
 
-                            ui.pendingMemory.forEach { mem ->
-                                MemoryPendingCard(
-                                    item = mem,
-                                    busy = mem.id in ui.resolvingMemoryIds,
-                                    onResolve = { id, act, c -> vm.resolvePendingMemory(id, act, c) },
-                                )
+                            ui.proactiveToast?.let { toast ->
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            if (toast.conversationId.isNotBlank()) {
+                                                vm.openConversation(toast.conversationId)
+                                            }
+                                            vm.dismissProactiveToast()
+                                        },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "助理主动消息：${toast.summary}",
+                                            fontSize = 12.5.sp,
+                                            color = colors.fg,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(
+                                            onClick = { vm.dismissProactiveToast() },
+                                            modifier = Modifier.size(24.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "关闭主动提示",
+                                                tint = colors.fgMuted,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             ui.pendingSkills.forEach { sk ->
@@ -2435,6 +2500,21 @@ fun ChatScreen(
             },
             onDelete = { pid -> vm.deleteProject(pid) },
             onDismiss = { projectDialogOpen = false },
+        )
+    }
+
+    if (ui.canvasOpen && ui.canvases.isNotEmpty()) {
+        CanvasSheet(
+            canvases = ui.canvases,
+            activeCanvas = ui.activeCanvas,
+            loading = ui.canvasLoading,
+            saving = ui.canvasSaving,
+            error = ui.canvasError,
+            onSelectCanvas = { vm.openCanvas(it, openSheet = true) },
+            onSave = { id, title, content, ver -> vm.saveCanvas(id, title, content, ver) },
+            onRevert = { id, ver -> vm.revertCanvas(id, ver) },
+            onAiRewrite = { id, title, ver, sel, inst -> vm.rewriteCanvasSelection(id, title, ver, sel, inst) },
+            onDismiss = { vm.closeCanvas() },
         )
     }
 

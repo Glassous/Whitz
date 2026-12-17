@@ -75,6 +75,7 @@ import com.glassous.whitz.ui.theme.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -1300,6 +1301,14 @@ fun ApprovalCard(
     onApprove: (String) -> Unit,
 ) {
     val colors = LocalWhitzColors.current
+    val riskReason = remember(control.detail) {
+        (control.detail?.get("risk_reason") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it.isString }?.content.orEmpty()
+    }
+    val riskLevel = remember(control.detail) {
+        (control.detail?.get("risk_level") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it.isString }?.content.orEmpty()
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -1307,12 +1316,40 @@ fun ApprovalCard(
         border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.35f)),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "需要你的授权确认 · ${control.tool ?: "工具调用"}",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                color = colors.fg,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "需要你的授权确认 · ${control.tool ?: "工具调用"}",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = colors.fg,
+                    modifier = Modifier.weight(1f),
+                )
+                if (riskLevel.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.warning.copy(alpha = 0.18f),
+                    ) {
+                        Text(
+                            text = "风险：$riskLevel",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.warning,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            if (riskReason.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "风控说明：$riskReason",
+                    fontSize = 12.sp,
+                    color = colors.fgMuted,
+                )
+            }
             if (!control.preview.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
@@ -1333,22 +1370,30 @@ fun ApprovalCard(
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { onApprove("deny") },
                     enabled = submittingChoice == null,
-                    shapes = ButtonDefaults.shapesFor(40.dp),
+                    shapes = ButtonDefaults.shapesFor(38.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(if (submittingChoice == "deny") "拒绝中…" else "拒绝")
+                    Text(if (submittingChoice == "deny") "拒绝中…" else "拒绝", fontSize = 12.5.sp)
+                }
+                FilledTonalButton(
+                    onClick = { onApprove("session") },
+                    enabled = submittingChoice == null,
+                    shapes = ButtonDefaults.shapesFor(38.dp),
+                    modifier = Modifier.weight(1.25f),
+                ) {
+                    Text(if (submittingChoice == "session") "授权中…" else "本会话放行", fontSize = 12.5.sp)
                 }
                 Button(
                     onClick = { onApprove("once") },
                     enabled = submittingChoice == null,
-                    shapes = ButtonDefaults.shapesFor(40.dp),
-                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapesFor(38.dp),
+                    modifier = Modifier.weight(1.1f),
                 ) {
-                    Text(if (submittingChoice == "once") "批准中…" else "允许一次")
+                    Text(if (submittingChoice == "once") "批准中…" else "允许一次", fontSize = 12.5.sp)
                 }
             }
         }
@@ -3164,7 +3209,6 @@ private val OMNIBOX_TABS = listOf(
     "all" to "全部",
     "chat" to "对话",
     "file" to "资料库正文",
-    "memory" to "长期记忆",
 )
 
 private fun buildHighlightedSnippet(
@@ -3230,7 +3274,7 @@ fun SearchDialog(
                         query = it
                         onQueryChange(it)
                     },
-                    placeholder = "搜索聊天、资料库正文、长期记忆…",
+                    placeholder = "搜索聊天与资料库正文…",
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.fgMuted) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -3341,7 +3385,7 @@ fun SearchDialog(
                 } else if (unifiedResults != null) {
                     val chatHits = if (selectedSourceTab == "all" || selectedSourceTab == "chat") unifiedResults.chats else emptyList()
                     val fileHits = if (selectedSourceTab == "all" || selectedSourceTab == "file") unifiedResults.files else emptyList()
-                    val memoryHits = if (selectedSourceTab == "all" || selectedSourceTab == "memory") unifiedResults.memories else emptyList()
+                    val memoryHits = emptyList<com.glassous.whitz.core.model.UnifiedMemorySearchHit>()
                     val hlBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     val hlFg = MaterialTheme.colorScheme.primary
 

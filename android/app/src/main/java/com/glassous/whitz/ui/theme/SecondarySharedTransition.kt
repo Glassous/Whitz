@@ -58,6 +58,7 @@ enum class SecondarySharedOrigin(
     SETTINGS_MODELS("card_settings_models", "title_settings_models", 14.dp),
     SETTINGS_MEMBERSHIP("card_settings_membership", "title_settings_membership", 14.dp),
     SETTINGS_MCP("card_settings_mcp", "title_settings_mcp", 14.dp),
+    SETTINGS_PROACTIVE("card_settings_proactive", "title_settings_proactive", 14.dp),
     SETTINGS_PERSONA("card_settings_persona", "title_settings_persona", 14.dp),
     SETTINGS_DEVICES("card_settings_devices", "title_settings_devices", 14.dp),
     SETTINGS_FEEDBACK("card_settings_feedback", "title_settings_feedback", 14.dp),

@@ -13,6 +13,7 @@ import com.glassous.whitz.core.files.extractInlineFileIds
 import com.glassous.whitz.core.files.isConversationImageFile
 import com.glassous.whitz.core.files.isWritableTextExt
 import com.glassous.whitz.core.model.AgentStatus
+import com.glassous.whitz.core.model.CanvasDocumentItem
 import com.glassous.whitz.core.model.CitationItem
 import com.glassous.whitz.core.model.ClarifyAnswerItem
 import com.glassous.whitz.core.model.ClarifyDetail
@@ -35,6 +36,7 @@ import com.glassous.whitz.core.model.MessageReaction
 import com.glassous.whitz.core.model.PendingControl
 import com.glassous.whitz.core.model.Plan
 import com.glassous.whitz.core.model.PlanItem
+import com.glassous.whitz.core.model.ProactiveToastNotice
 import com.glassous.whitz.core.model.Project
 import com.glassous.whitz.core.model.ProjectDetail
 import com.glassous.whitz.core.model.PublicModelItem
@@ -52,6 +54,8 @@ import com.glassous.whitz.core.model.WorkspaceArtifactMeta
 import com.glassous.whitz.core.network.ApiException
 import com.glassous.whitz.core.network.ApprovalRequest
 import com.glassous.whitz.core.network.AttachFilesRequest
+import com.glassous.whitz.core.network.CanvasCreateRequest
+import com.glassous.whitz.core.network.CanvasUpdateRequest
 import com.glassous.whitz.core.network.AvatarUploadRequest
 import com.glassous.whitz.core.network.ClarifyRequest
 import com.glassous.whitz.core.network.CompleteUploadRequest
@@ -208,6 +212,15 @@ data class ChatUiState(
     val previewTarget: PreviewTarget? = null,
     val deliverablePreview: DeliverablePreviewState? = null,
     val imageLightbox: ImageLightboxState? = null,
+    // Collaborative Generative Canvas
+    val canvases: List<CanvasDocumentItem> = emptyList(),
+    val activeCanvas: CanvasDocumentItem? = null,
+    val canvasOpen: Boolean = false,
+    val canvasLoading: Boolean = false,
+    val canvasSaving: Boolean = false,
+    val canvasError: String? = null,
+    // Proactive toast notification
+    val proactiveToast: ProactiveToastNotice? = null,
     val pendingFocusMessageId: String? = null,
     val pendingInputInsertion: PendingInputFileInsertion? = null,
     // Assistant Profile dialog
@@ -705,6 +718,7 @@ class ChatViewModel(
                 val detail = container.network.api.getConversation(convId)
                 if (mySeq != openSeq) return@launch
                 loadFromConversation(detail)
+                loadCanvases(convId)
                 if (detail.kind != "main") {
                     loadFiles(convId, scope = "conversation")
                 } else {
@@ -3014,6 +3028,7 @@ class ChatViewModel(
                 val detail = container.network.api.getConversation(convId)
                 if (mySeq != openSeq) return@launch
                 loadFromConversation(detail)
+                loadCanvases(convId)
                 if (detail.kind != "main") {
                     loadFiles(convId, scope = "conversation")
                 } else {
@@ -3537,6 +3552,45 @@ class ChatViewModel(
                     applyMessageReactions(msgId, parsed)
                 }
             }
+            "canvas.created", "canvas.updated" -> {
+                val cid = d.str("conversation_id")
+                val canvasId = d.str("id")
+                if (!canvasId.isNullOrBlank() && (cid == null || cid == _ui.value.currentConvId)) {
+                    val doc = runCatching {
+                        WhitzJson.decodeFromJsonElement(CanvasDocumentItem.serializer(), d)
+                    }.getOrNull()
+                    if (doc != null) {
+                        _ui.update { s ->
+                            val exists = s.canvases.any { it.id == doc.id }
+                            val updatedList = if (exists) {
+                                s.canvases.map { if (it.id == doc.id) doc else it }
+                            } else {
+                                listOf(doc) + s.canvases
+                            }
+                            val shouldActivate = event == "canvas.created" || s.activeCanvas?.id == doc.id
+                            s.copy(
+                                canvases = updatedList,
+                                activeCanvas = if (shouldActivate) doc.copy(revisions = s.activeCanvas?.revisions.orEmpty()) else s.activeCanvas,
+                                canvasOpen = if (shouldActivate) true else s.canvasOpen,
+                            )
+                        }
+                        if (event == "canvas.created" || _ui.value.activeCanvas?.id == doc.id) {
+                            openCanvas(doc.id, openSheet = true)
+                        }
+                    }
+                }
+            }
+            "proactive.message" -> {
+                val cid = d.str("conversation_id") ?: ""
+                val topic = d.str("topic") ?: "checkin"
+                val summary = d.str("summary") ?: "助理发来一条新消息"
+                _ui.update {
+                    it.copy(proactiveToast = ProactiveToastNotice(conversationId = cid, topic = topic, summary = summary))
+                }
+                if (cid.isNotBlank() && cid == _ui.value.currentConvId && !_ui.value.streaming) {
+                    openConversation(cid)
+                }
+            }
             "conversation.updated" -> {
                 val cid = d.str("conversation_id")
                 val action = d.str("action") ?: ""
@@ -4016,6 +4070,158 @@ class ChatViewModel(
 
     suspend fun loadConversationMessagesForShare(conversationId: String): List<Message> =
         container.network.api.getConversation(conversationId).messages
+
+    // ── Collaborative Generative Canvas & Proactive Toast ─────────────────────
+
+    fun loadCanvases(convId: String? = _ui.value.currentConvId) {
+        if (convId.isNullOrBlank()) {
+            _ui.update { it.copy(canvases = emptyList(), activeCanvas = null, canvasOpen = false) }
+            return
+        }
+        viewModelScope.launch {
+            runCatching { container.network.api.getConversationCanvases(convId) }
+                .onSuccess { list ->
+                    if (_ui.value.currentConvId == convId) {
+                        _ui.update { it.copy(canvases = list) }
+                    }
+                }
+        }
+    }
+
+    fun openCanvas(canvasId: String, openSheet: Boolean = true) {
+        _ui.update { it.copy(canvasLoading = true, canvasError = null, canvasOpen = if (openSheet) true else it.canvasOpen) }
+        viewModelScope.launch {
+            runCatching { container.network.api.getCanvasDetail(canvasId) }
+                .onSuccess { detail ->
+                    _ui.update { s ->
+                        val exists = s.canvases.any { it.id == detail.id }
+                        val nextList = if (exists) s.canvases.map { if (it.id == detail.id) detail else it } else listOf(detail) + s.canvases
+                        s.copy(
+                            canvasLoading = false,
+                            activeCanvas = detail,
+                            canvases = nextList,
+                            canvasOpen = if (openSheet) true else s.canvasOpen,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _ui.update { it.copy(canvasLoading = false, canvasError = extractErrorMessage(err, "画布操作失败")) }
+                }
+        }
+    }
+
+    fun toggleCanvas() {
+        val s = _ui.value
+        if (s.canvasOpen) {
+            _ui.update { it.copy(canvasOpen = false) }
+            return
+        }
+        val first = s.canvases.firstOrNull() ?: return
+        openCanvas(first.id, openSheet = true)
+    }
+
+    fun createCanvas(title: String = "协同画布", kind: String = "markdown", content: String = "") {
+        val cid = _ui.value.currentConvId ?: return
+        _ui.update { it.copy(canvasSaving = true, canvasError = null, canvasOpen = true) }
+        viewModelScope.launch {
+            runCatching {
+                container.network.api.createConversationCanvas(
+                    cid,
+                    CanvasCreateRequest(title = title, kind = kind, content = content),
+                )
+            }
+                .onSuccess { created ->
+                    _ui.update { s ->
+                        s.copy(
+                            canvasLoading = false,
+                            canvasSaving = false,
+                            activeCanvas = created,
+                            canvases = listOf(created) + s.canvases.filterNot { it.id == created.id },
+                            canvasOpen = true,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _ui.update { it.copy(canvasLoading = false, canvasSaving = false, canvasError = extractErrorMessage(err, "画布操作失败")) }
+                }
+        }
+    }
+
+    fun saveCanvas(canvasId: String, title: String, content: String, baseVersion: Int) {
+        _ui.update { it.copy(canvasSaving = true, canvasError = null) }
+        viewModelScope.launch {
+            runCatching {
+                container.network.api.updateCanvasDetail(
+                    canvasId,
+                    CanvasUpdateRequest(
+                        title = title,
+                        content = content,
+                        baseVersion = baseVersion,
+                        summary = "移动端手动编辑保存",
+                    ),
+                )
+            }
+                .onSuccess { updated ->
+                    _ui.update { s ->
+                        s.copy(
+                            canvasSaving = false,
+                            activeCanvas = updated.copy(revisions = s.activeCanvas?.revisions.orEmpty()),
+                            canvases = s.canvases.map { if (it.id == updated.id) updated else it },
+                        )
+                    }
+                    openCanvas(canvasId, openSheet = true)
+                }
+                .onFailure { err ->
+                    _ui.update { it.copy(canvasSaving = false, canvasError = extractErrorMessage(err, "画布操作失败")) }
+                }
+        }
+    }
+
+    fun revertCanvas(canvasId: String, version: Int) {
+        _ui.update { it.copy(canvasSaving = true, canvasError = null) }
+        viewModelScope.launch {
+            runCatching { container.network.api.revertCanvasVersion(canvasId, version) }
+                .onSuccess { updated ->
+                    _ui.update { s ->
+                        s.copy(
+                            canvasSaving = false,
+                            activeCanvas = updated,
+                            canvases = s.canvases.map { if (it.id == updated.id) updated else it },
+                        )
+                    }
+                    openCanvas(canvasId, openSheet = true)
+                }
+                .onFailure { err ->
+                    _ui.update { it.copy(canvasSaving = false, canvasError = extractErrorMessage(err, "画布操作失败")) }
+                }
+        }
+    }
+
+    fun rewriteCanvasSelection(
+        canvasId: String,
+        title: String,
+        version: Int,
+        selectedText: String,
+        instruction: String,
+    ) {
+        _ui.update { it.copy(canvasOpen = false) }
+        val prompt = buildString {
+            append("请使用 patch_canvas 工具对画布「").append(title)
+            append("」（canvas_id=").append(canvasId).append("，当前版本 v").append(version)
+            append("）中的以下选中片段执行局部协同修改：\n")
+            append("修改要求：").append(instruction).append("\n\n")
+            append("选中原文：\n```\n").append(selectedText).append("\n```")
+        }
+        sendMessage(prompt)
+    }
+
+    fun closeCanvas() {
+        _ui.update { it.copy(canvasOpen = false) }
+    }
+
+    fun dismissProactiveToast() {
+        _ui.update { it.copy(proactiveToast = null) }
+    }
 
     override fun onCleared() {
         super.onCleared()

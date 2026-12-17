@@ -78,6 +78,7 @@ import com.glassous.whitz.feature.settings.FeedbackSettingsScreen
 import com.glassous.whitz.feature.settings.GithubSkillInstallScreen
 import com.glassous.whitz.feature.settings.LibrarySettingsScreen
 import com.glassous.whitz.feature.settings.McpServersSettingsScreen
+import com.glassous.whitz.feature.settings.ProactiveSettingsScreen
 import com.glassous.whitz.feature.settings.MembershipSettingsScreen
 import com.glassous.whitz.feature.settings.MemorySettingsScreen
 import com.glassous.whitz.feature.settings.ModelSelectionSettingsScreen
@@ -284,6 +285,7 @@ private enum class SecondaryPageId {
     SETTINGS_MEMBERSHIP,
     SETTINGS_MODELS,
     SETTINGS_MCP,
+    SETTINGS_PROACTIVE,
     SETTINGS_ASSISTANT,
     SETTINGS_PERSONA,
     SETTINGS_DEVICES,
@@ -368,6 +370,8 @@ private fun routeToSecondaryDestination(
             SecondaryDestination(SecondaryPageId.SETTINGS_MODELS, origin, sessionKey)
         route == SettingsRoutes.MCP ->
             SecondaryDestination(SecondaryPageId.SETTINGS_MCP, origin, sessionKey)
+        route == SettingsRoutes.PROACTIVE ->
+            SecondaryDestination(SecondaryPageId.SETTINGS_PROACTIVE, origin, sessionKey)
         route == SettingsRoutes.ASSISTANT ->
             SecondaryDestination(SecondaryPageId.SETTINGS_ASSISTANT, origin, sessionKey)
         route == SettingsRoutes.PERSONA ->
@@ -782,6 +786,10 @@ private fun WhitzMainWithSecondaryHost(
                             onBack = { closeSecondary() },
                         )
                         SecondaryPageId.SETTINGS_MCP -> McpServersSettingsScreen(
+                            vm = settingsVm,
+                            onBack = { closeSecondary() },
+                        )
+                        SecondaryPageId.SETTINGS_PROACTIVE -> ProactiveSettingsScreen(
                             vm = settingsVm,
                             onBack = { closeSecondary() },
                         )

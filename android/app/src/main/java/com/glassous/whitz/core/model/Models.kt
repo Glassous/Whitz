@@ -1111,8 +1111,24 @@ data class McpServerItem(
 @Serializable
 data class McpProbeResult(
     val ok: Boolean = false,
+    @SerialName("detected_transport") val detectedTransport: String? = null,
     val tools: List<McpToolSchema> = emptyList(),
     val error: String? = null,
+)
+
+@Serializable
+data class McpTemplateItem(
+    val id: String,
+    val name: String,
+    val slug: String,
+    val category: String = "",
+    val description: String = "",
+    val transport: String = "streamable_http",
+    val url: String,
+    @SerialName("auth_type") val authType: String = "none",
+    @SerialName("header_key") val headerKey: String? = null,
+    @SerialName("credential_label") val credentialLabel: String? = null,
+    @SerialName("docs_hint") val docsHint: String? = null,
 )
 
 
@@ -1232,4 +1248,76 @@ data class ShareSensitiveCheckResult(
     val summary: String = "",
     val findings: List<SensitiveFinding> = emptyList(),
     @SerialName("billed_tokens") val billedTokens: Int = 0,
+)
+
+// ── Collaborative Generative Canvas ────────────────────────────────────────────
+
+@Serializable
+data class CanvasRevisionSummary(
+    val id: String,
+    val version: Int = 1,
+    val author: String = "agent",
+    val summary: String = "",
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class CanvasDocumentItem(
+    val id: String,
+    @SerialName("conversation_id") val conversationId: String = "",
+    val title: String = "未命名画布",
+    val kind: String = "markdown",
+    val language: String = "",
+    val content: String = "",
+    val version: Int = 1,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    val revisions: List<CanvasRevisionSummary> = emptyList(),
+)
+
+// ── Proactivity & Zero-OAuth Notification Channels ─────────────────────────────
+
+@Serializable
+data class ProactiveSettings(
+    val enabled: Boolean = true,
+    val frequency: String = "medium",
+    @SerialName("quiet_hours_start") val quietHoursStart: String = "23:00",
+    @SerialName("quiet_hours_end") val quietHoursEnd: String = "08:00",
+    val timezone: String = "Asia/Shanghai",
+    @SerialName("daily_limit") val dailyLimit: Int = 2,
+    @SerialName("min_interval_hours") val minIntervalHours: Int = 4,
+    val topics: List<String> = listOf("checkin", "todo_reminder", "feed_digest", "care_followup"),
+    @SerialName("push_channel_ids") val pushChannelIds: List<String> = emptyList(),
+    @SerialName("last_proactive_at") val lastProactiveAt: String? = null,
+)
+
+@Serializable
+data class ProactiveTriggerResponse(
+    val sent: Boolean = false,
+    val reason: String? = null,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    val topic: String? = null,
+    val message: String? = null,
+)
+
+@Serializable
+data class NotificationChannelItem(
+    val id: String,
+    val name: String,
+    @SerialName("channel_type") val channelType: String = "webhook",
+    @SerialName("config_hint") val configHint: String? = null,
+    val enabled: Boolean = true,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class NotificationChannelTestResponse(
+    val ok: Boolean = false,
+    val detail: String = "",
+)
+
+data class ProactiveToastNotice(
+    val conversationId: String,
+    val topic: String,
+    val summary: String,
 )

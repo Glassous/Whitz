@@ -137,6 +137,7 @@ object SettingsRoutes {
     const val MEMBERSHIP = "settings/membership"
     const val MODELS = "settings/models"
     const val MCP = "settings/mcp"
+    const val PROACTIVE = "settings/proactive"
     const val ASSISTANT = "settings/assistant"
     const val PERSONA = "settings/persona"
     const val DEVICES = "settings/devices"
@@ -400,6 +401,10 @@ fun SettingsHomeScreen(
                     HorizontalDivider(color = colors.line)
                     SettingsMenuRow(Icons.Default.Terminal, "外部 MCP 服务", null, SecondarySharedOrigin.SETTINGS_MCP) {
                         go(SettingsRoutes.MCP, SecondarySharedOrigin.SETTINGS_MCP)
+                    }
+                    HorizontalDivider(color = colors.line)
+                    SettingsMenuRow(Icons.Default.AutoAwesome, "主动触达与通知", null, SecondarySharedOrigin.SETTINGS_PROACTIVE) {
+                        go(SettingsRoutes.PROACTIVE, SecondarySharedOrigin.SETTINGS_PROACTIVE)
                     }
                     HorizontalDivider(color = colors.line)
                     val selectedModelBadge = ui.models.firstOrNull { it.id == ui.selectedModelId }?.displayName ?: "Auto"

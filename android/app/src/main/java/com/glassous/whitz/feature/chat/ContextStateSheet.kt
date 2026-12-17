@@ -139,45 +139,12 @@ fun ContextStateSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Quick Action Bar: L0 Pinned Chip + Archive Now Button
+            // Quick Action Bar: Archive Now Button (L0 memory entry hidden for black-box chat UX)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.surface,
-                    border = BorderStroke(0.5.dp, colors.line),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            onDismiss()
-                            onOpenMemorySettings()
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PushPin,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "L0 常驻核心 · ${state?.pinnedMemoriesCount ?: 0} 条",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.fg,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
                 FilledTonalButton(
                     onClick = onArchiveNow,
                     enabled = !archiving && !loading,

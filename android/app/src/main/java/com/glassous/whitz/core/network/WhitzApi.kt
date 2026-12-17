@@ -2,6 +2,7 @@ package com.glassous.whitz.core.network
 
 import com.glassous.whitz.core.model.AgentStatus
 import com.glassous.whitz.core.model.AuthResponse
+import com.glassous.whitz.core.model.CanvasDocumentItem
 import com.glassous.whitz.core.model.ClarifyAnswerItem
 import com.glassous.whitz.core.model.Conversation
 import com.glassous.whitz.core.model.ConversationContextState
@@ -18,16 +19,21 @@ import com.glassous.whitz.core.model.ImageModelListResponse
 import com.glassous.whitz.core.model.LibraryContentSearchResponse
 import com.glassous.whitz.core.model.McpProbeResult
 import com.glassous.whitz.core.model.McpServerItem
+import com.glassous.whitz.core.model.McpTemplateItem
 import com.glassous.whitz.core.model.MemoryOverview
 import com.glassous.whitz.core.model.MemoryPendingItem
 import com.glassous.whitz.core.model.MemorySearchResponse
 import com.glassous.whitz.core.model.MessageReaction
+import com.glassous.whitz.core.model.NotificationChannelItem
+import com.glassous.whitz.core.model.NotificationChannelTestResponse
 import com.glassous.whitz.core.model.PostCommentCreateResponse
 import com.glassous.whitz.core.model.PostDiscussResponse
 import com.glassous.whitz.core.model.PostItem
 import com.glassous.whitz.core.model.PostListResponse
 import com.glassous.whitz.core.model.PostQuotaSummary
 import com.glassous.whitz.core.model.PresignResponse
+import com.glassous.whitz.core.model.ProactiveSettings
+import com.glassous.whitz.core.model.ProactiveTriggerResponse
 import com.glassous.whitz.core.model.Project
 import com.glassous.whitz.core.model.ProjectDetail
 import com.glassous.whitz.core.model.PublicModelListResponse
@@ -973,6 +979,12 @@ interface WhitzApi {
     @GET("mcp-servers")
     suspend fun getMcpServers(): List<McpServerItem>
 
+    @GET("mcp-servers/templates")
+    suspend fun getMcpTemplates(): List<McpTemplateItem>
+
+    @POST("mcp-servers/import-json")
+    suspend fun importMcpJson(@Body body: McpJsonImportRequest): List<McpServerItem>
+
     @POST("mcp-servers/probe")
     suspend fun probeMcpServer(@Body body: McpProbeRequest): McpProbeResult
 
@@ -990,4 +1002,97 @@ interface WhitzApi {
 
     @DELETE("mcp-servers/{id}")
     suspend fun deleteMcpServer(@Path("id") id: String): Response<Unit>
+
+    // --- Collaborative Generative Canvas ---
+    @GET("conversations/{id}/canvases")
+    suspend fun getConversationCanvases(@Path("id") conversationId: String): List<CanvasDocumentItem>
+
+    @POST("conversations/{id}/canvases")
+    suspend fun createConversationCanvas(
+        @Path("id") conversationId: String,
+        @Body body: CanvasCreateRequest,
+    ): CanvasDocumentItem
+
+    @GET("canvases/{id}")
+    suspend fun getCanvasDetail(@Path("id") canvasId: String): CanvasDocumentItem
+
+    @PATCH("canvases/{id}")
+    suspend fun updateCanvasDetail(
+        @Path("id") canvasId: String,
+        @Body body: CanvasUpdateRequest,
+    ): CanvasDocumentItem
+
+    @POST("canvases/{id}/revert/{version}")
+    suspend fun revertCanvasVersion(
+        @Path("id") canvasId: String,
+        @Path("version") version: Int,
+    ): CanvasDocumentItem
+
+    // --- Proactivity & Notification Channels ---
+    @GET("proactive/settings")
+    suspend fun getProactiveSettings(): ProactiveSettings
+
+    @PATCH("proactive/settings")
+    suspend fun updateProactiveSettings(@Body body: ProactiveSettingsUpdateRequest): ProactiveSettings
+
+    @POST("proactive/trigger-test")
+    suspend fun triggerProactiveTest(): ProactiveTriggerResponse
+
+    @GET("proactive/channels")
+    suspend fun getNotificationChannels(): List<NotificationChannelItem>
+
+    @POST("proactive/channels")
+    suspend fun createNotificationChannel(@Body body: NotificationChannelCreateRequest): NotificationChannelItem
+
+    @DELETE("proactive/channels/{id}")
+    suspend fun deleteNotificationChannel(@Path("id") channelId: String): Response<Unit>
+
+    @POST("proactive/channels/{id}/test")
+    suspend fun testNotificationChannel(@Path("id") channelId: String): NotificationChannelTestResponse
 }
+
+@Serializable
+data class McpJsonImportRequest(
+    @SerialName("raw_json") val rawJson: String,
+    @SerialName("sync_on_create") val syncOnCreate: Boolean = true,
+)
+
+@Serializable
+data class CanvasCreateRequest(
+    val title: String = "协同画布",
+    val kind: String = "markdown",
+    val language: String = "",
+    val content: String = "",
+    val summary: String = "手动创建画布",
+)
+
+@Serializable
+data class CanvasUpdateRequest(
+    val title: String? = null,
+    val kind: String? = null,
+    val language: String? = null,
+    val content: String? = null,
+    @SerialName("base_version") val baseVersion: Int? = null,
+    val summary: String = "用户手动编辑",
+)
+
+@Serializable
+data class ProactiveSettingsUpdateRequest(
+    val enabled: Boolean? = null,
+    val frequency: String? = null,
+    @SerialName("quiet_hours_start") val quietHoursStart: String? = null,
+    @SerialName("quiet_hours_end") val quietHoursEnd: String? = null,
+    val timezone: String? = null,
+    @SerialName("daily_limit") val dailyLimit: Int? = null,
+    @SerialName("min_interval_hours") val minIntervalHours: Int? = null,
+    val topics: List<String>? = null,
+)
+
+@Serializable
+data class NotificationChannelCreateRequest(
+    val name: String,
+    @SerialName("channel_type") val channelType: String = "bark",
+    val url: String? = null,
+    val email: String? = null,
+    val enabled: Boolean = true,
+)

@@ -11,10 +11,13 @@ import com.glassous.whitz.core.model.GithubSkillPreviewResponse
 import com.glassous.whitz.core.model.ImageModelItem
 import com.glassous.whitz.core.model.McpProbeResult
 import com.glassous.whitz.core.model.McpServerItem
+import com.glassous.whitz.core.model.McpTemplateItem
 import com.glassous.whitz.core.model.MemoryEntry
 import com.glassous.whitz.core.model.MemoryOverview
 import com.glassous.whitz.core.model.MemorySearchHit
+import com.glassous.whitz.core.model.NotificationChannelItem
 import com.glassous.whitz.core.model.OneHandedSide
+import com.glassous.whitz.core.model.ProactiveSettings
 import com.glassous.whitz.core.model.PublicModelItem
 import com.glassous.whitz.core.model.SkillItem
 import com.glassous.whitz.core.model.SkillPendingItem
@@ -25,6 +28,7 @@ import com.glassous.whitz.core.network.AvatarUploadRequest
 import com.glassous.whitz.core.network.CreateSkillRequest
 import com.glassous.whitz.core.network.GithubInstallRequest
 import com.glassous.whitz.core.network.GithubPreviewRequest
+import com.glassous.whitz.core.network.McpJsonImportRequest
 import com.glassous.whitz.core.network.McpProbeRequest
 import com.glassous.whitz.core.network.McpServerCreateRequest
 import com.glassous.whitz.core.network.McpServerUpdateRequest
@@ -34,7 +38,9 @@ import com.glassous.whitz.core.network.MemoryEntryPatchRequest
 import com.glassous.whitz.core.network.MemoryEntryRequest
 import com.glassous.whitz.core.network.MemorySearchRequest
 import com.glassous.whitz.core.network.MemorySettingsRequest
+import com.glassous.whitz.core.network.NotificationChannelCreateRequest
 import com.glassous.whitz.core.network.PendingActionRequest
+import com.glassous.whitz.core.network.ProactiveSettingsUpdateRequest
 import com.glassous.whitz.core.network.ProfileContextRequest
 import com.glassous.whitz.core.network.ShareSensitiveCheckToggleRequest
 import com.glassous.whitz.core.network.RedeemRequest
@@ -76,11 +82,19 @@ data class SettingsUiState(
     val savingImageModel: Boolean = false,
     // MCP Servers
     val mcpServers: List<McpServerItem> = emptyList(),
+    val mcpTemplates: List<McpTemplateItem> = emptyList(),
     val mcpLoading: Boolean = false,
     val mcpSaving: Boolean = false,
     val mcpProbing: Boolean = false,
     val mcpProbeResult: McpProbeResult? = null,
     val mcpSyncingId: String? = null,
+    // Proactivity & Notification Channels
+    val proactiveSettings: ProactiveSettings = ProactiveSettings(),
+    val proactiveLoading: Boolean = false,
+    val proactiveSaving: Boolean = false,
+    val proactiveTesting: Boolean = false,
+    val notificationChannels: List<NotificationChannelItem> = emptyList(),
+    val addingChannel: Boolean = false,
     // Memory
     val memory: MemoryOverview? = null,
     val selectedMemoryCollection: String? = null,
@@ -474,10 +488,133 @@ class SettingsViewModel(
             _ui.update { it.copy(mcpLoading = true, error = null) }
             try {
                 val items = container.network.api.getMcpServers()
-                _ui.update { it.copy(mcpLoading = false, mcpServers = items) }
+                val templates = runCatching { container.network.api.getMcpTemplates() }.getOrDefault(emptyList())
+                _ui.update { it.copy(mcpLoading = false, mcpServers = items, mcpTemplates = templates) }
             } catch (t: Throwable) {
                 _ui.update { it.copy(mcpLoading = false, error = extractErrorMessage(t, "加载 MCP 服务失败")) }
             }
+        }
+    }
+
+    fun importMcpJson(rawJson: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _ui.update { it.copy(mcpSaving = true, error = null, message = null) }
+            try {
+                val created = container.network.api.importMcpJson(McpJsonImportRequest(rawJson = rawJson))
+                _ui.update { s ->
+                    s.copy(
+                        mcpSaving = false,
+                        mcpServers = s.mcpServers + created,
+                        message = "已通过 JSON 导入 ${created.size} 个远程 MCP 服务",
+                    )
+                }
+                onDone()
+            } catch (t: Throwable) {
+                _ui.update { it.copy(mcpSaving = false, error = extractErrorMessage(t, "JSON 导入失败")) }
+            }
+        }
+    }
+
+    // --- Proactivity & Zero-OAuth Notification Channels ---
+    fun loadProactive() {
+        viewModelScope.launch {
+            _ui.update { it.copy(proactiveLoading = true, error = null) }
+            try {
+                val settings = container.network.api.getProactiveSettings()
+                val channels = container.network.api.getNotificationChannels()
+                _ui.update {
+                    it.copy(
+                        proactiveLoading = false,
+                        proactiveSettings = settings,
+                        notificationChannels = channels,
+                    )
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(proactiveLoading = false, error = extractErrorMessage(t, "加载主动触达设置失败")) }
+            }
+        }
+    }
+
+    fun updateProactive(req: ProactiveSettingsUpdateRequest) {
+        viewModelScope.launch {
+            _ui.update { it.copy(proactiveSaving = true, error = null, message = null) }
+            try {
+                val updated = container.network.api.updateProactiveSettings(req)
+                _ui.update { it.copy(proactiveSaving = false, proactiveSettings = updated, message = "主动触达设置已保存") }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(proactiveSaving = false, error = extractErrorMessage(t, "保存主动触达设置失败")) }
+            }
+        }
+    }
+
+    fun triggerProactiveTest() {
+        viewModelScope.launch {
+            _ui.update { it.copy(proactiveTesting = true, error = null, message = null) }
+            try {
+                val res = container.network.api.triggerProactiveTest()
+                _ui.update {
+                    it.copy(
+                        proactiveTesting = false,
+                        message = if (res.sent) "已向主对话发送主动消息：${(res.message ?: "").take(50)}" else "当前未触发发送",
+                    )
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(proactiveTesting = false, error = extractErrorMessage(t, "试发主动消息失败")) }
+            }
+        }
+    }
+
+    fun addNotificationChannel(name: String, channelType: String, url: String?, email: String?, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _ui.update { it.copy(addingChannel = true, error = null, message = null) }
+            try {
+                val created = container.network.api.createNotificationChannel(
+                    NotificationChannelCreateRequest(
+                        name = name.trim(),
+                        channelType = channelType,
+                        url = if (channelType == "email") null else url?.trim(),
+                        email = if (channelType == "email") email?.trim() else null,
+                        enabled = true,
+                    ),
+                )
+                _ui.update { s ->
+                    s.copy(
+                        addingChannel = false,
+                        notificationChannels = listOf(created) + s.notificationChannels,
+                        message = "已添加通知渠道「${created.name}」",
+                    )
+                }
+                onDone()
+            } catch (t: Throwable) {
+                _ui.update { it.copy(addingChannel = false, error = extractErrorMessage(t, "添加通知渠道失败")) }
+            }
+        }
+    }
+
+    fun testNotificationChannel(channelId: String, name: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(error = null, message = null) }
+            try {
+                val res = container.network.api.testNotificationChannel(channelId)
+                _ui.update {
+                    if (res.ok) it.copy(message = "渠道「$name」测试推送成功")
+                    else it.copy(error = "渠道「$name」测试失败：${res.detail}")
+                }
+            } catch (t: Throwable) {
+                _ui.update { it.copy(error = extractErrorMessage(t, "测试推送失败")) }
+            }
+        }
+    }
+
+    fun deleteNotificationChannel(channelId: String) {
+        viewModelScope.launch {
+            runCatching { container.network.api.deleteNotificationChannel(channelId) }
+                .onSuccess {
+                    _ui.update { s -> s.copy(notificationChannels = s.notificationChannels.filterNot { it.id == channelId }) }
+                }
+                .onFailure { t ->
+                    _ui.update { it.copy(error = extractErrorMessage(t, "删除渠道失败")) }
+                }
         }
     }
 
