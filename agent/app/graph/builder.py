@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from app.cache.context_assembler import (
     DEFAULT_CONTEXT_ASSEMBLER,
+    _CJK_RE,
     estimate_message_tokens as _estimate_message_tokens,
 )
 from app.cache.kv_prefix import (
@@ -517,7 +518,8 @@ def _format_prefetched_evidence_block(
             continue
         header = f"[{cid}] ({stype}) {title}" + (f" · {subtitle}" if subtitle else "")
         block = f"{header}\n{body}"
-        est = max(10, int(math.ceil(len(_CJK_RE.findall(block)) * 0.72 + (len(block) - len(_CJK_RE.findall(block))) * 0.28)))
+        cjk = len(_CJK_RE.findall(block))
+        est = max(10, int(math.ceil(cjk * 0.72 + (len(block) - cjk) * 0.28)))
         if used_tokens + est > max_tokens and len(lines) > 1:
             break
         lines.append(block)
