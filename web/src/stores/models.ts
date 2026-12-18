@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { api } from "../api/client";
-import type { MembershipTier, PublicModelItem, PublicModelList } from "../types";
+import { api, getUserStorageKey } from "../api/client";
+import type { MembershipTier, PublicModelItem, PublicModelList, User } from "../types";
+import { useAuthStore } from "./auth";
 
 const STORAGE_KEY = "whitz_selected_model";
 
@@ -35,27 +36,72 @@ export const useModelsStore = defineStore("models", () => {
 
   const activeMultiplier = computed(() => selectedModel.value?.credit_multiplier ?? null);
 
-  function selectModel(modelId: string | null): boolean {
-    if (!modelId) {
-      selectedModelId.value = null;
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* ignore */
-      }
-      return true;
-    }
-    const found = items.value.find((m) => m.id === modelId);
-    if (!found || !found.accessible) {
-      return false;
-    }
-    selectedModelId.value = found.id;
+  function writeStoredModelId(modelId: string | null): void {
     try {
-      localStorage.setItem(STORAGE_KEY, found.id);
+      if (modelId) {
+        localStorage.setItem(STORAGE_KEY, modelId);
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+      }
     } catch {
       /* ignore */
     }
-    return true;
+  }
+
+  function syncFromServer(modelId: string | null): void {
+    if (!modelId) {
+      selectedModelId.value = null;
+      writeStoredModelId(null);
+      return;
+    }
+    if (loaded.value) {
+      const found = items.value.find((m) => m.id === modelId);
+      if (!found || !found.accessible) {
+        selectedModelId.value = null;
+        writeStoredModelId(null);
+        return;
+      }
+    }
+    selectedModelId.value = modelId;
+    writeStoredModelId(modelId);
+  }
+
+  async function selectModel(modelId: string | null): Promise<boolean> {
+    error.value = null;
+    const prevId = selectedModelId.value;
+    if (modelId) {
+      const found = items.value.find((m) => m.id === modelId);
+      if (!found || !found.accessible) {
+        return false;
+      }
+    }
+
+    syncFromServer(modelId);
+
+    const auth = useAuthStore();
+    if (!auth.isAuthenticated) {
+      return true;
+    }
+
+    try {
+      const updatedUser = await api.patch<User>("/users/me", {
+        preferred_model_id: modelId,
+      });
+      if (updatedUser) {
+        auth.user = updatedUser;
+        try {
+          localStorage.setItem(getUserStorageKey(), JSON.stringify(updatedUser));
+        } catch {
+          /* ignore */
+        }
+        syncFromServer(updatedUser.preferred_model_id ?? null);
+      }
+      return true;
+    } catch (e: any) {
+      syncFromServer(prevId);
+      error.value = e?.detail?.detail ?? e?.message ?? "保存模型选择失败";
+      return false;
+    }
   }
 
   async function fetch(force = false): Promise<void> {
@@ -68,10 +114,12 @@ export const useModelsStore = defineStore("models", () => {
       tier.value = res.tier ?? "free";
       defaultModelId.value = res.default_model_id ?? null;
       loaded.value = true;
-      if (selectedModelId.value) {
+      if (res.preferred_model_id !== undefined) {
+        syncFromServer(res.preferred_model_id ?? null);
+      } else if (selectedModelId.value) {
         const current = items.value.find((m) => m.id === selectedModelId.value);
         if (!current || !current.accessible) {
-          selectModel(null);
+          syncFromServer(null);
         }
       }
     } catch (e: any) {
@@ -84,6 +132,8 @@ export const useModelsStore = defineStore("models", () => {
   function reset(): void {
     items.value = [];
     defaultModelId.value = null;
+    selectedModelId.value = null;
+    writeStoredModelId(null);
     loading.value = false;
     loaded.value = false;
     error.value = null;
@@ -100,6 +150,7 @@ export const useModelsStore = defineStore("models", () => {
     loading,
     loaded,
     error,
+    syncFromServer,
     selectModel,
     fetch,
     reset,

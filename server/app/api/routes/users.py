@@ -42,7 +42,7 @@ from app.core.security import (
 )
 from app.db.models import RefreshToken, User, UserFeedback
 from app.db.session import get_db
-from app.services import audit, image_registry, membership, model_registry, sessions_service
+from app.services import audit, image_registry, membership, model_registry, realtime_bus, sessions_service
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -269,6 +269,17 @@ async def update_me(
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"无效的时区标识: {tz_clean}") from exc
         user.timezone = tz_clean
+    if "preferred_model_id" in body.model_fields_set:
+        if body.preferred_model_id is None:
+            user.preferred_model_id = None
+        else:
+            try:
+                resolved_llm, _tier, _pool = await model_registry.resolve_user_model(
+                    db, user, body.preferred_model_id, channel="web"
+                )
+            except model_registry.ModelRegistryError as exc:
+                raise HTTPException(exc.status_code, exc.detail) from exc
+            user.preferred_model_id = resolved_llm.id if resolved_llm else None
     if "preferred_image_model_id" in body.model_fields_set:
         if body.preferred_image_model_id is None:
             user.preferred_image_model_id = None
@@ -286,6 +297,15 @@ async def update_me(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "该用户名已被使用") from exc
     await db.refresh(user)
+    if "preferred_model_id" in body.model_fields_set or "preferred_image_model_id" in body.model_fields_set:
+        await realtime_bus.publish_user_event(
+            user.id,
+            "user.preferences_updated",
+            {
+                "preferred_model_id": str(user.preferred_model_id) if user.preferred_model_id else None,
+                "preferred_image_model_id": str(user.preferred_image_model_id) if user.preferred_image_model_id else None,
+            },
+        )
     return user
 
 

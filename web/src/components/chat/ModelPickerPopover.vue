@@ -133,20 +133,28 @@ onBeforeUnmount(() => {
   cancelActiveAnimations();
 });
 
-function chooseAuto() {
+async function chooseAuto() {
   upgradePrompt.value = null;
-  models.selectModel(null);
+  const ok = await models.selectModel(null);
+  if (!ok && models.error) {
+    upgradePrompt.value = models.error;
+    return;
+  }
   closePopover();
 }
 
-function chooseModel(item: PublicModelItem) {
+async function chooseModel(item: PublicModelItem) {
   if (!item.accessible) {
     upgradePrompt.value =
       item.locked_reason || `需要 ${tierLabelMap[item.min_tier] ?? item.min_tier.toUpperCase()} 会员`;
     return;
   }
   upgradePrompt.value = null;
-  models.selectModel(item.id);
+  const ok = await models.selectModel(item.id);
+  if (!ok) {
+    upgradePrompt.value = models.error || "保存模型选择失败";
+    return;
+  }
   closePopover();
 }
 

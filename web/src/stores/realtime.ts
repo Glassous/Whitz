@@ -1,10 +1,13 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { getUserStorageKey } from "../api/client";
 import { streamSSEGet } from "../api/sse";
+import { useAuthStore } from "./auth";
 import { useCanvasStore } from "./canvas";
 import { useChatStore } from "./chat";
 import { sortConversations, useConversationsStore } from "./conversations";
 import { useFilesStore } from "./files";
+import { useModelsStore } from "./models";
 import { usePostsStore } from "./posts";
 import { useSchedulesStore } from "./schedules";
 
@@ -49,6 +52,30 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (event === "sync.connected") {
       connected.value = true;
       backoffMs = 1000;
+      return;
+    }
+
+    if (event === "user.preferences_updated") {
+      const auth = useAuthStore();
+      const modelsStore = useModelsStore();
+      const nextModelId = typeof d.preferred_model_id === "string" && d.preferred_model_id ? d.preferred_model_id : null;
+      const nextImageModelId =
+        typeof d.preferred_image_model_id === "string" && d.preferred_image_model_id
+          ? d.preferred_image_model_id
+          : null;
+      if (auth.user) {
+        auth.user = {
+          ...auth.user,
+          preferred_model_id: nextModelId,
+          preferred_image_model_id: nextImageModelId,
+        };
+        try {
+          localStorage.setItem(getUserStorageKey(), JSON.stringify(auth.user));
+        } catch {
+          /* ignore */
+        }
+      }
+      modelsStore.syncFromServer(nextModelId);
       return;
     }
 

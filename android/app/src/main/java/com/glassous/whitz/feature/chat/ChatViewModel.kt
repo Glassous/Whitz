@@ -514,10 +514,10 @@ class ChatViewModel(
             _ui.update { it.copy(modelsLoading = true) }
             try {
                 val res = container.network.api.getModels()
-                val stored = container.selectedModelId.value
-                val validSelected = res.items.firstOrNull { it.id == stored && it.accessible }?.id
-                if (stored != null && validSelected == null) {
-                    container.setSelectedModelId(null)
+                val serverPreferred = res.preferredModelId ?: container.authManager.user.value?.preferredModelId
+                val validSelected = res.items.firstOrNull { it.id == serverPreferred && it.accessible }?.id
+                if (container.selectedModelId.value != validSelected) {
+                    container.setSelectedModelId(validSelected)
                 }
                 _ui.update {
                     it.copy(
@@ -535,15 +535,32 @@ class ChatViewModel(
 
     fun selectModel(modelId: String?) {
         val state = _ui.value
-        if (modelId == null) {
-            container.setSelectedModelId(null)
-            _ui.update { it.copy(selectedModelId = null) }
-            return
+        val prevId = state.selectedModelId
+        val targetId: String? = if (modelId == null) {
+            null
+        } else {
+            val item = state.availableModels.firstOrNull { it.id == modelId } ?: return
+            if (!item.accessible) return
+            item.id
         }
-        val item = state.availableModels.firstOrNull { it.id == modelId } ?: return
-        if (!item.accessible) return
-        container.setSelectedModelId(item.id)
-        _ui.update { it.copy(selectedModelId = item.id) }
+        container.setSelectedModelId(targetId)
+        _ui.update { it.copy(selectedModelId = targetId) }
+        viewModelScope.launch {
+            try {
+                val updated = container.network.api.updateMainModel(
+                    com.glassous.whitz.core.network.UpdateMainModelRequest(targetId)
+                )
+                container.authManager.updateUser(updated)
+            } catch (t: Throwable) {
+                container.setSelectedModelId(prevId)
+                _ui.update {
+                    it.copy(
+                        selectedModelId = prevId,
+                        error = extractErrorMessage(t, "保存模型选择失败"),
+                    )
+                }
+            }
+        }
     }
 
     fun clearSelectedSkills() {
@@ -3681,6 +3698,19 @@ class ChatViewModel(
             }
             "post.created", "post.updated", "post.comment_created" -> {
                 posts.handleRealtimeEvent(event, d)
+            }
+            "user.preferences_updated" -> {
+                val nextModelId = d.str("preferred_model_id")
+                val nextImageModelId = d.str("preferred_image_model_id")
+                container.setSelectedModelId(nextModelId)
+                container.authManager.user.value?.let { curUser ->
+                    container.authManager.updateUser(
+                        curUser.copy(
+                            preferredModelId = nextModelId,
+                            preferredImageModelId = nextImageModelId,
+                        )
+                    )
+                }
             }
         }
     }

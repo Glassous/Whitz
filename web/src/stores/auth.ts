@@ -79,6 +79,7 @@ export const useAuthStore = defineStore("auth", () => {
     clearLogoutNotice();
     setSession(auth);
     user.value = auth.user;
+    useModelsStore().syncFromServer(auth.user.preferred_model_id ?? null);
     void useModelsStore().fetch(true);
   }
 
@@ -91,6 +92,7 @@ export const useAuthStore = defineStore("auth", () => {
           user.value = freshUser;
           localStorage.setItem(getUserStorageKey(), JSON.stringify(freshUser));
           clearLogoutNotice();
+          useModelsStore().syncFromServer(freshUser.preferred_model_id ?? null);
           void useModelsStore().fetch(true);
         } catch {
           if (!getAccessToken()) {
@@ -159,6 +161,7 @@ export const useAuthStore = defineStore("auth", () => {
     const freshUser = await api.get<User>("/users/me");
     user.value = freshUser;
     localStorage.setItem(getUserStorageKey(), JSON.stringify(freshUser));
+    useModelsStore().syncFromServer(freshUser.preferred_model_id ?? null);
   }
 
   async function handleStorageSync(e: StorageEvent, callbacks: { onLoggedOut: () => void; onLoggedIn: () => void }) {

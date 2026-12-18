@@ -238,6 +238,11 @@ data class UpdateProfileRequest(
 )
 
 @Serializable
+data class UpdateMainModelRequest(
+    @SerialName("preferred_model_id") val preferredModelId: String?,
+)
+
+@Serializable
 data class UpdateImageModelRequest(
     @SerialName("preferred_image_model_id") val preferredImageModelId: String?,
 )
@@ -501,6 +506,9 @@ interface WhitzApi {
 
     @PATCH("users/me")
     suspend fun updateMe(@Body body: UpdateProfileRequest): User
+
+    @PATCH("users/me")
+    suspend fun updateMainModel(@Body body: UpdateMainModelRequest): User
 
     @PATCH("users/me")
     suspend fun updateImageModel(@Body body: UpdateImageModelRequest): User

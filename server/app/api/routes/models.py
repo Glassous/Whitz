@@ -24,9 +24,13 @@ async def list_available_models(
         if m.is_user_selectable
     ]
     default_model = await model_registry.resolve_role_endpoint(db, "default")
+    preferred_id = str(user.preferred_model_id) if user.preferred_model_id else None
+    if preferred_id and not any(item.get("id") == preferred_id and item.get("accessible") for item in items):
+        preferred_id = None
     return {
         "tier": user_tier,
         "default_model_id": str(default_model.id) if default_model else None,
+        "preferred_model_id": preferred_id,
         "items": items,
     }
 

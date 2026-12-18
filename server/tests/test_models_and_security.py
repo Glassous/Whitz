@@ -428,3 +428,88 @@ async def test_anti_curl_hmac_ua_and_ticket_model_binding(client, admin, registe
         },
     )
     assert r_dk_ok.status_code == 200
+
+
+async def test_preferred_model_persistence_and_realtime_sync(client, admin, register):
+    from contextlib import aclosing
+    from app.services import realtime_bus
+
+    admin_hdrs = auth_header(admin["access_token"])
+    models = await _create_tier_models(client, admin_hdrs)
+    free_id = models["free"]["id"]
+    pro_id = models["pro"]["id"]
+
+    reg = await register()
+    user_id = reg["user"]["id"]
+    user_hdrs = auth_header(reg["access_token"])
+
+    # Default preferred_model_id is None
+    r_me0 = await client.get("/api/users/me", headers=user_hdrs)
+    assert r_me0.status_code == 200
+    assert r_me0.json()["preferred_model_id"] is None
+
+    r_list0 = await client.get("/api/models", headers=user_hdrs)
+    assert r_list0.status_code == 200
+    assert r_list0.json()["preferred_model_id"] is None
+
+    # Tier-locked model is rejected
+    r_locked = await client.patch(
+        "/api/users/me",
+        json={"preferred_model_id": pro_id},
+        headers=user_hdrs,
+    )
+    assert r_locked.status_code == 403
+
+    # Unknown model UUID is rejected
+    r_missing = await client.patch(
+        "/api/users/me",
+        json={"preferred_model_id": str(uuid.uuid4())},
+        headers=user_hdrs,
+    )
+    assert r_missing.status_code == 404
+
+    # Subscribe to realtime_bus for this user and verify update + clear events
+    import asyncio
+
+    received: list[tuple[str, dict]] = []
+
+    async def _collect():
+        async with aclosing(realtime_bus.subscribe_user_events(user_id)) as stream:
+            async for ev_name, payload in stream:
+                received.append((ev_name, payload))
+                if len(received) >= 2:
+                    return
+
+    sub_task = asyncio.create_task(_collect())
+    await asyncio.sleep(0.05)
+    try:
+        r_set = await client.patch(
+            "/api/users/me",
+            json={"preferred_model_id": free_id},
+            headers=user_hdrs,
+        )
+        assert r_set.status_code == 200, r_set.text
+        assert r_set.json()["preferred_model_id"] == free_id
+
+        r_list1 = await client.get("/api/models", headers=user_hdrs)
+        assert r_list1.status_code == 200
+        assert r_list1.json()["preferred_model_id"] == free_id
+
+        # Clear back to Auto (None)
+        r_clear = await client.patch(
+            "/api/users/me",
+            json={"preferred_model_id": None},
+            headers=user_hdrs,
+        )
+        assert r_clear.status_code == 200, r_clear.text
+        assert r_clear.json()["preferred_model_id"] is None
+
+        await asyncio.wait_for(sub_task, timeout=3.0)
+    finally:
+        if not sub_task.done():
+            sub_task.cancel()
+
+    assert received == [
+        ("user.preferences_updated", {"preferred_model_id": free_id, "preferred_image_model_id": None}),
+        ("user.preferences_updated", {"preferred_model_id": None, "preferred_image_model_id": None}),
+    ]

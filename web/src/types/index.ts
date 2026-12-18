@@ -16,6 +16,7 @@ export interface User {
   website?: string | null;
   preferred_language?: string;
   timezone?: string;
+  preferred_model_id?: string | null;
   preferred_image_model_id?: string | null;
   role: "user" | "admin";
   is_active: boolean;
@@ -103,6 +104,7 @@ export interface PublicModelItem {
 export interface PublicModelList {
   tier: MembershipTier;
   default_model_id: string | null;
+  preferred_model_id?: string | null;
   items: PublicModelItem[];
 }
 

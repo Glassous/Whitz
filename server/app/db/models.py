@@ -160,6 +160,9 @@ class User(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     membership_tier: Mapped[str] = mapped_column(String(16), default="free", server_default="free")
     membership_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    preferred_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_models.id", ondelete="SET NULL"), nullable=True
+    )
     preferred_image_model_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("image_models.id", ondelete="SET NULL"), nullable=True
     )

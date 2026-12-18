@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
 
@@ -43,17 +43,23 @@ async function loadImageModels() {
   }
 }
 
-function selectLlm(modelId: string | null) {
+async function selectLlm(modelId: string | null) {
   errorMsg.value = null;
   if (modelId === null) {
-    modelsStore.selectModel(null);
+    const ok = await modelsStore.selectModel(null);
+    if (!ok) {
+      errorMsg.value = modelsStore.error || "保存模型选择失败";
+      return;
+    }
     statusMsg.value = "已切换主对话模型为 Auto 智能路由";
     return;
   }
-  const ok = modelsStore.selectModel(modelId);
+  const ok = await modelsStore.selectModel(modelId);
   if (!ok) {
     const target = modelsStore.items.find((m) => m.id === modelId);
-    errorMsg.value = target ? `「${target.display_name}」需要 ${target.min_tier.toUpperCase()} 会员` : "该模型当前不可用";
+    errorMsg.value =
+      modelsStore.error ||
+      (target ? `「${target.display_name}」需要 ${target.min_tier.toUpperCase()} 会员` : "该模型当前不可用");
     return;
   }
   const target = modelsStore.items.find((m) => m.id === modelId);
@@ -87,6 +93,13 @@ async function selectImageModel(modelId: string | null) {
     savingImage.value = false;
   }
 }
+
+watch(
+  () => auth.user?.preferred_image_model_id,
+  (nextId) => {
+    selectedImageModelId.value = nextId ?? null;
+  },
+);
 
 onMounted(() => {
   void modelsStore.fetch();

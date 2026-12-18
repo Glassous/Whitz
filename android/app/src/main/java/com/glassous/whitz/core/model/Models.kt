@@ -39,6 +39,7 @@ data class User(
     @SerialName("ai_posts_enabled") val aiPostsEnabled: Boolean = false,
     @SerialName("ai_posts_consented_at") val aiPostsConsentedAt: String? = null,
     @SerialName("share_sensitive_check_enabled") val shareSensitiveCheckEnabled: Boolean = false,
+    @SerialName("preferred_model_id") val preferredModelId: String? = null,
     @SerialName("preferred_image_model_id") val preferredImageModelId: String? = null,
     @SerialName("created_at") val createdAt: String = "",
 )
@@ -164,6 +165,7 @@ data class GeneratedImageItem(
 data class PublicModelListResponse(
     val tier: String = "free",
     @SerialName("default_model_id") val defaultModelId: String? = null,
+    @SerialName("preferred_model_id") val preferredModelId: String? = null,
     val items: List<PublicModelItem> = emptyList(),
 )
 

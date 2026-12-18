@@ -49,6 +49,7 @@ import com.glassous.whitz.core.network.UpdateAiPostsRequest
 import com.glassous.whitz.core.network.UpdateAiReactionsRequest
 import com.glassous.whitz.core.network.UpdateAssistantRequest
 import com.glassous.whitz.core.network.UpdateImageModelRequest
+import com.glassous.whitz.core.network.UpdateMainModelRequest
 import com.glassous.whitz.core.network.UpdatePasswordRequest
 import com.glassous.whitz.core.network.UpdatePersonaRequest
 import com.glassous.whitz.core.network.UpdateProfileRequest
@@ -129,6 +130,13 @@ class SettingsViewModel(
         viewModelScope.launch {
             container.selectedModelId.collect { id ->
                 _ui.update { it.copy(selectedModelId = id) }
+            }
+        }
+        viewModelScope.launch {
+            container.authManager.user.collect { u ->
+                if (u != null) {
+                    _ui.update { it.copy(selectedImageModelId = u.preferredImageModelId) }
+                }
             }
         }
     }
@@ -407,10 +415,10 @@ class SettingsViewModel(
             _ui.update { it.copy(modelsLoading = true, imageModelsLoading = true) }
             try {
                 val res = container.network.api.getModels()
-                val stored = container.selectedModelId.value
-                val validSelected = res.items.firstOrNull { it.id == stored && it.accessible }?.id
-                if (stored != null && validSelected == null) {
-                    container.setSelectedModelId(null)
+                val serverPreferred = res.preferredModelId ?: user.value?.preferredModelId
+                val validSelected = res.items.firstOrNull { it.id == serverPreferred && it.accessible }?.id
+                if (container.selectedModelId.value != validSelected) {
+                    container.setSelectedModelId(validSelected)
                 }
                 _ui.update {
                     it.copy(
@@ -468,18 +476,41 @@ class SettingsViewModel(
     }
 
     fun selectMainModel(modelId: String?) {
-        if (modelId == null) {
-            container.setSelectedModelId(null)
-            _ui.update { it.copy(selectedModelId = null, message = "已切换为 Auto 智能路由") }
-            return
+        val prevId = _ui.value.selectedModelId
+        val targetItem = if (modelId != null) {
+            val item = _ui.value.models.firstOrNull { it.id == modelId } ?: return
+            if (!item.accessible) {
+                _ui.update { it.copy(error = item.lockedReason ?: "该模型需要升级会员后使用") }
+                return
+            }
+            item
+        } else {
+            null
         }
-        val item = _ui.value.models.firstOrNull { it.id == modelId } ?: return
-        if (!item.accessible) {
-            _ui.update { it.copy(error = item.lockedReason ?: "该模型需要升级会员后使用") }
-            return
+        val targetId = targetItem?.id
+        container.setSelectedModelId(targetId)
+        _ui.update { it.copy(selectedModelId = targetId, error = null) }
+        viewModelScope.launch {
+            try {
+                val updated = container.network.api.updateMainModel(UpdateMainModelRequest(targetId))
+                container.authManager.updateUser(updated)
+                _ui.update {
+                    it.copy(
+                        selectedModelId = targetId,
+                        message = targetItem?.let { item -> "已切换主对话模型为 ${item.displayName}" }
+                            ?: "已切换为 Auto 智能路由",
+                    )
+                }
+            } catch (t: Throwable) {
+                container.setSelectedModelId(prevId)
+                _ui.update {
+                    it.copy(
+                        selectedModelId = prevId,
+                        error = extractErrorMessage(t, "保存模型选择失败"),
+                    )
+                }
+            }
         }
-        container.setSelectedModelId(item.id)
-        _ui.update { it.copy(selectedModelId = item.id, message = "已切换主对话模型为 ${item.displayName}") }
     }
 
     // --- MCP Servers ---
