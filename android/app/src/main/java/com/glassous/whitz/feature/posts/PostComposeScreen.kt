@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.glassous.whitz.core.model.resolvedAssistantName
 import com.glassous.whitz.feature.chat.ChatViewModel
 import com.glassous.whitz.ui.theme.LocalWhitzColors
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionButton
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionDock
 import com.glassous.whitz.ui.theme.WhitzTextField
@@ -81,7 +81,7 @@ fun PostComposeScreen(
 
     val scrollState = rememberScrollState()
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "发布私人动态",
         onBack = onBack,
         collapsible = false,

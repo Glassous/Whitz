@@ -58,10 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.glassous.whitz.core.model.CanvasDocumentItem
-import com.glassous.whitz.ui.theme.FloatingBottomSheet
+import com.glassous.glescompose.glass.SheetGlassSurface
+import com.glassous.glescompose.sheet.FloatingBottomSheet
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
-import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
+import com.glassous.glescompose.sheet.rememberFloatingBottomSheetState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -231,7 +232,7 @@ fun CanvasSheet(
 
             // Version history collapsible list
             if (showHistory && activeCanvas != null && activeCanvas.revisions.isNotEmpty()) {
-                Surface(
+                SheetGlassSurface(
                     shape = RoundedCornerShape(14.dp),
                     color = colors.surface,
                     modifier = Modifier
@@ -272,10 +273,9 @@ fun CanvasSheet(
 
             // Inline selection AI rewrite bar (when editing and text is selected)
             if (mode == "edit" && selectedSnippet.isNotBlank() && activeCanvas != null) {
-                Surface(
+                SheetGlassSurface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),

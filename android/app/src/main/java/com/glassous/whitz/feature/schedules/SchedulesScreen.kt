@@ -1,5 +1,9 @@
 package com.glassous.whitz.feature.schedules
 
+import com.glassous.glescompose.glass.LiquidGlassSwitch
+
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,7 +40,6 @@ import androidx.compose.material.icons.filled.Edit
 import com.glassous.whitz.ui.theme.History
 import androidx.compose.material.icons.filled.PlayArrow
 import com.glassous.whitz.ui.theme.Schedule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,12 +53,11 @@ import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import com.glassous.whitz.ui.theme.FloatingBottomSheet
-import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
+import com.glassous.glescompose.sheet.FloatingBottomSheet
+import com.glassous.glescompose.sheet.rememberFloatingBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,8 +84,8 @@ import com.glassous.whitz.feature.chat.ChatViewModel
 import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.SecondarySharedOrigin
-import com.glassous.whitz.ui.theme.SharedCardOriginContainer
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.glescompose.navigation.SharedCardOriginContainer
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionButton
@@ -125,7 +127,7 @@ fun SchedulesScreen(
         vm.schedules.loadModelsAndSkills()
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "定时任务",
         onBack = onBack,
         overlay = {
@@ -452,9 +454,8 @@ fun SchedulesScreen(
 
     // Delete Confirmation Dialog
     deleteTarget?.let { target ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { deleteTarget = null },
-            containerColor = colors.surface,
             title = { Text("删除定时任务", color = colors.fg) },
             text = {
                 Text(
@@ -599,7 +600,7 @@ private fun ScheduledTaskCard(
                         color = colors.fgMuted,
                     )
                 }
-                Switch(
+                LiquidGlassSwitch(
                     checked = task.enabled,
                     onCheckedChange = { if (!busy) onToggle() },
                     enabled = !busy,
@@ -920,7 +921,7 @@ fun ScheduleEditorScreen(
         previewing = false
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = if (existing == null) "新建定时任务" else "编辑定时任务",
         onBack = onBack,
         overlay = { WhitzOneHandedBackDock(onBack = onBack) },

@@ -103,7 +103,6 @@ import androidx.compose.material.icons.filled.Share
 import com.glassous.whitz.ui.theme.SelectAll
 import com.glassous.whitz.ui.theme.Stop
 import com.glassous.whitz.ui.theme.UploadFile
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -123,6 +122,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -147,6 +147,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -200,29 +201,36 @@ import com.glassous.whitz.core.model.isScheduledSide
 import com.glassous.whitz.core.model.quotaPercentLabel
 import com.glassous.whitz.core.model.resolvedAssistantName
 import com.glassous.whitz.core.util.DateTimeUtils
-import com.glassous.whitz.ui.theme.AppMotion
-import com.glassous.whitz.ui.theme.FloatingBottomSheet
-import com.glassous.whitz.ui.theme.FloatingSheetSectionPosition
-import com.glassous.whitz.ui.theme.GaussianDrawerLayout
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+import com.glassous.glescompose.drawer.GaussianDrawerColors
+import com.glassous.glescompose.drawer.GaussianDrawerLayout
+import com.glassous.glescompose.drawer.rememberGaussianDrawerState
+import com.glassous.glescompose.glass.LocalPageContentBackdrop
+import com.glassous.glescompose.glass.SheetGlassSurface
+import com.glassous.glescompose.motion.GlesMotion
+import com.glassous.glescompose.motion.pressClickable
+import com.glassous.glescompose.navigation.SharedCardOriginContainer
+import com.glassous.glescompose.panel.ChatProfileHeader
+import com.glassous.glescompose.panel.chatPanelBackdrop
+import com.glassous.glescompose.panel.rememberChatPanelMotion
+import com.glassous.glescompose.sheet.FloatingBottomSheet
+import com.glassous.glescompose.sheet.FloatingSheetSectionPosition
+import com.glassous.glescompose.sheet.rememberFloatingBottomSheetState
+import com.glassous.glescompose.topbar.BottomEdgeFeather
+import com.glassous.glescompose.topbar.GlassTopBarIconButton
+import com.glassous.glescompose.topbar.TopEdgeFeather
 import com.glassous.whitz.ui.theme.LocalOneHandedConfig
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.ModelProviderIcon
 import com.glassous.whitz.ui.theme.SecondarySharedOrigin
-import com.glassous.whitz.ui.theme.SharedCardOriginContainer
 import com.glassous.whitz.ui.theme.WhitzBrandMark
-import com.glassous.whitz.ui.theme.pressClickable
-import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
-import com.glassous.whitz.ui.theme.rememberGaussianDrawerState
-import com.glassous.whitz.ui.theme.WhitzGlassCircleButton
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzLogoMark
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionButton
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionDock
-import com.glassous.whitz.ui.theme.WhitzProgressiveBlurBottom
-import com.glassous.whitz.ui.theme.WhitzProgressiveBlurTop
 import com.glassous.whitz.ui.theme.WhitzTextField
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
@@ -241,14 +249,6 @@ private fun currentGreeting(): String {
         h < 18 -> "下午好"
         else -> "晚上好"
     }
-}
-
-internal const val SHARED_KEY_ASSISTANT_AVATAR = "main_assistant_avatar"
-internal const val SHARED_KEY_ASSISTANT_NAME = "main_assistant_name"
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-internal val MainAssistantBoundsTransform = BoundsTransform { _, _ ->
-    tween(durationMillis = 360, easing = FastOutSlowInEasing)
 }
 
 private data class MentionQueryMatch(
@@ -414,7 +414,7 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) pendingAssistantCropUri = uri
     }
-    val headerHazeState = rememberHazeState()
+    val chatContentBackdrop = rememberLayerBackdrop()
 
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var queuedSend by remember { mutableStateOf(false) }
@@ -707,7 +707,7 @@ fun ChatScreen(
     }
 
     // 注册在预览和弹窗之前，让它们优先消费返回事件。
-    val taskMotion = rememberTaskPanelMotion(
+    val panelMotion = rememberChatPanelMotion(
         open = mainPanelOpen && ui.isMainChat,
         onDismiss = { mainPanelOpen = false },
     )
@@ -828,12 +828,12 @@ fun ChatScreen(
                         val navBottom = navBottomDp
 
                     // 共享元素在 SharedTransitionLayout 的上层绘制，只对下方聊天内容采样。
-                    Box(modifier = Modifier.fillMaxSize().taskPanelBackdrop(taskMotion)) {
-                    // 1. Messages or Empty State (also the blur source for the floating header)
+                    Box(modifier = Modifier.fillMaxSize().chatPanelBackdrop(panelMotion)) {
+                    // 1. Messages or Empty State (also the glass sampling source for the floating header)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(headerHazeState)
+                            .layerBackdrop(chatContentBackdrop)
                             .pointerInput(isInputFocused) {
                                 if (!isInputFocused) return@pointerInput
                                 awaitEachGesture {
@@ -1045,11 +1045,12 @@ fun ChatScreen(
 
                     // 2a. Top gradient scrim
                     if (statusTop > 0.dp || ui.isMainChat) {
-                        WhitzProgressiveBlurTop(
+                        TopEdgeFeather(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
                                 .height(statusTop + if (ui.isMainChat) 122.dp else 12.dp),
+                            color = colors.canvas,
                             maxAlpha = 0.85f,
                         )
                     }
@@ -1058,6 +1059,7 @@ fun ChatScreen(
                     // - Main Chat: left sidebar button + enlarged centered Assistant Avatar & 80%-opaque capsule Nickname (shared element -> task panel), right toggle hidden
                     // - Side Chat: left sidebar button + right task panel toggle (unchanged)
                     // - In One-Handed Mode: corner action buttons move into the thumb-zone vertical dock; Main Chat keeps centered identity header
+                    CompositionLocalProvider(LocalPageContentBackdrop provides chatContentBackdrop) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -1066,10 +1068,7 @@ fun ChatScreen(
                             .padding(horizontal = 10.dp, vertical = 10.dp),
                     ) {
                         if (!oneHanded.enabled) {
-                            WhitzGlassCircleButton(
-                                hazeState = headerHazeState,
-                                showBorder = visibleMessages.isNotEmpty(),
-                                modifier = Modifier.align(Alignment.TopStart),
+                            GlassTopBarIconButton(
                                 onClick = {
                                     if (isExpandedScreen) {
                                         desktopSidebarCollapsed = !desktopSidebarCollapsed
@@ -1077,6 +1076,8 @@ fun ChatScreen(
                                         scope.launch { drawerState.open() }
                                     }
                                 },
+                                modifier = Modifier.align(Alignment.TopStart),
+                                size = 46.dp,
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_sidebar_toggle),
@@ -1089,82 +1090,33 @@ fun ChatScreen(
 
                         if (ui.isMainChat) {
                             val mainAvatarUrl = vm.resolveAssetUrl(user?.assistantAvatarUrl)
-                            taskMotion.transition.AnimatedVisibility(
-                                visible = { !it },
-                                enter = androidx.compose.animation.EnterTransition.None,
-                                exit = androidx.compose.animation.ExitTransition.None,
+                            ChatProfileHeader(
+                                motion = panelMotion,
+                                sharedTransitionScope = this@SharedTransitionLayout,
+                                title = assistantName,
+                                onOpen = {
+                                    focusManager.clearFocus()
+                                    mainPanelOpen = true
+                                },
                                 modifier = Modifier.align(Alignment.TopCenter),
-                            ) {
-                                val avatarSharedModifier = with(this@SharedTransitionLayout) {
-                                    Modifier.sharedElement(
-                                        sharedContentState = rememberSharedContentState(key = SHARED_KEY_ASSISTANT_AVATAR),
-                                        animatedVisibilityScope = this@AnimatedVisibility,
-                                        boundsTransform = MainAssistantBoundsTransform,
-                                        zIndexInOverlay = 2f,
-                                    )
-                                }
-                                val nameSharedModifier = with(this@SharedTransitionLayout) {
-                                    Modifier.sharedBounds(
-                                        sharedContentState = rememberSharedContentState(key = SHARED_KEY_ASSISTANT_NAME),
-                                        animatedVisibilityScope = this@AnimatedVisibility,
-                                        boundsTransform = MainAssistantBoundsTransform,
-                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
-                                        zIndexInOverlay = 2f,
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
+                                avatar = { avatarModifier ->
+                                    if (!mainAvatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = mainAvatarUrl,
+                                            contentDescription = assistantName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = avatarModifier,
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = avatarModifier,
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            focusManager.clearFocus()
-                                            mainPanelOpen = true
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Box(
-                                        modifier = avatarSharedModifier
-                                            .size(60.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.surface)
-                                            .border(1.dp, colors.line, CircleShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (!mainAvatarUrl.isNullOrBlank()) {
-                                            AsyncImage(
-                                                model = mainAvatarUrl,
-                                                contentDescription = assistantName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
                                             WhitzLogoMark(modifier = Modifier.size(30.dp))
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Surface(
-                                        modifier = nameSharedModifier,
-                                        shape = CircleShape,
-                                        color = colors.surface.copy(alpha = 0.80f),
-                                        border = BorderStroke(0.5.dp, colors.line.copy(alpha = 0.65f)),
-                                    ) {
-                                        Text(
-                                            text = assistantName,
-                                            fontSize = 15.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.fg,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .padding(horizontal = 14.dp, vertical = 4.dp)
-                                                .widthIn(max = 200.dp),
-                                        )
-                                    }
-                                }
-                            }
+                                },
+                            )
                         } else if (!oneHanded.enabled) {
                             Row(
                                 modifier = Modifier.align(Alignment.TopEnd),
@@ -1220,10 +1172,9 @@ fun ChatScreen(
                                     exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
                                 ) {
                                     Box {
-                                        WhitzGlassCircleButton(
-                                            hazeState = headerHazeState,
-                                            showBorder = true,
+                                        GlassTopBarIconButton(
                                             onClick = { vm.toggleCanvas() },
+                                            size = 46.dp,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Description,
@@ -1249,13 +1200,12 @@ fun ChatScreen(
                                     enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
                                     exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
                                 ) {
-                                    WhitzGlassCircleButton(
-                                        hazeState = headerHazeState,
-                                        showBorder = true,
+                                    GlassTopBarIconButton(
                                         onClick = {
                                             val conv = ui.conversations.firstOrNull { it.id == ui.currentConvId }
                                             if (conv != null) shareTargetConv = conv
                                         },
+                                        size = 46.dp,
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Share,
@@ -1271,10 +1221,9 @@ fun ChatScreen(
                                     exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
                                 ) {
                                     Box {
-                                        WhitzGlassCircleButton(
-                                            hazeState = headerHazeState,
-                                            showBorder = visibleMessages.isNotEmpty(),
+                                        GlassTopBarIconButton(
                                             onClick = { onOpenTaskDetails(0) },
+                                            size = 46.dp,
                                         ) {
                                             Icon(
                                                 painter = painterResource(R.drawable.ic_task_panel),
@@ -1298,6 +1247,7 @@ fun ChatScreen(
                             }
                         }
                     }
+                    }
 
                     // 2b-OH. One-Handed Mode vertical floating dock positioned in thumb arc above composer
                     val oneHandedChatBottom = maxOf(
@@ -1311,7 +1261,6 @@ fun ChatScreen(
                     ) {
                         if (ui.isMainChat || visibleMessages.isNotEmpty()) {
                             WhitzOneHandedActionButton(
-                                hazeState = headerHazeState,
                                 showBadge = !ui.isMainChat && ui.files.isNotEmpty(),
                                 onClick = {
                                     focusManager.clearFocus()
@@ -1331,7 +1280,6 @@ fun ChatScreen(
                             }
                         }
                         WhitzOneHandedActionButton(
-                            hazeState = headerHazeState,
                             onClick = {
                                 if (isExpandedScreen) {
                                     desktopSidebarCollapsed = !desktopSidebarCollapsed
@@ -1420,11 +1368,12 @@ fun ChatScreen(
                     } else {
                         56.dp + navBottom
                     }
-                    WhitzProgressiveBlurBottom(
+                    BottomEdgeFeather(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(bottomBlurHeightDp),
+                        color = colors.canvas,
                     )
 
                     val inlineIdsInInput = remember(inputValue.text) { extractInlineFileIds(inputValue.text) }
@@ -2249,7 +2198,7 @@ fun ChatScreen(
                             !mainPanelOpen &&
                             !plusMenuExpanded,
                         streaming = ui.streaming,
-                        hazeState = headerHazeState,
+                        backdrop = chatContentBackdrop,
                         onClick = { scrollController.jumpToBottomAnimated() },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -2268,16 +2217,17 @@ fun ChatScreen(
 
                     } // Chat backdrop
 
-                    taskMotion.transition.AnimatedVisibility(
+                    panelMotion.transition.AnimatedVisibility(
                         visible = { it },
                         enter = androidx.compose.animation.EnterTransition.None,
                         exit = androidx.compose.animation.ExitTransition.None,
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         MainChatTaskPanelOverlay(
-                            motion = taskMotion,
+                            motion = panelMotion,
                             sharedTransitionScope = this@SharedTransitionLayout,
                             animatedVisibilityScope = this@AnimatedVisibility,
+                            backgroundBackdrop = chatContentBackdrop,
                             assistantName = assistantName,
                             avatarUrl = vm.resolveAssetUrl(user?.assistantAvatarUrl),
                             resolvedTurn = resolvedTurn,
@@ -2423,14 +2373,26 @@ fun ChatScreen(
                 editingMessage != null ||
                 showSearch ||
                 showLibraryPicker ||
-                taskMotion.active ||
+                panelMotion.active ||
                 composerExpanded
+            val drawerColors = remember(colors) {
+                colors.copy(
+                    fgMuted = lerp(colors.fgMuted, colors.fg, 0.72f),
+                    fgFaint = lerp(colors.fgFaint, colors.fg, 0.46f),
+                )
+            }
             GaussianDrawerLayout(
                 state = drawerState,
                 retainOpen = retainSidebar,
                 gesturesEnabled = !hasBlockingOverlay,
                 predictiveBackEnabled = !hasBlockingOverlay,
+                colors = GaussianDrawerColors(
+                    canvas = colors.canvas,
+                    sidebar = colors.sidebar,
+                    isDark = colors.isDark,
+                ),
                 drawerContent = { bodyModifier, footerModifier ->
+                    CompositionLocalProvider(LocalWhitzColors provides drawerColors) {
                     SidebarContent(
                         bodyModifier = bodyModifier,
                         footerModifier = footerModifier,
@@ -2498,6 +2460,7 @@ fun ChatScreen(
                         },
                         useSharedOrigin = true,
                     )
+                    }
                 },
             ) {
                 mainStage()
@@ -2561,9 +2524,8 @@ fun ChatScreen(
     }
 
     moveProjectTargetConv?.let { target ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { moveProjectTargetConv = null },
-            containerColor = colors.canvas,
             title = { Text("归属项目空间", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2682,9 +2644,8 @@ fun ChatScreen(
         var newTitle by remember(conv.id) { mutableStateOf(conv.title) }
         var generatingTitle by remember(conv.id) { mutableStateOf(false) }
         var renameErr by remember(conv.id) { mutableStateOf<String?>(null) }
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { if (!generatingTitle) renameTarget = null },
-            containerColor = colors.canvas,
             title = { Text("重命名旁聊", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2758,9 +2719,8 @@ fun ChatScreen(
     }
 
     if (showAssistantQuickRename) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { showAssistantQuickRename = false },
-            containerColor = colors.canvas,
             title = { Text("修改助手昵称", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2792,9 +2752,8 @@ fun ChatScreen(
     }
 
     deleteTarget?.let { conv ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { deleteTarget = null },
-            containerColor = colors.canvas,
             title = { Text("删除旁聊", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Text(
@@ -4134,7 +4093,7 @@ private fun ComposerPlusBottomSheet(
                 committedViaPredictiveBack = true
                 currentPage = PlusSheetPage.Main
             } catch (_: CancellationException) {
-                subPageBackProgress.animateTo(0f, AppMotion.springSnappy)
+                subPageBackProgress.animateTo(0f, GlesMotion.springSnappy)
             }
         }
 
@@ -4151,43 +4110,43 @@ private fun ComposerPlusBottomSheet(
                     val contentTransform = when {
                         committedViaPredictiveBack && !forward -> {
                             (slideInHorizontally(
-                                animationSpec = tween(durationMillis = 220, easing = AppMotion.EmphasizedDecelerate),
+                                animationSpec = tween(durationMillis = 220, easing = GlesMotion.EmphasizedDecelerate),
                             ) { (-swipeDir * it * 0.14f).roundToInt() } +
-                                fadeIn(tween(durationMillis = 180, easing = AppMotion.EmphasizedDecelerate)))
+                                fadeIn(tween(durationMillis = 180, easing = GlesMotion.EmphasizedDecelerate)))
                                 .togetherWith(
                                     slideOutHorizontally(
-                                        animationSpec = tween(durationMillis = 180, easing = AppMotion.EmphasizedAccelerate),
+                                        animationSpec = tween(durationMillis = 180, easing = GlesMotion.EmphasizedAccelerate),
                                     ) { (swipeDir * it * 0.16f).roundToInt() } +
-                                        fadeOut(tween(durationMillis = 160, easing = AppMotion.EmphasizedAccelerate)),
+                                        fadeOut(tween(durationMillis = 160, easing = GlesMotion.EmphasizedAccelerate)),
                                 )
                         }
                         forward -> {
                             (slideInHorizontally(
-                                animationSpec = tween(durationMillis = 180, easing = AppMotion.EmphasizedDecelerate),
+                                animationSpec = tween(durationMillis = 180, easing = GlesMotion.EmphasizedDecelerate),
                             ) { (it * 0.18f).roundToInt() } +
                                 fadeIn(tween(durationMillis = 150)))
                                 .togetherWith(
                                     slideOutHorizontally(
-                                        animationSpec = tween(durationMillis = 120, easing = AppMotion.EmphasizedAccelerate),
+                                        animationSpec = tween(durationMillis = 120, easing = GlesMotion.EmphasizedAccelerate),
                                     ) { -(it * 0.12f).roundToInt() } +
                                         fadeOut(tween(durationMillis = 100)),
                                 )
                         }
                         else -> {
                             (slideInHorizontally(
-                                animationSpec = tween(durationMillis = 180, easing = AppMotion.EmphasizedDecelerate),
+                                animationSpec = tween(durationMillis = 180, easing = GlesMotion.EmphasizedDecelerate),
                             ) { -(it * 0.18f).roundToInt() } +
                                 fadeIn(tween(durationMillis = 150)))
                                 .togetherWith(
                                     slideOutHorizontally(
-                                        animationSpec = tween(durationMillis = 120, easing = AppMotion.EmphasizedAccelerate),
+                                        animationSpec = tween(durationMillis = 120, easing = GlesMotion.EmphasizedAccelerate),
                                     ) { (it * 0.12f).roundToInt() } +
                                         fadeOut(tween(durationMillis = 100)),
                                 )
                         }
                     }
                     contentTransform using SizeTransform(clip = false) { _, _ ->
-                        tween(durationMillis = 300, easing = AppMotion.EmphasizedDecelerate)
+                        tween(durationMillis = 300, easing = GlesMotion.EmphasizedDecelerate)
                     }
                 },
                 label = "plusSheetPage",
@@ -4729,10 +4688,9 @@ private fun PlusSheetMenuRow(
     onClick: () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
-    Surface(
+    SheetGlassSurface(
         shape = shape,
         color = if (highlighted) colors.active else colors.surface,
-        border = BorderStroke(0.5.dp, if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else colors.line),
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)

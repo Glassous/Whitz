@@ -2,6 +2,10 @@
 
 package com.glassous.whitz.feature.chat
 
+import com.glassous.glescompose.glass.LiquidGlassSwitch
+
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -38,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -114,9 +116,8 @@ fun ProjectEditorDialog(
         }
     }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = { if (!saving && !deleting) onDismiss() },
-        containerColor = colors.canvas,
         title = {
             Text(
                 if (isEdit) "编辑项目空间" else "新建项目空间",
@@ -423,9 +424,8 @@ fun ShareConversationDialog(
         }
     }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = { if (!checking && !creating) onDismiss() },
-        containerColor = colors.canvas,
         title = { Text("分享只读对话链接", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             Column(
@@ -460,7 +460,7 @@ fun ShareConversationDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("包含思考与工具过程", fontSize = 13.sp, color = colors.fg)
-                    Switch(checked = includeReasoning, onCheckedChange = { includeReasoning = it })
+                    LiquidGlassSwitch(checked = includeReasoning, onCheckedChange = { includeReasoning = it })
                 }
 
                 Row(
@@ -662,9 +662,8 @@ fun PartialQuoteDialog(
     val colors = LocalWhitzColors.current
     var excerpt by remember(message.id) { mutableStateOf(message.content.take(2000)) }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = { Text("局部引用回复", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

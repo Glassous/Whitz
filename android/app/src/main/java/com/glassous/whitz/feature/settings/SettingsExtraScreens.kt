@@ -1,5 +1,9 @@
 package com.glassous.whitz.feature.settings
 
+import com.glassous.glescompose.glass.LiquidGlassSwitch
+
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +32,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -41,7 +44,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,7 +64,7 @@ import com.glassous.whitz.core.model.McpServerItem
 import com.glassous.whitz.ui.theme.AutoAwesome
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.ModelProviderIcon
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzOneHandedBackDock
 import com.glassous.whitz.ui.theme.WhitzTextField
@@ -82,7 +84,7 @@ fun ModelSelectionSettingsScreen(
         vm.loadModels()
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "模型",
         onBack = onBack,
         applyImePadding = true,
@@ -404,7 +406,7 @@ fun McpServersSettingsScreen(
         vm.loadMcpServers()
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "外部 MCP 服务",
         onBack = onBack,
         applyImePadding = true,
@@ -611,7 +613,7 @@ fun McpServersSettingsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Switch(
+                                LiquidGlassSwitch(
                                     checked = srv.enabled,
                                     onCheckedChange = { vm.toggleMcpServerEnabled(srv) },
                                 )
@@ -685,7 +687,7 @@ fun McpServersSettingsScreen(
                                                 color = if (isHitl) colors.warning else colors.fgMuted,
                                             )
                                         }
-                                        Switch(
+                                        LiquidGlassSwitch(
                                             checked = !isDisabled,
                                             onCheckedChange = { vm.toggleMcpToolDisabled(srv, tool.name) },
                                         )
@@ -865,9 +867,8 @@ fun McpServersSettingsScreen(
     }
 
     if (jsonImportOpen) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { if (!ui.mcpSaving) jsonImportOpen = false },
-            containerColor = colors.canvas,
             title = { Text("粘贴 JSON 一键导入 MCP", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -907,9 +908,8 @@ fun McpServersSettingsScreen(
     }
 
     deleteTarget?.let { srv ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { deleteTarget = null },
-            containerColor = colors.canvas,
             title = { Text("删除外部 MCP", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = { Text("确定要删除「${srv.name}」吗？删除后对话将无法调用该服务的工具。", color = colors.fgMuted) },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
@@ -971,9 +971,8 @@ private fun McpServerEditorDialog(
         return map.takeIf { it.isNotEmpty() }
     }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = { Text(if (initial == null) "接入外部 MCP" else "编辑 MCP 服务", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             Column(
@@ -1049,7 +1048,7 @@ private fun McpServerEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("启用该服务", fontSize = 13.sp, color = colors.fg)
-                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    LiquidGlassSwitch(checked = enabled, onCheckedChange = { enabled = it })
                 }
 
                 OutlinedButton(
@@ -1123,7 +1122,7 @@ fun ProactiveSettingsScreen(
         topics = s.topics
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "主动触达与通知",
         onBack = onBack,
         applyImePadding = true,
@@ -1176,7 +1175,7 @@ fun ProactiveSettingsScreen(
                                 Text("启用助理主动消息", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.fg)
                                 Text("在合适时机向主对话主动问候、提醒待办或跟进话题", fontSize = 12.sp, color = colors.fgMuted)
                             }
-                            Switch(checked = enabled, onCheckedChange = { enabled = it })
+                            LiquidGlassSwitch(checked = enabled, onCheckedChange = { enabled = it })
                         }
 
                         Text("主动频率", fontSize = 12.5.sp, color = colors.fgMuted)

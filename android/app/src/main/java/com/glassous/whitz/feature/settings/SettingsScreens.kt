@@ -1,5 +1,9 @@
 package com.glassous.whitz.feature.settings
 
+import com.glassous.glescompose.glass.LiquidGlassSwitch
+
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -56,7 +60,6 @@ import com.glassous.whitz.ui.theme.RateReview
 import com.glassous.whitz.ui.theme.SmartToy
 import com.glassous.whitz.ui.theme.Smartphone
 import com.glassous.whitz.ui.theme.Terminal
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,7 +76,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -111,17 +113,17 @@ import com.glassous.whitz.core.model.resolvedAssistantName
 import com.glassous.whitz.core.model.weeklyPercent
 import com.glassous.whitz.core.util.DateTimeUtils
 import com.glassous.whitz.feature.chat.LibraryPane
-import com.glassous.whitz.ui.theme.LocalSecondaryPageNavigator
+import com.glassous.glescompose.navigation.LocalSecondaryPageNavigator
 import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.SecondarySharedOrigin
-import com.glassous.whitz.ui.theme.SharedCardOriginContainer
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.glescompose.navigation.SharedCardOriginContainer
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzLogoMark
 import com.glassous.whitz.ui.theme.WhitzOneHandedBackDock
 import com.glassous.whitz.ui.theme.WhitzTextField
-import com.glassous.whitz.ui.theme.pressClickable
+import com.glassous.glescompose.motion.pressClickable
 
 object SettingsRoutes {
     const val GRAPH = "settings"
@@ -154,7 +156,7 @@ private fun SettingsPageScaffold(
 ) {
     val colors = LocalWhitzColors.current
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = title,
         onBack = onBack,
         applyImePadding = true,
@@ -459,9 +461,8 @@ fun SettingsHomeScreen(
     }
 
     if (confirmLogout) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { confirmLogout = false },
-            containerColor = colors.canvas,
             title = { Text("退出登录", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = { Text("确定要退出当前账号吗？", color = colors.fgMuted) },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
@@ -576,7 +577,7 @@ fun OneHandedSettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
+                    LiquidGlassSwitch(
                         checked = config.enabled,
                         onCheckedChange = { vm.setOneHandedEnabled(it) },
                     )
@@ -873,9 +874,8 @@ fun ProfileSettingsScreen(
     }
 
     if (profileConsentDialogOpen) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { profileConsentDialogOpen = false },
-            containerColor = colors.canvas,
             title = { Text("允许 AI 参考个人资料？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Text(
@@ -898,9 +898,8 @@ fun ProfileSettingsScreen(
     }
 
     if (shareSensitiveConsentDialogOpen) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { shareSensitiveConsentDialogOpen = false },
-            containerColor = colors.canvas,
             title = { Text("开启分享前 AI 敏感信息检测", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Text(
@@ -929,9 +928,8 @@ fun ProfileSettingsScreen(
             "en-US" to "English (en-US)",
             "ja-JP" to "日本語 (ja-JP)",
         )
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { languagePickerOpen = false },
-            containerColor = colors.canvas,
             title = { Text("选择偏好语言", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column {
@@ -971,9 +969,8 @@ fun ProfileSettingsScreen(
             "Europe/London" to "伦敦 (Europe/London)",
             "UTC" to "协调世界时 (UTC)",
         )
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { timezonePickerOpen = false },
-            containerColor = colors.canvas,
             title = { Text("选择时区", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -1080,7 +1077,7 @@ fun ProfileSettingsScreen(
                         )
                     }
                 }
-                Switch(
+                LiquidGlassSwitch(
                     checked = user?.profileContextEnabled == true,
                     onCheckedChange = { next ->
                         if (next && user?.profileContextEnabled != true) {
@@ -1104,7 +1101,7 @@ fun ProfileSettingsScreen(
                     Text("分享前 AI 敏感信息检测", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
                     Text("手动开启后，每次分享前将打包上下文调用 AI 检测隐私/风险（产生额外模型计费）", fontSize = 12.sp, color = colors.fgMuted)
                 }
-                Switch(
+                LiquidGlassSwitch(
                     checked = user?.shareSensitiveCheckEnabled == true,
                     onCheckedChange = { next ->
                         if (next && user?.shareSensitiveCheckEnabled != true) {
@@ -1304,9 +1301,8 @@ fun MemorySettingsScreen(
     LaunchedEffect(Unit) { vm.loadMemory() }
 
     if (showCreateColDialog) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { showCreateColDialog = false },
-            containerColor = colors.canvas,
             title = { Text("新建记忆集", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1365,9 +1361,8 @@ fun MemorySettingsScreen(
         var colName by remember(col.id) { mutableStateOf(col.name) }
         var colDesc by remember(col.id) { mutableStateOf(col.description) }
         var colLimit by remember(col.id) { mutableStateOf(col.charLimit.toString()) }
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { editColTarget = null },
-            containerColor = colors.canvas,
             title = { Text("编辑记忆集", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1404,9 +1399,8 @@ fun MemorySettingsScreen(
         var eTags by remember(entry.id) { mutableStateOf(entry.tags.joinToString(", ")) }
         var eTarget by remember(entry.id) { mutableStateOf(entry.target ?: "memory") }
         val cols = ui.memory?.collections.orEmpty()
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { editEntryTarget = null },
-            containerColor = colors.canvas,
             title = { Text("编辑记忆条目", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(
@@ -1456,9 +1450,8 @@ fun MemorySettingsScreen(
     }
 
     if (showClearDialog) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { showClearDialog = false },
-            containerColor = colors.canvas,
             title = { Text("确认清空记忆？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Text(
@@ -1548,7 +1541,7 @@ fun MemorySettingsScreen(
                             )
                         }
                     }
-                    Switch(checked = mem.memoryEnabled, onCheckedChange = { vm.updateMemorySettings(enabled = it) })
+                    LiquidGlassSwitch(checked = mem.memoryEnabled, onCheckedChange = { vm.updateMemorySettings(enabled = it) })
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -1559,7 +1552,7 @@ fun MemorySettingsScreen(
                         Text("写入记忆前需要确认", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
                         Text("关闭时 AI 可直接写入与修改记忆；开启后需你批准", fontSize = 12.sp, color = colors.fgMuted)
                     }
-                    Switch(checked = mem.memoryRequireConfirm, onCheckedChange = { vm.updateMemorySettings(requireConfirm = it) })
+                    LiquidGlassSwitch(checked = mem.memoryRequireConfirm, onCheckedChange = { vm.updateMemorySettings(requireConfirm = it) })
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -1570,7 +1563,7 @@ fun MemorySettingsScreen(
                         Text("定时任务不参考记忆", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = colors.fg)
                         Text("默认关闭：定时任务可只读参考记忆；开启后将完全忽略长期记忆", fontSize = 12.sp, color = colors.fgMuted)
                     }
-                    Switch(checked = mem.scheduleSkipMemory, onCheckedChange = { vm.updateMemorySettings(scheduleSkipMemory = it) })
+                    LiquidGlassSwitch(checked = mem.scheduleSkipMemory, onCheckedChange = { vm.updateMemorySettings(scheduleSkipMemory = it) })
                 }
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -1934,9 +1927,8 @@ fun SkillsSettingsScreen(
     LaunchedEffect(Unit) { vm.loadSkills() }
 
     viewSkillTarget?.let { sk ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { viewSkillTarget = null },
-            containerColor = colors.canvas,
             title = { Text(sk.title ?: sk.name, fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Column(
@@ -1963,9 +1955,8 @@ fun SkillsSettingsScreen(
     }
 
     deleteTarget?.let { sk ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { deleteTarget = null },
-            containerColor = colors.canvas,
             title = { Text("确认删除技能？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = { Text("确定要删除「${sk.title ?: sk.name}」吗？此操作不可撤销。", color = colors.fgMuted) },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
@@ -2103,7 +2094,7 @@ fun SkillsSettingsScreen(
                                 Text(sk.description, fontSize = 12.sp, color = colors.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Switch(checked = sk.enabled, onCheckedChange = { vm.toggleSkill(sk.name, it) })
+                        LiquidGlassSwitch(checked = sk.enabled, onCheckedChange = { vm.toggleSkill(sk.name, it) })
                         if (sk.source != "builtin") {
                             IconButton(onClick = { deleteTarget = sk }) {
                                 Icon(Icons.Default.Delete, contentDescription = "删除", tint = colors.danger)
@@ -2169,7 +2160,7 @@ fun CreateSkillScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("创建后立即启用", fontSize = 14.sp, color = LocalWhitzColors.current.fg)
-                Switch(checked = enabled, onCheckedChange = { enabled = it })
+                LiquidGlassSwitch(checked = enabled, onCheckedChange = { enabled = it })
             }
             WhitzTextField(
                 value = content,
@@ -2291,7 +2282,7 @@ fun GithubSkillInstallScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("安装后立即启用", fontSize = 13.sp, color = colors.fg)
-                            Switch(checked = enabled, onCheckedChange = { enabled = it })
+                            LiquidGlassSwitch(checked = enabled, onCheckedChange = { enabled = it })
                         }
                     }
                 }
@@ -2757,9 +2748,8 @@ fun DevicesSettingsScreen(
     LaunchedEffect(Unit) { vm.loadSessions() }
 
     revokeTarget?.let { target ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { revokeTarget = null },
-            containerColor = colors.canvas,
             title = { Text("确认下线该设备？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = { Text("下线后该设备需要重新登录。", color = colors.fgMuted) },
             dismissButton = { TextButton(onClick = { revokeTarget = null }) { Text("取消") } },
@@ -2776,9 +2766,8 @@ fun DevicesSettingsScreen(
     }
 
     if (confirmRevokeOthers) {
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { confirmRevokeOthers = false },
-            containerColor = colors.canvas,
             title = { Text("确认下线全部其他设备？", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = { Text("除当前设备外的所有已登录设备都将退出登录。", color = colors.fgMuted) },
             dismissButton = { TextButton(onClick = { confirmRevokeOthers = false }) { Text("取消") } },
@@ -2989,7 +2978,7 @@ fun FeedbackSettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Switch(
+                    LiquidGlassSwitch(
                         checked = user?.aiReactionsEnabled ?: true,
                         enabled = !ui.aiReactionSaving,
                         onCheckedChange = { vm.toggleAiReactions(it) },
@@ -3039,7 +3028,7 @@ fun FeedbackSettingsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Switch(
+                    LiquidGlassSwitch(
                         checked = user?.aiPostsEnabled ?: false,
                         enabled = !ui.aiPostsSaving,
                         onCheckedChange = { vm.toggleAiPosts(it) },

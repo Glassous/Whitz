@@ -58,11 +58,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.glassous.glescompose.glass.glassSurface
 import com.glassous.whitz.ui.theme.LocalWhitzColors
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
+import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -559,19 +557,11 @@ fun rememberChatScrollController(
 fun ScrollToBottomButton(
     visible: Boolean,
     streaming: Boolean,
-    hazeState: HazeState,
+    backdrop: Backdrop?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalWhitzColors.current
-    val hazeStyle = remember(colors.canvas) {
-        HazeStyle(
-            backgroundColor = colors.canvas.copy(alpha = 0.65f),
-            tints = listOf(HazeTint(colors.canvas.copy(alpha = 0.68f))),
-            blurRadius = 22.dp,
-            noiseFactor = 0.04f,
-        )
-    }
 
     AnimatedVisibility(
         visible = visible,
@@ -586,8 +576,12 @@ fun ScrollToBottomButton(
         val pillShape = CircleShape
         Box(
             modifier = Modifier
-                .clip(pillShape)
-                .hazeEffect(state = hazeState, style = hazeStyle)
+                .glassSurface(
+                    backdrop = backdrop,
+                    shape = { pillShape },
+                    tintColor = colors.canvas.copy(alpha = 0.65f),
+                    blurRadius = 22.dp,
+                )
                 .border(0.75.dp, colors.lineStrong.copy(alpha = 0.85f), pillShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

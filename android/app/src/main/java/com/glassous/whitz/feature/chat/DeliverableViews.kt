@@ -1,5 +1,7 @@
 package com.glassous.whitz.feature.chat
 
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import android.annotation.SuppressLint
 import android.webkit.WebView
 import androidx.compose.foundation.BorderStroke
@@ -46,7 +48,6 @@ import androidx.compose.material.icons.filled.Refresh
 import com.glassous.whitz.ui.theme.Save
 import com.glassous.whitz.ui.theme.ZoomIn
 import com.glassous.whitz.ui.theme.ZoomOut
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -982,9 +983,8 @@ fun CreateTextFileDialog(
     var content by remember { mutableStateOf("") }
     val presets = listOf(".md", ".txt", ".csv", ".html", ".json")
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = { Text("新建工作区文件", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1062,9 +1062,8 @@ fun RenameFileDialog(
     val colors = LocalWhitzColors.current
     var nextName by remember(file.id) { mutableStateOf(file.filename) }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = { Text("重命名文件", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             WhitzTextField(

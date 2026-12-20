@@ -39,11 +39,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.glassous.glescompose.glass.LocalPageContentBackdrop
+import com.glassous.glescompose.glass.LocalRootBackdrop
+import com.glassous.glescompose.glass.glassSurface
 import com.glassous.whitz.core.model.OneHandedSide
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 
 /**
  * Default ergonomic thumb-zone height above the system navigation bar for regular pages.
@@ -113,8 +112,7 @@ fun BoxScope.WhitzOneHandedActionDock(
  * Circular 48dp button designed for the vertical One-Handed Mode dock.
  *
  * - When [emphasized] is true, uses primary container styling (replaces FABs / primary top actions).
- * - When [hazeState] is provided and [emphasized] is false, renders with frosted glass blur.
- * - Otherwise uses an elevated translucent surface with crisp hairline border.
+ * - Otherwise renders with the shared liquid-glass surface sampling the page or root backdrop.
  */
 @Composable
 fun WhitzOneHandedActionButton(
@@ -122,13 +120,13 @@ fun WhitzOneHandedActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     emphasized: Boolean = false,
-    hazeState: HazeState? = null,
     showBadge: Boolean = false,
     size: Dp = OneHandedButtonSize,
     content: @Composable () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
     val alphaMod = if (enabled) Modifier else Modifier.alpha(0.45f)
+    val glassBackdrop = LocalPageContentBackdrop.current ?: LocalRootBackdrop.current
 
     Box(modifier = modifier.then(alphaMod)) {
         if (emphasized) {
@@ -145,20 +143,16 @@ fun WhitzOneHandedActionButton(
                     content()
                 }
             }
-        } else if (hazeState != null) {
-            val hazeStyle = remember(colors.canvas) {
-                HazeStyle(
-                    backgroundColor = colors.canvas.copy(alpha = 0.58f),
-                    tints = listOf(HazeTint(colors.canvas.copy(alpha = 0.62f))),
-                    blurRadius = 22.dp,
-                    noiseFactor = 0.05f,
-                )
-            }
+        } else {
             Box(
                 modifier = Modifier
                     .size(size)
-                    .clip(CircleShape)
-                    .hazeEffect(state = hazeState, style = hazeStyle)
+                    .glassSurface(
+                        backdrop = glassBackdrop,
+                        shape = { CircleShape },
+                        tintColor = colors.canvas.copy(alpha = 0.58f),
+                        blurRadius = 22.dp,
+                    )
                     .clickable(
                         enabled = enabled,
                         interactionSource = remember { MutableInteractionSource() },
@@ -169,21 +163,6 @@ fun WhitzOneHandedActionButton(
                 contentAlignment = Alignment.Center,
             ) {
                 content()
-            }
-        } else {
-            Surface(
-                onClick = onClick,
-                enabled = enabled,
-                shape = CircleShape,
-                color = colors.surface.copy(alpha = 0.94f),
-                contentColor = colors.fg,
-                border = BorderStroke(0.6.dp, colors.lineStrong.copy(alpha = 0.75f)),
-                shadowElevation = 6.dp,
-                modifier = Modifier.size(size),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    content()
-                }
             }
         }
 

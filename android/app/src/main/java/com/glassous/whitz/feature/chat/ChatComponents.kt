@@ -1,5 +1,9 @@
 package com.glassous.whitz.feature.chat
 
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+import com.glassous.glescompose.glass.glassSurface
+import com.glassous.glescompose.glass.rememberSolidColorBackdrop
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -72,7 +76,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import com.glassous.whitz.ui.theme.SentimentSatisfied
 import com.glassous.whitz.ui.theme.Terminal
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -2454,6 +2457,15 @@ private fun WorkspacePureImageGrid(
                                 DropdownMenu(
                                     expanded = menuOpen,
                                     onDismissRequest = { menuOpen = false },
+                                    containerColor = Color.Transparent,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.glassSurface(
+                                        backdrop = rememberSolidColorBackdrop(colors.surface),
+                                        shape = { RoundedCornerShape(16.dp) },
+                                        tintColor = colors.surface.copy(alpha = 0.82f),
+                                        blurRadius = 16.dp,
+                                    ),
                                 ) {
                                     if (onInsertFile != null) {
                                         DropdownMenuItem(
@@ -2619,6 +2631,15 @@ private fun WorkspaceFileRowCard(
                     DropdownMenu(
                         expanded = menuOpen,
                         onDismissRequest = { menuOpen = false },
+                        containerColor = Color.Transparent,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.glassSurface(
+                            backdrop = rememberSolidColorBackdrop(colors.surface),
+                            shape = { RoundedCornerShape(16.dp) },
+                            tintColor = colors.surface.copy(alpha = 0.82f),
+                            blurRadius = 16.dp,
+                        ),
                     ) {
                         if (onLocate != null) {
                             DropdownMenuItem(
@@ -3262,9 +3283,8 @@ fun SearchDialog(
     val colors = LocalWhitzColors.current
     var query by remember { mutableStateOf("") }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = { Text("全局统一检索", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -3657,9 +3677,8 @@ fun SkillPickerDialog(
                 it.description.lowercase().contains(q)
         }
     }
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3798,9 +3817,8 @@ fun ModelPickerDialog(
     val colors = LocalWhitzColors.current
     var upgradeHint by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -4008,9 +4026,8 @@ fun LibraryAttachDialog(
         loading = false
     }
 
-    AlertDialog(
+    LiquidGlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = colors.canvas,
         title = { Text("从个人资料库引用文件", fontWeight = FontWeight.SemiBold, color = colors.fg) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {

@@ -1,5 +1,7 @@
 package com.glassous.whitz.feature.chat
 
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,7 +36,6 @@ import com.glassous.whitz.ui.theme.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import com.glassous.whitz.ui.theme.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -462,9 +463,8 @@ fun LibraryPane(
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { if (ui.deletingId == null) deleteTarget = null },
-            containerColor = colors.canvas,
             title = { Text("删除文件", fontWeight = FontWeight.SemiBold, color = colors.fg) },
             text = {
                 Text(

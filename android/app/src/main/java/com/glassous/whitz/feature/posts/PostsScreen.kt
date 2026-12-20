@@ -1,5 +1,7 @@
 package com.glassous.whitz.feature.posts
 
+import com.glassous.glescompose.dialog.LiquidGlassAlertDialog
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -54,7 +56,6 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -73,8 +74,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import com.glassous.whitz.ui.theme.FloatingBottomSheet
-import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
+import com.glassous.glescompose.sheet.FloatingBottomSheet
+import com.glassous.glescompose.sheet.rememberFloatingBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -111,8 +112,8 @@ import com.glassous.whitz.ui.theme.LocalWhitzColors
 import com.glassous.whitz.ui.theme.OpenInNew
 import com.glassous.whitz.ui.theme.RateReview
 import com.glassous.whitz.ui.theme.SecondarySharedOrigin
-import com.glassous.whitz.ui.theme.SharedCardOriginContainer
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.glescompose.navigation.SharedCardOriginContainer
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.ui.theme.WhitzLoadingIndicator
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionButton
 import com.glassous.whitz.ui.theme.WhitzOneHandedActionDock
@@ -155,7 +156,7 @@ fun PostsScreen(
         }
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "动态",
         onBack = onBack,
         actions = {
@@ -296,7 +297,7 @@ fun PostsScreen(
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
+        LiquidGlassAlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("删除动态") },
             text = { Text("确定删除这条动态及其所有评论吗？此操作无法撤销。") },
@@ -1021,7 +1022,7 @@ fun PostsGuideScreen(
         vm.posts.loadQuota()
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "私人动态说明",
         onBack = onBack,
         overlay = { WhitzOneHandedBackDock(onBack = onBack) },

@@ -27,7 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.ui.theme.WhitzOneHandedBackDock
 
 @Composable
@@ -41,7 +41,7 @@ fun LibraryScreen(
         vm.library.loadFiles()
     }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = "资料库",
         onBack = onBack,
         overlay = { WhitzOneHandedBackDock(onBack = onBack) },

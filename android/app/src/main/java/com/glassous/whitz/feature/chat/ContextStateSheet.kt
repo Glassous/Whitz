@@ -36,8 +36,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.glassous.whitz.ui.theme.FloatingBottomSheet
-import com.glassous.whitz.ui.theme.rememberFloatingBottomSheetState
+import com.glassous.glescompose.glass.SheetGlassSurface
+import com.glassous.glescompose.sheet.FloatingBottomSheet
+import com.glassous.glescompose.sheet.rememberFloatingBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -439,11 +440,10 @@ fun ContextStateSheet(
                         }
                     } else {
                         item(key = "l1-empty") {
-                            Surface(
+                            SheetGlassSurface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
                                 color = colors.surface,
-                                border = BorderStroke(0.5.dp, colors.line),
                             ) {
                                 Text(
                                     text = "对话变长后，系统会自动提炼当前目标、已确认决策与关键实体到 L1 工作态，避免长对话跑偏。",
@@ -481,11 +481,10 @@ fun ContextStateSheet(
 
                     if (episodes.isEmpty()) {
                         item(key = "l2-empty") {
-                            Surface(
+                            SheetGlassSurface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
                                 color = colors.surface,
-                                border = BorderStroke(0.5.dp, colors.line),
                             ) {
                                 Text(
                                     text = "暂无历史情景归档。你可以点击上方「立即归档历史」手动打包，或在对话超过滑窗阈值后由后台自动归档。",
@@ -519,11 +518,10 @@ private fun WorkingStateSectionCard(
     content: @Composable () -> Unit,
 ) {
     val colors = LocalWhitzColors.current
-    Surface(
+    SheetGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         color = colors.surface,
-        border = BorderStroke(0.5.dp, colors.line),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -546,11 +544,10 @@ private fun EpisodeTimelineCard(
     onLocate: (String) -> Unit,
 ) {
     val colors = LocalWhitzColors.current
-    Surface(
+    SheetGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         color = colors.surface,
-        border = BorderStroke(0.5.dp, colors.line),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

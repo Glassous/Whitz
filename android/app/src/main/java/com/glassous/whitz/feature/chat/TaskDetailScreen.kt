@@ -28,7 +28,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,11 +42,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,24 +71,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.glassous.glescompose.glass.LiquidGlassSegmentedControl
+import com.glassous.glescompose.glass.LocalPageContentBackdrop
+import com.glassous.glescompose.glass.rememberSolidColorBackdrop
+import com.glassous.glescompose.panel.ChatPanelMotion
+import com.glassous.glescompose.panel.ChatPanelOverlay
+import com.glassous.glescompose.topbar.CollapsibleTopBar
 import com.glassous.whitz.core.model.CitationItem
 import com.glassous.whitz.core.model.ConversationFile
 import com.glassous.whitz.core.model.UploadTask
 import com.glassous.whitz.ui.theme.LocalWhitzColors
-import com.glassous.whitz.ui.theme.SecondaryPageSurface
-import com.glassous.whitz.ui.theme.WhitzCollapsibleTopBarLayout
 import com.glassous.whitz.ui.theme.WhitzConnectedRadioGroup
 import com.glassous.whitz.ui.theme.WhitzLogoMark
 import com.glassous.whitz.ui.theme.WhitzOneHandedBackDock
-import com.glassous.whitz.ui.theme.WhitzTopBarBackButton
+import com.kyant.backdrop.Backdrop
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun MainChatTaskPanelOverlay(
-    motion: TaskPanelMotion,
+    motion: ChatPanelMotion,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    backgroundBackdrop: Backdrop?,
     assistantName: String,
     avatarUrl: String?,
     resolvedTurn: ResolvedTurnDetails,
@@ -114,109 +126,70 @@ internal fun MainChatTaskPanelOverlay(
 ) {
     val colors = LocalWhitzColors.current
     var mainTab by rememberSaveable { mutableIntStateOf(0) }
-    val avatarSharedModifier = with(sharedTransitionScope) {
-        Modifier.sharedElement(
-            sharedContentState = rememberSharedContentState(key = SHARED_KEY_ASSISTANT_AVATAR),
-            animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = MainAssistantBoundsTransform,
-            zIndexInOverlay = 2f,
-        )
+    val pagerState = rememberPagerState(initialPage = mainTab) { 2 }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pagerState.currentPage) {
+        mainTab = pagerState.currentPage
     }
-    val nameSharedModifier = with(sharedTransitionScope) {
-        Modifier.sharedBounds(
-            sharedContentState = rememberSharedContentState(key = SHARED_KEY_ASSISTANT_NAME),
-            animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = MainAssistantBoundsTransform,
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
-            zIndexInOverlay = 2f,
-        )
-    }
-    val pinned = motion.pinned
-    val expanded = 1f - motion.collapse
-    val headerHeight = 56.dp + TaskHeaderRange * expanded
-    val fadeHeight = 64.dp * expanded
-    val fadePx = with(LocalDensity.current) { fadeHeight.toPx() }
-    val cardBackground = remember(fadePx, colors.canvas) {
-        Brush.verticalGradient(
-            0f to colors.canvas.copy(alpha = 0f),
-            0.2f to colors.canvas.copy(alpha = 0.08f),
-            0.5f to colors.canvas.copy(alpha = 0.50f),
-            0.8f to colors.canvas.copy(alpha = 0.92f),
-            1f to colors.canvas,
-            endY = fadePx.coerceAtLeast(1f),
-        )
-    }
-    val bodyDrag = rememberDraggableState { delta -> motion.drag(delta) }
-    val headerDrag = rememberDraggableState { delta -> motion.drag(delta, fromBody = false) }
-    // 与次级页使用同一个窗口变换。贴顶前窗口透明，只有下半部分滑出。
-    with(animatedVisibilityScope) {
-        SecondaryPageSurface(
-            floating = !pinned,
-            predictiveProgress = { motion.back.value.coerceIn(0f, 1f) * motion.amount },
-            predictiveSwipeEdge = motion.edge,
-            predictiveTouchYOffsetPx = { motion.touchY * motion.amount },
-            modifier = Modifier.graphicsLayer {
-                if (pinned) {
-                    alpha = motion.amount
-                    scaleX = 0.90f + 0.10f * motion.amount
-                    scaleY = scaleX
-                }
-            },
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind { drawRect(colors.canvas, alpha = motion.collapse * motion.amount) }
-                    .nestedScroll(motion),
+    Box(Modifier.fillMaxSize()) {
+        with(animatedVisibilityScope) {
+            ChatPanelOverlay(
+                motion = motion,
+                sharedTransitionScope = sharedTransitionScope,
+                title = assistantName,
+                avatar = { avatarModifier ->
+                    if (!avatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = avatarUrl,
+                            contentDescription = assistantName,
+                            contentScale = ContentScale.Crop,
+                            modifier = avatarModifier,
+                        )
+                    } else {
+                        Box(
+                            modifier = avatarModifier,
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WhitzLogoMark(modifier = Modifier.size(30.dp))
+                        }
+                    }
+                },
+                onDismiss = onDismiss,
+                backgroundBackdrop = backgroundBackdrop,
+                onEditAvatar = onEditAssistantAvatar,
+                onEditName = onEditAssistantName,
             ) {
-                Column(
-                    Modifier.fillMaxSize().draggable(
-                        state = bodyDrag,
-                        orientation = Orientation.Vertical,
-                        enabled = motion.dragEnabled,
-                        onDragStopped = { motion.settle(it) },
-                    ),
-                ) {
-                    // 让渐变延伸到昵称背后，保留原先的头像、昵称和首行位置。
-                    Spacer(Modifier.statusBarsPadding().height(headerHeight - fadeHeight))
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                if (!pinned) {
-                                    val remaining = 1f - motion.amount
-                                    translationY = size.height * remaining
-                                    alpha = motion.amount
-                                    val radius = 4.dp.toPx() * remaining
-                                    renderEffect = if (radius > 0.5f) {
-                                        BlurEffect(radius, radius, TileMode.Decal)
-                                    } else null
-                                }
+                val panelBackdrop = rememberSolidColorBackdrop(colors.canvas)
+                CompositionLocalProvider(LocalPageContentBackdrop provides panelBackdrop) {
+                    Column(Modifier.fillMaxSize()) {
+                        LiquidGlassSegmentedControl(
+                            options = listOf(0 to "执行步骤", 1 to "工作区文件 (${files.size})"),
+                            selected = mainTab,
+                            onSelect = { page ->
+                                scope.launch { pagerState.animateScrollToPage(page) }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            itemDecoration = { Modifier.heightIn(min = 44.dp) },
+                        )
+                        if (!fileError.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.dangerWeak)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text(fileError, color = colors.danger, fontSize = 13.sp)
                             }
-                            // 渐变和卡片共用位移、透明度与模糊，入场和返回时不会在头像下方留下横带。
-                            .background(cardBackground)
-                            .padding(top = fadeHeight),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
-                            WhitzConnectedRadioGroup(
-                                options = listOf(0 to "执行步骤", 1 to "工作区文件 (${files.size})"),
-                                selected = mainTab,
-                                onSelect = { mainTab = it },
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                            if (!fileError.isNullOrBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(colors.dangerWeak)
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                ) {
-                                    Text(fileError, color = colors.danger, fontSize = 13.sp)
-                                }
-                            }
-                            if (mainTab == 0) {
+                        }
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            beyondViewportPageCount = 1,
+                        ) { page ->
+                            if (page == 0) {
                                 TaskStepsPane(
                                     plan = resolvedTurn.plan,
                                     reasoning = resolvedTurn.reasoning,
@@ -226,9 +199,7 @@ internal fun MainChatTaskPanelOverlay(
                                     runningTool = resolvedTurn.runningTool,
                                     turnKey = resolvedTurn.turnId ?: "",
                                     bottomPadding = navBottom + 24.dp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             } else {
                                 TaskFilesPane(
@@ -254,131 +225,20 @@ internal fun MainChatTaskPanelOverlay(
                                     onUploadFiles = onUploadFiles,
                                     onDeleteFile = onDeleteFile,
                                     bottomPadding = navBottom + 24.dp,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }
                     }
                 }
-                TaskPanelHeader(
-                    motion = motion,
-                    modifier = Modifier.draggable(
-                        state = headerDrag,
-                        orientation = Orientation.Vertical,
-                        enabled = motion.dragEnabled,
-                        onDragStopped = { motion.settle(it) },
-                    ),
-                    height = headerHeight - 20.dp * expanded,
-                    avatarModifier = avatarSharedModifier,
-                    nameModifier = nameSharedModifier,
-                    assistantName = assistantName,
-                    avatarUrl = avatarUrl,
-                    onEditAvatar = onEditAssistantAvatar,
-                    onEditName = onEditAssistantName,
-                    onDismiss = onDismiss,
-                )
-                WhitzOneHandedBackDock(onBack = onDismiss, modifier = Modifier.graphicsLayer { alpha = motion.amount })
             }
         }
-    }
-}
-
-/** 只布局一次头像和昵称。由同一对共享元素从居中纵排连续过渡到紧凑标题栏。 */
-@Composable
-private fun TaskPanelHeader(
-    motion: TaskPanelMotion,
-    modifier: Modifier,
-    height: Dp,
-    avatarModifier: Modifier,
-    nameModifier: Modifier,
-    assistantName: String,
-    avatarUrl: String?,
-    onEditAvatar: (() -> Unit)?,
-    onEditName: (() -> Unit)?,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalWhitzColors.current
-    val t = motion.collapse
-    val avatarSize = lerp(96.dp, 36.dp, t)
-    Box(
-        modifier
-            .fillMaxWidth()
-            .clickable(
-                enabled = !motion.pinned,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .statusBarsPadding()
-            .height(height),
-    ) {
-        Layout(
-            modifier = Modifier.fillMaxSize(),
-            content = {
-                Box(
-                    modifier = avatarModifier
-                        .size(avatarSize)
-                        .clip(CircleShape)
-                        .background(colors.surface)
-                        .border(1.dp, colors.line, CircleShape)
-                        .then(if (onEditAvatar != null) Modifier.clickable(onClick = onEditAvatar) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!avatarUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = avatarUrl,
-                            contentDescription = assistantName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        WhitzLogoMark(modifier = Modifier.size(avatarSize / 2))
-                    }
-                }
-                Text(
-                    text = assistantName,
-                    fontSize = lerp(22.sp, 18.sp, t),
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = nameModifier
-                        .widthIn(max = 260.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .then(if (onEditName != null) Modifier.clickable(onClick = onEditName) else Modifier)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            },
-        ) { children, constraints ->
-            val width = constraints.maxWidth
-            val loose = constraints.copy(minWidth = 0, minHeight = 0)
-            val avatar = children[0].measure(loose)
-            val inset = lerp(32.dp, 120.dp, t)
-            val name = children[1].measure(loose.copy(maxWidth = (width - inset.roundToPx()).coerceAtLeast(0)))
-            layout(width, constraints.maxHeight) {
-                // 先让头像向返回键右侧靠拢，再让昵称升到同行，避免中途重叠。
-                val xProgress = 1f - (1f - t) * (1f - t) * (1f - t)
-                fun x(childWidth: Int, end: Dp): Int {
-                    val start = (width - childWidth) / 2f
-                    return (start + (end.toPx() - start) * xProgress).roundToInt()
-                }
-                avatar.placeRelative(x(avatar.width, 60.dp), lerp(24.dp, 10.dp, t).roundToPx())
-                val y = 132.dp.toPx() * (1f - t) + (28.dp.toPx() - name.height / 2f) * t
-                val nameX = x(name.width, 98.dp).coerceAtMost(width - name.width)
-                val nameY = (y + 44.dp.toPx() * t * (1f - t)).roundToInt()
-                name.placeRelative(nameX, nameY.coerceAtMost(constraints.maxHeight - name.height))
-            }
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = motion.pinned,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(90)),
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp),
-        ) {
-            WhitzTopBarBackButton(onClick = onDismiss, scrolled = false)
-        }
+        WhitzOneHandedBackDock(
+            onBack = onDismiss,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = motion.amount },
+        )
     }
 }
 
@@ -432,7 +292,7 @@ fun TaskDetailScreen(
     BackHandler(enabled = ui.imageLightbox != null) { vm.closeImageLightbox() }
     BackHandler(enabled = ui.previewTarget != null) { vm.closeFilePreview() }
 
-    WhitzCollapsibleTopBarLayout(
+    CollapsibleTopBar(
         title = if (selectedTab == 0) "执行步骤" else "对话文件",
         onBack = onBack,
         overlay = { WhitzOneHandedBackDock(onBack = onBack) },
