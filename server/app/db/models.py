@@ -510,6 +510,24 @@ class ConversationFileLink(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class InteractiveAction(Base):
+    __tablename__ = "interactive_actions"
+    __table_args__ = (
+        Index("ix_ui_queue", "status", "conversation_id", "created_at"),
+        UniqueConstraint("message_id", "revision", name="uq_ui_submission"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))
+    message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), index=True)
+    reply_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("messages.id", ondelete="SET NULL"))
+    revision: Mapped[str | None] = mapped_column(String(20))
+    values: Mapped[dict] = mapped_column(JSONB)
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp())
+
+
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (

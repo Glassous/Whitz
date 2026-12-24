@@ -226,6 +226,8 @@ fun ChatTimeDivider(
 @Composable
 fun MessageBubble(
     message: Message,
+    cardModel: ChatViewModel? = null,
+    cardConversation: String? = null,
     streaming: Boolean,
     hasActiveUploads: Boolean = false,
     reconnecting: Boolean = false,
@@ -807,7 +809,17 @@ fun MessageBubble(
 
                 if (message.content.isNotBlank()) {
                     val showLiveCursor = isLive && !isWaitingControl
-                    if (isSelectingText) {
+                    if (cardModel != null && cardConversation != null && message.content.contains("```whitz-ui")) {
+                        InteractiveReply(cardModel, cardConversation, message, showLiveCursor) { text, last ->
+                            MarkdownText(
+                                markdown = text,
+                                isStreaming = showLiveCursor && last,
+                                modifier = Modifier.fillMaxWidth(),
+                                onOpenDeliverable = onOpenDeliverable,
+                                onOpenCitation = handleInlineCitationClick,
+                            )
+                        }
+                    } else if (isSelectingText) {
                         SelectionContainer {
                             MarkdownText(
                                 markdown = message.content,

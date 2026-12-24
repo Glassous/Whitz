@@ -19,6 +19,7 @@ import { useSchedulesStore } from "./schedules";
 export const useRealtimeStore = defineStore("realtime", () => {
   const connected = ref(false);
   const libraryVersion = ref(0);
+  const uiUpdate = ref<{messageId?: string; conversationId?: string}>({});
   const proactiveToast = ref<{ conversation_id: string; topic: string; summary: string; at: number } | null>(null);
   let controller: AbortController | null = null;
   let running = false;
@@ -48,6 +49,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
     const convs = useConversationsStore();
     const chat = useChatStore();
     const filesStore = useFilesStore();
+
+    if (event === "ui.updated" || event === "conversation.run_updated" || event === "sync.connected") {
+      uiUpdate.value = { messageId: event === "ui.updated" ? d.message_id : undefined, conversationId: d.conversation_id };
+    }
 
     if (event === "sync.connected") {
       connected.value = true;
@@ -101,11 +106,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
 
       // If this device is currently viewing this conversation:
       if (chat.convId === cid) {
-        if (runId && runId !== "pending" && !chat.streaming) {
+        // A queued successor can start before this tab receives the previous terminal event.
+        const previous = chat.activeRunId;
+        const successor = previous && previous !== "pending" && previous !== runId;
+        if (runId && runId !== "pending" && (!chat.streaming || successor)) {
           clearRunFinishedSyncTimer();
           // Another device started a run on the conversation we're viewing -> refresh messages & attach live!
           void convs.open(cid).then((detail) => {
-            if (chat.convId === cid && !chat.streaming) {
+            if (chat.convId === cid && (!chat.streaming || (successor && chat.activeRunId === previous))) {
               chat.loadFromConversation(detail);
             }
           });
@@ -341,5 +349,5 @@ export const useRealtimeStore = defineStore("realtime", () => {
     proactiveToast.value = null;
   }
 
-  return { connected, libraryVersion, proactiveToast, dismissProactiveToast, start, stop };
+  return { connected, uiUpdate, libraryVersion, proactiveToast, dismissProactiveToast, start, stop };
 });

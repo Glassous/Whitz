@@ -1134,6 +1134,26 @@ class ChatViewModel(
         return mapOf("X-Chat-Ticket" to res.ticket, "X-Chat-Nonce" to nonce)
     }
 
+    private val _cardRefresh = MutableStateFlow(0)
+    val cardRefresh = _cardRefresh.asStateFlow()
+
+    suspend fun loadCards(cid: String, mid: String) = container.network.api.interactiveCards(cid, mid)
+
+    suspend fun changeCard(cid: String, mid: String, item: com.glassous.whitz.core.model.InteractiveResponse, values: JsonObject) {
+        val submission = item.submission
+        if (submission != null) {
+            container.network.api.cancelCard(cid, mid, submission.id, chatTicketHeaders(cid, "stop"))
+        } else {
+            val body = buildJsonObject {
+                put("revision", JsonPrimitive(item.revision))
+                put("request_id", JsonPrimitive(UUID.randomUUID().toString()))
+                put("values", values)
+            }
+            container.network.api.submitCard(cid, mid, body, chatTicketHeaders(cid, "send"))
+        }
+        _cardRefresh.update { it + 1 }
+    }
+
     fun sendMessage(content: String) {
         val trimmed = content.trim()
         val state = _ui.value
@@ -1564,14 +1584,16 @@ class ChatViewModel(
     fun stopRun() {
         val convId = _ui.value.currentConvId ?: return
         if (_ui.value.stopping) return
+        val targetRun = _ui.value.activeRunId ?: "pending"
         _ui.update { it.copy(stopping = true) }
         viewModelScope.launch {
             try {
                 val headers = chatTicketHeaders(convId, "stop")
-                container.network.api.stopRun(convId, headers)
+                val response = container.network.api.stopRun(convId, headers, targetRun)
+                if (!response.isSuccessful) throw retrofit2.HttpException(response)
                 delay(2500L)
                 val cur = _ui.value
-                if (cur.currentConvId == convId && cur.stopping && cur.streaming) {
+                if (cur.currentConvId == convId && (cur.activeRunId ?: "pending") == targetRun && cur.stopping && cur.streaming) {
                     streamJob?.cancel()
                     flushPendingDeltasNow()
                     _ui.update { st ->
@@ -3476,6 +3498,7 @@ class ChatViewModel(
                     container.network.sseClient.streamGet("/events/stream", idleTimeoutMs = 55_000L)
                         .collect { ev ->
                             if (ev.event == "sync.connected") {
+                                _cardRefresh.update { it + 1 }
                                 backoffMs = 1000L
                             } else {
                                 handleSyncEvent(ev.event, ev.data)
@@ -3496,6 +3519,9 @@ class ChatViewModel(
     }
 
     private fun handleSyncEvent(event: String, d: JsonObject) {
+        if (event == "ui.updated" && d.str("conversation_id") == _ui.value.currentConvId) {
+            _cardRefresh.update { it + 1 }
+        }
         when (event) {
             "conversation.run_updated" -> {
                 val cid = d.str("conversation_id") ?: return
@@ -3517,14 +3543,15 @@ class ChatViewModel(
                 }
                 val cur = _ui.value
                 if (cur.currentConvId == cid) {
-                    if (!runId.isNullOrBlank() && runId != "pending" && !cur.streaming) {
+                    val successor = !cur.activeRunId.isNullOrBlank() && cur.activeRunId != "pending" && cur.activeRunId != runId
+                    if (!runId.isNullOrBlank() && runId != "pending" && (!cur.streaming || successor)) {
                         runFinishedSyncJob?.cancel()
                         runFinishedSyncJob = null
                         viewModelScope.launch {
                             try {
                                 val detail = container.network.api.getConversation(cid)
                                 val latest = _ui.value
-                                if (latest.currentConvId == cid && !latest.streaming) {
+                                if (latest.currentConvId == cid && (!latest.streaming || (successor && latest.activeRunId == cur.activeRunId))) {
                                     loadFromConversation(detail)
                                 }
                             } catch (_: Throwable) {

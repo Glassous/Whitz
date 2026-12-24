@@ -17,6 +17,7 @@ from app.db.models import (
     Conversation,
     ConversationEpisode,
     ConversationFile,
+    InteractiveAction,
     Message,
     MessageChunk,
     Project,
@@ -30,6 +31,7 @@ from app.services import (
     cross_chat_memory,
     file_provenance,
     file_uploads,
+    interactive,
     limits,
     memory_service,
     profile_context,
@@ -484,11 +486,12 @@ class ChatPipeline:
 
     async def _clear_active(self) -> None:
         # Guard against a dying stopped supervisor clobbering a newer active run!
-        if self.conv.active_run_id == self.run_id:
-            self.conv.active_run_id = None
-            self.conv.active_run_status = None
-            self.conv.pending_control = None
-            self.conv.last_message_at = datetime.now(timezone.utc)
+        await self.db.execute(
+            update(Conversation)
+            .where(Conversation.id == self.conv.id, Conversation.active_run_id == self.run_id)
+            .values(active_run_id=None, active_run_status=None, pending_control=None,
+                    last_message_at=datetime.now(timezone.utc))
+        )
 
     async def _control_ids(self, payload: dict) -> tuple[str | None, int | None]:
         request_id = payload.get("request_id") or payload.get("prompt_id")
@@ -534,8 +537,9 @@ class ChatPipeline:
                 if self.first_token_at is None:
                     self.first_token_at = time.time()
                 self.buffer.append(text)
+                # Persist closing fences before clients request the validated card.
+                await self._flush(force="`" in text and "```" in "".join(self.buffer[-4:]))
                 yield sse("message.delta", {"text": text})
-                await self._flush()
 
         elif name in ("message.interim", "commentary"):
             text = payload.get("text") or payload.get("delta") or ""
@@ -1571,7 +1575,7 @@ async def _prepare_turn_context(
         for s in enabled_skills
     ]
 
-    instruction_parts: list[str] = []
+    instruction_parts: list[str] = [interactive.INSTRUCTIONS] if not stateless_context else []
     if project_obj is not None and (project_obj.system_prompt or "").strip():
         instruction_parts.append(
             f"【当前项目空间：{project_obj.name}】\n{project_obj.system_prompt.strip()}"
@@ -1668,6 +1672,7 @@ async def _launch_supervised_turn(
     max_tool_iterations: int | None = None,
     run_slot: str | None = None,
     idempotency_key: str | None = None,
+    action_id: uuid.UUID | None = None,
     allow_hitl: bool = True,
     bypass_cache: bool = False,
     scheduled_run_id: uuid.UUID | None = None,
@@ -1717,6 +1722,9 @@ async def _launch_supervised_turn(
     conv.active_run_status = "running"
     conv.pending_control = None
     assistant.run_id = run_id
+    if action_id:
+        await db.execute(update(InteractiveAction).where(InteractiveAction.id == action_id)
+                         .values(status="sent", reply_id=assistant.id))
     if model_id:
         extra = dict(assistant.tool_payload or {})
         rt = dict(extra.get("runtime") or {})
@@ -1764,6 +1772,7 @@ async def stream_chat(
     max_tool_iterations: int | None = None,
     run_slot: str | None = None,
     idempotency_key: str | None = None,
+    action_id: uuid.UUID | None = None,
 ) -> AsyncIterator[dict]:
     sup: run_supervisor.SupervisedRun | None = None
     q: asyncio.Queue[dict[str, Any] | None] | None = None
@@ -1783,6 +1792,16 @@ async def stream_chat(
             .where(Conversation.id == conv_id, Conversation.active_run_id.is_(None))
             .values(active_run_id="pending", active_run_status="starting", pending_control=None, last_message_at=now)
         )
+        if claimed.rowcount and action_id:
+            # Reserve the action and conversation together, including the cancel race.
+            reserved = await db.execute(update(InteractiveAction).where(
+                InteractiveAction.id == action_id, InteractiveAction.conversation_id == conv_id,
+                InteractiveAction.status == "queued",
+            ).values(status="starting"))
+            if not reserved.rowcount:
+                await db.rollback()
+                await limits.release_run(user_id, run_slot)
+                return
         await db.commit()
         if not claimed.rowcount:
             if run_slot:
@@ -1812,6 +1831,18 @@ async def stream_chat(
             )
             effective_rag_scope = _merge_stateless_rag_scope(rag_scope) if stateless else rag_scope
 
+            # The user can stop while the context is loading. Never let an old
+            # launch clear or take over a newer pending claim.
+            owner = await db.scalar(select(Conversation.id).where(
+                Conversation.id == conv_id, Conversation.active_run_id == "pending",
+                Conversation.last_message_at == now,
+            ).with_for_update())
+            if owner is None:
+                await db.rollback()
+                await limits.release_run(user_id, run_slot)
+                await client.aclose()
+                yield sse("run.cancelled", {"output": ""})
+                return
             user_msg = Message(
                 conversation_id=conv.id,
                 role="user",
@@ -1842,9 +1873,11 @@ async def stream_chat(
                     .values(message_id=user_msg.id)
                 )
             conv.plan = None
-            conv.last_message_at = datetime.now(timezone.utc)
-            await db.commit()
-            await usage.record_message(db, user_id)
+            # A queued turn has no SSE client to wait for. Keep its history and
+            # accounting in the same transaction as the durable run association.
+            if not action_id:
+                await db.commit()
+            await usage.record_message(db, user_id, commit=action_id is None)
             yield sse(
                 "message.created",
                 {
@@ -1855,6 +1888,18 @@ async def stream_chat(
                 },
             )
 
+            if not action_id:
+                owner = await db.scalar(select(Conversation.id).where(
+                    Conversation.id == conv_id, Conversation.active_run_id == "pending",
+                    Conversation.last_message_at == now,
+                ).with_for_update())
+                if owner is None:
+                    assistant.status = "cancelled"
+                    await db.commit()
+                    await limits.release_run(user_id, run_slot)
+                    await client.aclose()
+                    yield sse("run.cancelled", {"output": ""})
+                    return
             sup, q, run_id = await _launch_supervised_turn(
                 db,
                 client,
@@ -1874,10 +1919,18 @@ async def stream_chat(
                 max_tool_iterations=max_tool_iterations,
                 run_slot=run_slot,
                 idempotency_key=idempotency_key,
+                action_id=action_id,
             )
             run_slot_handed_off = True
+            if action_id:
+                sup.remove_subscriber(q)
             yield sse("run.started", {"run_id": run_id})
+            if action_id:
+                return
         except AgentError as exc:
+            if action_id:
+                await db.execute(update(InteractiveAction).where(InteractiveAction.id == action_id)
+                                 .values(status="failed"))
             if assistant is not None:
                 assistant.status = "failed"
             conv.active_run_id = None
@@ -1891,6 +1944,9 @@ async def stream_chat(
             return
         except Exception as exc:
             logger.exception("chat stream failed")
+            if action_id:
+                await db.execute(update(InteractiveAction).where(InteractiveAction.id == action_id)
+                                 .values(status="failed"))
             if assistant is not None:
                 assistant.status = "failed"
             conv.active_run_id = None

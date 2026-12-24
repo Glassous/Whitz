@@ -19,7 +19,7 @@ from app.api.schemas import (
     RegenerateMessageRequest,
     SendMessageRequest,
 )
-from app.db.models import Conversation, Message, RunTelemetry, User
+from app.db.models import Conversation, InteractiveAction, Message, RunTelemetry, User
 from app.db.session import get_db
 from app.services import (
     audit,
@@ -414,18 +414,31 @@ async def stop_run(
     if not conv.active_run_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "没有进行中的任务")
     run_id = conv.active_run_id
+    expected = request.query_params.get("run_id")
+    if expected and expected != run_id:
+        raise HTTPException(409, "当前任务已变更")
     result: dict = {"id": run_id, "run_id": run_id, "status": "cancelled"}
     if run_id != "pending":
-        await run_supervisor.cancel_local_supervisor(run_id)
         client = await _client_for(user)
         try:
             result = await client.cancel_run(run_id)
+            if result.get("status") == "cancelling":
+                # The worker still owns this run. Its terminal event unlocks the queue.
+                return result
         except AgentError as exc:
             # Never brick a conversation when the agent run already expired (404)
             if exc.status_code != 404:
                 raise HTTPException(exc.status_code, exc.detail)
         finally:
             await client.aclose()
+        await run_supervisor.cancel_local_supervisor(run_id)
+    await db.refresh(conv, with_for_update=True)
+    if conv.active_run_id != run_id:
+        return result
+    if run_id == "pending":
+        await db.execute(update(InteractiveAction).where(
+            InteractiveAction.conversation_id == conv.id, InteractiveAction.status == "starting",
+        ).values(status="cancelled"))
     row = await db.execute(
         select(Message).where(
             Message.conversation_id == conv.id,

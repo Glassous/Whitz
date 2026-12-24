@@ -942,6 +942,8 @@ fun ChatScreen(
                                                 val isSelected = msg.id == resolvedTurn.turnId
                                                 MessageBubble(
                                                     message = msg,
+                                                    cardModel = vm,
+                                                    cardConversation = ui.currentConvId,
                                                     streaming = ui.streaming,
                                                     hasActiveUploads = ui.hasActiveUploads,
                                                     reconnecting = ui.reconnecting,

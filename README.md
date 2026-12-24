@@ -43,6 +43,7 @@ flowchart LR
 - [部署与 CI/CD 指南](docs/deployment.md)
 - [环境变量参考](docs/environment.md)
 - [API 接口概览](docs/api.md)
+- [智能交互式回复与试用示例](docs/interactive-replies.md)
 - [测试指南](docs/testing.md)
 
 ## 快速开始

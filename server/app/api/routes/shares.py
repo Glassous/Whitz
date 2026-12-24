@@ -20,7 +20,7 @@ from app.api.schemas import (
 )
 from app.db.models import Conversation, ConversationShare, Message, User
 from app.db.session import get_db
-from app.services import audit, chat_stream, realtime_bus, share_safety
+from app.services import audit, chat_stream, interactive, realtime_bus, share_safety
 
 router = APIRouter(tags=["shares"])
 
@@ -109,7 +109,7 @@ def _sanitize_snapshot_messages(
             {
                 "id": str(m.id),
                 "role": m.role,
-                "content": m.content or "",
+                "content": interactive.summary(m.content or "") if m.role == "assistant" else m.content or "",
                 "created_at": m.created_at.isoformat(),
                 "reasoning": reasoning,
                 "quotes": quotes,

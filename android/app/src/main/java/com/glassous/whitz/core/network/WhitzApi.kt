@@ -52,6 +52,7 @@ import com.glassous.whitz.core.model.UnifiedSearchResponse
 import com.glassous.whitz.core.model.User
 import com.glassous.whitz.core.model.UserFeedbackItem
 import com.glassous.whitz.core.model.UserSessionItem
+import com.glassous.whitz.core.model.InteractiveResponse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -754,10 +755,28 @@ interface WhitzApi {
     @POST("conversations/{id}/tickets")
     suspend fun createTicket(@Path("id") id: String, @Body body: TicketRequest): TicketResponse
 
+    @GET("conversations/{id}/ui/{message}")
+    suspend fun interactiveCards(
+        @Path("id") id: String, @Path("message") message: String,
+    ): List<InteractiveResponse>
+
+    @POST("conversations/{id}/ui/{message}")
+    suspend fun submitCard(
+        @Path("id") id: String, @Path("message") message: String,
+        @Body body: JsonObject, @HeaderMap headers: Map<String, String>,
+    ): List<InteractiveResponse>
+
+    @POST("conversations/{id}/ui/{message}/{action}/cancel")
+    suspend fun cancelCard(
+        @Path("id") id: String, @Path("message") message: String,
+        @Path("action") action: String, @HeaderMap headers: Map<String, String>,
+    ): List<InteractiveResponse>
+
     @POST("conversations/{id}/stop")
     suspend fun stopRun(
         @Path("id") id: String,
         @HeaderMap headers: Map<String, String>,
+        @Query("run_id") runId: String? = null,
     ): Response<Unit>
 
     @POST("conversations/{id}/approval")

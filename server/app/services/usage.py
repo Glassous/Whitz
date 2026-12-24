@@ -27,7 +27,7 @@ def tokens_from_usage(usage) -> int:
     return 0
 
 
-async def record_message(db: AsyncSession, user_id: uuid.UUID) -> None:
+async def record_message(db: AsyncSession, user_id: uuid.UUID, *, commit: bool = True) -> None:
     stmt = (
         insert(UsageDaily)
         .values(id=uuid.uuid4(), user_id=user_id, day=utc_day(), messages=1, tokens=0, runs=1)
@@ -41,7 +41,8 @@ async def record_message(db: AsyncSession, user_id: uuid.UUID) -> None:
         )
     )
     await db.execute(stmt)
-    await db.commit()
+    if commit:
+        await db.commit()
 
 
 async def record_tokens(db: AsyncSession, user_id: uuid.UUID, tokens: int) -> None:

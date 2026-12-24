@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid as uuid_module
 from contextlib import asynccontextmanager
@@ -20,6 +21,7 @@ from app.api.routes import (
     auth,
     canvas,
     chat,
+    interactive,
     conversations,
     desktop,
     files,
@@ -55,6 +57,7 @@ from app.services import (
     realtime_bus,
     run_supervisor,
     scheduler_service,
+    interactive_queue,
 )
 from app.services.agent_client import aclose_shared_agent_clients
 
@@ -80,12 +83,14 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("启动初始化失败（数据库或卷可能尚未就绪）: %s", exc)
     run_supervisor.start_reconciler()
+    ui_worker = asyncio.create_task(interactive_queue.work(), name="interactive-queue")
     scheduler_service.start_scheduler()
     posts_service.start_post_scheduler()
     proactive_service.start_proactive_scheduler()
     rag_jobs.start_rag_job_worker()
     ops_service.start_alert_evaluator()
     yield
+    await interactive_queue.stop(ui_worker)
     await ops_service.stop_alert_evaluator()
     await rag_jobs.stop_rag_job_worker()
     await proactive_service.stop_proactive_scheduler()
@@ -172,6 +177,7 @@ def create_app() -> FastAPI:
     app.include_router(internal_images.router)
     app.include_router(internal_models.router)
     app.include_router(chat.router)
+    app.include_router(interactive.router)
     app.include_router(chat.events_router)
     app.include_router(agent.router)
     app.include_router(desktop.router)

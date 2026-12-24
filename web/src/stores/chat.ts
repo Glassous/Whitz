@@ -1576,13 +1576,15 @@ export const useChatStore = defineStore("chat", () => {
   async function stop() {
     const targetConvId = convId.value;
     if (!targetConvId || stopping.value) return;
+    const targetRun = activeRunId.value ?? "pending";
     stopping.value = true;
     try {
       const headers = await chatTicketHeaders(targetConvId, "stop");
-      await api.post(`/conversations/${targetConvId}/stop`, {}, { headers });
+      const result = await api.post<{ status: string }>(`/conversations/${targetConvId}/stop?run_id=${encodeURIComponent(targetRun)}`, {}, { headers });
+      if (result.status === "cancelling") return;
       // Optimistically finalize local state in case SSE stream is slow/unresponsive
       setTimeout(() => {
-        if (convId.value === targetConvId && stopping.value && streaming.value) {
+        if (convId.value === targetConvId && (activeRunId.value ?? "pending") === targetRun && stopping.value && streaming.value) {
           controller?.abort();
           const a = assistant();
           if (a && (a.status === "streaming" || a.status === "waiting")) a.status = "cancelled";

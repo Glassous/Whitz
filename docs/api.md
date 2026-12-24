@@ -1,6 +1,6 @@
 # API 接口参考
 
-本文档基于 `server` 与 `agent` 实际挂载的 FastAPI 路由整理（共 188 个 Server 端点与 9 个 Agent 业务端点）。开发环境下可通过 `/docs` 访问交互式 Swagger UI。
+本文档基于 `server` 与 `agent` 实际挂载的 FastAPI 路由整理。开发环境下可通过 `/docs` 访问交互式 Swagger UI。
 
 ## 鉴权方式
 
@@ -64,6 +64,9 @@
 | `POST` | `/api/conversations/{conversation_id}/title/generate` | 自动生成会话标题 |
 | `POST` | `/api/conversations/{conversation_id}/tickets` | 签发一次性对话票据 |
 | `POST` | `/api/conversations/{conversation_id}/messages` | 发送消息并开启 SSE 流 |
+| `GET` | `/api/conversations/{conversation_id}/ui/{message_id}` | 获取[智能交互式回复](interactive-replies.md)的组件和提交状态 |
+| `POST` | `/api/conversations/{conversation_id}/ui/{message_id}` | 提交选项并排队，使用 `send` 票据 |
+| `POST` | `/api/conversations/{conversation_id}/ui/{message_id}/{action_id}/cancel` | 撤销未开始的提交，使用 `stop` 票据 |
 | `POST` | `/api/conversations/{conversation_id}/messages/{message_id}/regenerate` | 重新生成回复 |
 | `POST` | `/api/conversations/{conversation_id}/messages/{message_id}/edit` | 编辑消息并重发 |
 | `POST` / `DELETE` | `/api/conversations/{conversation_id}/messages/{message_id}/reactions` | 添加/移除消息表情反馈 |

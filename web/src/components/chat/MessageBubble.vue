@@ -8,6 +8,7 @@ import { categoryLabel, formatFileSize, getFileExt, getFileSpec } from "../../li
 import { isWritableTextExt, parseInlineFileSegments } from "../../lib/fileTokens";
 import { isMemoryCitation } from "../../lib/memoryVisibility";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
+import InteractiveReply from "./InteractiveReply.vue";
 import GeneratedImageBlock from "./GeneratedImageBlock.vue";
 import Spinner from "../ui/Spinner.vue";
 import AppIcon from "../ui/AppIcon.vue";
@@ -779,7 +780,22 @@ const resolvedArtifacts = computed(() =>
     </div>
 
     <div v-else data-message-content>
+      <InteractiveReply
+        v-if="message.role === 'assistant' && message.content.includes('```whitz-ui') && chat.convId && auth.user"
+        :key="message.id"
+        :message="message"
+        :conv-id="chat.convId"
+        :user-id="auth.user.id"
+        :live="isLive && !isWaitingControl"
+      >
+        <template #default="{ text, last }">
+          <MarkdownRenderer :content="text" :streaming="last && isLive && !isWaitingControl"
+            :citations="messageCitations" @preview-html="emit('preview-html', $event)"
+            @open-deliverable="emit('open-deliverable', $event)" @open-citation="onOpenCitationById" />
+        </template>
+      </InteractiveReply>
       <MarkdownRenderer
+        v-else
         :content="message.content"
         :streaming="isLive && !isWaitingControl"
         :citations="messageCitations"
