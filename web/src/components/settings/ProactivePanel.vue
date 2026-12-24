@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api } from "../../api/client";
+import { PROACTIVE_CATEGORY_OPTIONS, categoryLabel } from "../../lib/proactive";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import FormError from "../ui/FormError.vue";
@@ -14,9 +15,23 @@ interface ProactiveSettings {
   timezone: string;
   daily_limit: number;
   min_interval_hours: number;
+  weekly_campaign_limit: number;
+  avatar_blend_consent: boolean;
+  categories: Record<string, boolean>;
   topics: string[];
   push_channel_ids: string[];
   last_proactive_at: string | null;
+}
+
+interface ProactiveEventRow {
+  id: string;
+  topic: string;
+  summary: string;
+  avatar_blended: boolean;
+  image_file_id: string | null;
+  opened_at: string | null;
+  replied_at: string | null;
+  created_at: string | null;
 }
 
 interface NotifyChannel {
@@ -43,17 +58,27 @@ const feedback = ref<string | null>(null);
 const settings = ref<ProactiveSettings>({
   enabled: true,
   frequency: "medium",
-  quiet_hours_start: "23:00",
+  quiet_hours_start: "22:30",
   quiet_hours_end: "08:00",
   timezone: "Asia/Shanghai",
   daily_limit: 2,
   min_interval_hours: 4,
+  weekly_campaign_limit: 2,
+  avatar_blend_consent: true,
+  categories: {
+    festival: true,
+    milestone: true,
+    reactivation: false,
+    campaign: true,
+    checkin: true,
+  },
   topics: ["checkin", "todo_reminder", "feed_digest", "care_followup"],
   push_channel_ids: [],
   last_proactive_at: null,
 });
 
 const channels = ref<NotifyChannel[]>([]);
+const recentEvents = ref<ProactiveEventRow[]>([]);
 const chName = ref("");
 const chType = ref<NotifyChannel["channel_type"]>("bark");
 const chUrl = ref("");
@@ -64,12 +89,18 @@ async function loadAll() {
   loading.value = true;
   error.value = null;
   try {
-    const [s, chs] = await Promise.all([
+    const [s, chs, evs] = await Promise.all([
       api.get<ProactiveSettings>("/proactive/settings"),
       api.get<NotifyChannel[]>("/proactive/channels"),
+      api.get<ProactiveEventRow[]>("/proactive/events?limit=5"),
     ]);
-    settings.value = s;
+    settings.value = {
+      ...settings.value,
+      ...s,
+      categories: { ...settings.value.categories, ...(s.categories ?? {}) },
+    };
     channels.value = chs;
+    recentEvents.value = evs;
   } catch (e: any) {
     error.value = e?.detail?.detail ?? e?.message ?? "加载主动触达设置失败";
   } finally {
@@ -84,12 +115,24 @@ function toggleTopic(key: string) {
   settings.value.topics = Array.from(set);
 }
 
+function toggleCategory(key: string) {
+  settings.value.categories = {
+    ...settings.value.categories,
+    [key]: !settings.value.categories[key],
+  };
+}
+
 async function saveSettings() {
   saving.value = true;
   error.value = null;
   feedback.value = null;
   try {
-    settings.value = await api.patch<ProactiveSettings>("/proactive/settings", settings.value);
+    const updated = await api.patch<ProactiveSettings>("/proactive/settings", settings.value);
+    settings.value = {
+      ...settings.value,
+      ...updated,
+      categories: { ...settings.value.categories, ...(updated.categories ?? {}) },
+    };
     feedback.value = "主动触达设置已保存";
   } catch (e: any) {
     error.value = e?.detail?.detail ?? e?.message ?? "保存失败";
@@ -107,6 +150,7 @@ async function triggerTest() {
     feedback.value = res.sent
       ? `已向主对话发送主动消息：「${(res.message || "").slice(0, 60)}」`
       : "当前未触发发送";
+    recentEvents.value = await api.get<ProactiveEventRow[]>("/proactive/events?limit=5");
   } catch (e: any) {
     error.value = e?.detail?.detail ?? e?.message ?? "试发失败";
   } finally {
@@ -174,13 +218,13 @@ onMounted(() => {
         {{ feedback }}
       </div>
 
-      <!-- Proactive Messaging Settings -->
+      <!-- Proactive Messaging & Festival Egg Settings -->
       <div class="space-y-4 rounded-[24px] bg-sidebar p-5 dark:bg-surface">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p class="text-[14.5px] font-semibold text-fg">助理主动消息（Proactivity）</p>
+            <p class="text-[14.5px] font-semibold text-fg">助理主动消息与节日彩蛋</p>
             <p class="mt-0.5 text-[12.5px] text-fg-muted">
-              允许助理在合适的时机主动向你的主对话发送问候、待办提醒或跟进建议，并支持同步推送到外部免 OAuth 渠道。
+              允许助理在节日、生日、周年或合适时机向主对话送出专属祝福彩蛋；Pro 会员可获得融合头像定制的贺卡配图（不消耗你的积分）。
             </p>
           </div>
           <label class="inline-flex cursor-pointer items-center gap-2 text-[13px] text-fg">
@@ -189,9 +233,9 @@ onMounted(() => {
           </label>
         </div>
 
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <label class="block text-[12.5px]">
-            <span class="text-fg-muted">主动频率</span>
+            <span class="text-fg-muted">日常关怀频率</span>
             <select
               v-model="settings.frequency"
               class="mt-1 w-full rounded-xl bg-canvas px-3 py-2 text-[13px] text-fg outline-none ring-1 ring-border"
@@ -200,6 +244,18 @@ onMounted(() => {
               <option value="low">低（每日最多 1 条）</option>
               <option value="medium">适中（每日最多 2 条）</option>
               <option value="high">活跃（每日最多 4 条）</option>
+            </select>
+          </label>
+          <label class="block text-[12.5px]">
+            <span class="text-fg-muted">每周彩蛋上限</span>
+            <select
+              v-model.number="settings.weekly_campaign_limit"
+              class="mt-1 w-full rounded-xl bg-canvas px-3 py-2 text-[13px] text-fg outline-none ring-1 ring-border"
+            >
+              <option :value="0">0（关闭节日彩蛋）</option>
+              <option :value="1">每周最多 1 条</option>
+              <option :value="2">每周最多 2 条</option>
+              <option :value="3">每周最多 3 条</option>
             </select>
           </label>
           <label class="block text-[12.5px]">
@@ -220,8 +276,42 @@ onMounted(() => {
           </label>
         </div>
 
+        <!-- Category Toggles -->
         <div>
-          <p class="mb-2 text-[12.5px] text-fg-muted">允许的主动话题</p>
+          <p class="mb-2 text-[12.5px] text-fg-muted">消息分类开关</p>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label
+              v-for="cat in PROACTIVE_CATEGORY_OPTIONS"
+              :key="cat.key"
+              class="flex cursor-pointer items-start gap-2.5 rounded-2xl bg-canvas px-3.5 py-2.5 dark:bg-sidebar"
+            >
+              <input
+                type="checkbox"
+                class="mt-0.5 h-4 w-4 accent-brand"
+                :checked="Boolean(settings.categories[cat.key])"
+                @change="toggleCategory(cat.key)"
+              />
+              <span class="min-w-0">
+                <span class="block text-[13px] font-medium text-fg">{{ cat.label }}</span>
+                <span class="block text-[11.5px] text-fg-faint">{{ cat.desc }}</span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Avatar Blend Privacy Toggle -->
+        <label class="flex cursor-pointer items-start gap-2.5 rounded-2xl bg-canvas px-3.5 py-3 dark:bg-sidebar">
+          <input v-model="settings.avatar_blend_consent" type="checkbox" class="mt-0.5 h-4 w-4 accent-brand" />
+          <span>
+            <span class="block text-[13px] font-medium text-fg">允许节日彩蛋融合我的头像生成专属贺卡（Pro）</span>
+            <span class="block text-[11.5px] text-fg-faint">
+              关闭后仍可收到无头像融合的节日创意配图；生日彩蛋需在「个人资料」填写生日日期。
+            </span>
+          </span>
+        </label>
+
+        <div>
+          <p class="mb-2 text-[12.5px] text-fg-muted">允许的日常关怀话题</p>
           <div class="flex flex-wrap gap-2">
             <button
               v-for="t in ALL_TOPICS"
@@ -246,12 +336,29 @@ onMounted(() => {
         </div>
       </div>
 
+      <!-- Recent Proactive Moments -->
+      <div v-if="recentEvents.length" class="space-y-2.5 rounded-[24px] bg-sidebar p-5 dark:bg-surface">
+        <p class="text-[14px] font-semibold text-fg">最近收到的彩蛋与问候</p>
+        <div
+          v-for="ev in recentEvents"
+          :key="ev.id"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-canvas px-3.5 py-2.5 text-[12.5px] dark:bg-sidebar"
+        >
+          <p class="min-w-0 flex-1 truncate text-fg">{{ ev.summary }}</p>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <BaseBadge tone="gray">{{ categoryLabel(ev.topic) }}</BaseBadge>
+            <BaseBadge v-if="ev.avatar_blended" tone="brand">头像融合</BaseBadge>
+            <BaseBadge v-else-if="ev.image_file_id" tone="green">附图</BaseBadge>
+          </div>
+        </div>
+      </div>
+
       <!-- Zero-OAuth External Push Channels -->
       <div class="space-y-4 rounded-[24px] bg-sidebar p-5 dark:bg-surface">
         <div>
           <p class="text-[14.5px] font-semibold text-fg">外部通知渠道（免 OAuth）</p>
           <p class="mt-0.5 text-[12.5px] text-fg-muted">
-            配置 Bark、飞书/钉钉/企业微信机器人 Webhook 或邮件后，主动消息与 Agent `send_notification` 工具可直接触达你的手机或工作群。
+            配置 Bark、飞书/钉钉/企业微信机器人 Webhook 或邮件后，主动消息与节日彩蛋可直接同步触达你的手机或工作群。
           </p>
         </div>
 

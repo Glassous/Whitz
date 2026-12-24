@@ -219,8 +219,9 @@ data class ChatUiState(
     val canvasLoading: Boolean = false,
     val canvasSaving: Boolean = false,
     val canvasError: String? = null,
-    // Proactive toast notification
+    // Proactive toast notification & unread badge
     val proactiveToast: ProactiveToastNotice? = null,
+    val proactiveUnreadCount: Int = 0,
     val pendingFocusMessageId: String? = null,
     val pendingInputInsertion: PendingInputFileInsertion? = null,
     // Assistant Profile dialog
@@ -711,6 +712,7 @@ class ChatViewModel(
                 if (mySeq != openSeq) return@launch
                 loadFromConversation(detail)
                 loadFiles(detail.id, scope = _ui.value.mainFileScope)
+                markAllProactiveRead()
             } catch (t: Throwable) {
                 if (mySeq != openSeq) return@launch
                 _ui.update {
@@ -3499,6 +3501,7 @@ class ChatViewModel(
                         .collect { ev ->
                             if (ev.event == "sync.connected") {
                                 _cardRefresh.update { it + 1 }
+                                refreshProactiveUnread()
                                 backoffMs = 1000L
                             } else {
                                 handleSyncEvent(ev.event, ev.data)
@@ -3624,16 +3627,31 @@ class ChatViewModel(
                     }
                 }
             }
+            "proactive.unread_updated" -> {
+                val count = (d["count"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                _ui.update { it.copy(proactiveUnreadCount = count.coerceAtLeast(0)) }
+            }
             "proactive.message" -> {
                 val cid = d.str("conversation_id") ?: ""
                 val topic = d.str("topic") ?: "checkin"
                 val summary = d.str("summary") ?: "助理发来一条新消息"
                 _ui.update {
-                    it.copy(proactiveToast = ProactiveToastNotice(conversationId = cid, topic = topic, summary = summary))
+                    it.copy(
+                        proactiveToast = ProactiveToastNotice(
+                            eventId = d.str("event_id"),
+                            conversationId = cid,
+                            topic = topic,
+                            theme = d.str("theme"),
+                            emoji = d.str("emoji"),
+                            title = d.str("title"),
+                            summary = summary,
+                        ),
+                    )
                 }
                 if (cid.isNotBlank() && cid == _ui.value.currentConvId && !_ui.value.streaming) {
                     openConversation(cid)
                 }
+                refreshProactiveUnread()
             }
             "conversation.updated" -> {
                 val cid = d.str("conversation_id")
@@ -4274,6 +4292,41 @@ class ChatViewModel(
 
     fun closeCanvas() {
         _ui.update { it.copy(canvasOpen = false) }
+    }
+
+    fun refreshProactiveUnread() {
+        viewModelScope.launch {
+            runCatching { container.network.api.getProactiveUnread() }
+                .onSuccess { res ->
+                    _ui.update { it.copy(proactiveUnreadCount = res.count.coerceAtLeast(0)) }
+                }
+        }
+    }
+
+    fun markProactiveOpened(eventId: String?) {
+        if (eventId.isNullOrBlank()) return
+        viewModelScope.launch {
+            runCatching { container.network.api.markProactiveOpened(eventId) }
+                .onSuccess { res ->
+                    _ui.update { it.copy(proactiveUnreadCount = res.unreadCount.coerceAtLeast(0)) }
+                }
+        }
+    }
+
+    fun markAllProactiveRead() {
+        if (_ui.value.proactiveUnreadCount <= 0) return
+        _ui.update { it.copy(proactiveUnreadCount = 0) }
+        viewModelScope.launch {
+            runCatching { container.network.api.markAllProactiveRead() }
+                .onFailure { refreshProactiveUnread() }
+        }
+    }
+
+    fun optOutProactiveEvent(eventId: String) {
+        viewModelScope.launch {
+            runCatching { container.network.api.optOutProactiveEvent(eventId) }
+                .onSuccess { refreshProactiveUnread() }
+        }
     }
 
     fun dismissProactiveToast() {

@@ -32,8 +32,11 @@ import com.glassous.whitz.core.model.PostItem
 import com.glassous.whitz.core.model.PostListResponse
 import com.glassous.whitz.core.model.PostQuotaSummary
 import com.glassous.whitz.core.model.PresignResponse
+import com.glassous.whitz.core.model.ProactiveMarkReadResponse
+import com.glassous.whitz.core.model.ProactiveOpenResponse
 import com.glassous.whitz.core.model.ProactiveSettings
 import com.glassous.whitz.core.model.ProactiveTriggerResponse
+import com.glassous.whitz.core.model.ProactiveUnreadResponse
 import com.glassous.whitz.core.model.Project
 import com.glassous.whitz.core.model.ProjectDetail
 import com.glassous.whitz.core.model.PublicModelListResponse
@@ -1076,6 +1079,21 @@ interface WhitzApi {
 
     @POST("proactive/channels/{id}/test")
     suspend fun testNotificationChannel(@Path("id") channelId: String): NotificationChannelTestResponse
+
+    @GET("proactive/unread")
+    suspend fun getProactiveUnread(): ProactiveUnreadResponse
+
+    @POST("proactive/events/{id}/open")
+    suspend fun markProactiveOpened(@Path("id") eventId: String): ProactiveOpenResponse
+
+    @POST("proactive/events/mark-all-read")
+    suspend fun markAllProactiveRead(): ProactiveMarkReadResponse
+
+    @POST("proactive/events/{id}/opt-out")
+    suspend fun optOutProactiveEvent(@Path("id") eventId: String): Response<Unit>
+
+    @POST("proactive/push-tokens")
+    suspend fun registerPushToken(@Body body: PushTokenRegisterRequest): Response<Unit>
 }
 
 @Serializable
@@ -1112,7 +1130,17 @@ data class ProactiveSettingsUpdateRequest(
     val timezone: String? = null,
     @SerialName("daily_limit") val dailyLimit: Int? = null,
     @SerialName("min_interval_hours") val minIntervalHours: Int? = null,
+    @SerialName("weekly_campaign_limit") val weeklyCampaignLimit: Int? = null,
+    @SerialName("avatar_blend_consent") val avatarBlendConsent: Boolean? = null,
+    val categories: Map<String, Boolean>? = null,
     val topics: List<String>? = null,
+)
+
+@Serializable
+data class PushTokenRegisterRequest(
+    val platform: String = "android",
+    val token: String,
+    @SerialName("device_label") val deviceLabel: String = "",
 )
 
 @Serializable

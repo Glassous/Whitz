@@ -180,8 +180,12 @@ async def generate_and_persist_image(
     prompt: str,
     aspect_ratio: str | None = None,
     source_file_id: str | None = None,
+    source_image_bytes: tuple[bytes, str, str] | None = None,
     requested_model_id: str | None = None,
     call_id: str | None = None,
+    bill_credits: bool = True,
+    skip_user_credit_check: bool = False,
+    filename_prefix: str = "image",
     timeout_seconds: float = 120.0,
 ) -> dict[str, Any]:
     clean_prompt = (prompt or "").strip()
@@ -202,7 +206,13 @@ async def generate_and_persist_image(
     eff_ratio, eff_size = resolve_size_for_ratio(model, aspect_ratio)
 
     source_row: ConversationFile | None = None
-    if source_file_id:
+    if source_image_bytes is not None:
+        if not model.supports_edits:
+            raise ImageGatewayError(
+                422,
+                f"当前生图模型「{model.display_name}」未开启图像编辑（/images/edits）能力",
+            )
+    elif source_file_id:
         source_row = await resolve_source_image_file(
             db,
             user_id=user.id,
@@ -217,15 +227,17 @@ async def generate_and_persist_image(
                 f"当前生图模型「{model.display_name}」未开启图像编辑（/images/edits）能力",
             )
 
-    credit_info = await membership.status(db, user)
-    remaining = float(credit_info.get("remaining") or 0.0)
-    if model.credits_per_image > 0 and remaining < model.credits_per_image:
-        raise ImageGatewayError(
-            402,
-            f"积分不足：本次生图需要 {model.credits_per_image:g} 积分，当前剩余 {remaining:g} 积分",
-        )
+    if not skip_user_credit_check:
+        credit_info = await membership.status(db, user)
+        remaining = float(credit_info.get("remaining") or 0.0)
+        if model.credits_per_image > 0 and remaining < model.credits_per_image:
+            raise ImageGatewayError(
+                402,
+                f"积分不足：本次生图需要 {model.credits_per_image:g} 积分，当前剩余 {remaining:g} 积分",
+            )
 
-    mode = "edit" if source_row is not None else "generate"
+    has_source = source_image_bytes is not None or source_row is not None
+    mode = "edit" if has_source else "generate"
     headers: dict[str, str] = {}
     if model.api_key:
         headers["Authorization"] = f"Bearer {model.api_key}"
@@ -234,8 +246,14 @@ async def generate_and_persist_image(
     raw_bytes: bytes
     try:
         async with httpx.AsyncClient(timeout=timeout_seconds, trust_env=False) as client:
-            if source_row is not None:
-                src_bytes = await cos.get_object_bytes(source_row.storage_key, settings=settings)
+            if has_source:
+                if source_image_bytes is not None:
+                    src_bytes, src_filename, src_mime = source_image_bytes
+                else:
+                    assert source_row is not None
+                    src_bytes = await cos.get_object_bytes(source_row.storage_key, settings=settings)
+                    src_filename = source_row.filename or "source.png"
+                    src_mime = source_row.mime_type or "image/png"
                 endpoint = build_openai_images_url(model.base_url, "edits")
                 form_data: dict[str, str] = {
                     "model": model.upstream_model,
@@ -248,9 +266,9 @@ async def generate_and_persist_image(
                         form_data[str(ek)] = str(ev)
                 files = {
                     "image": (
-                        source_row.filename or "source.png",
+                        src_filename,
                         src_bytes,
-                        source_row.mime_type or "image/png",
+                        src_mime,
                     )
                 }
                 resp = await client.post(endpoint, headers=headers, data=form_data, files=files)
@@ -333,7 +351,8 @@ async def generate_and_persist_image(
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     suffix = uuid.uuid4().hex[:6]
-    filename = f"image_{stamp}_{suffix}{ext}"
+    safe_prefix = "".join(ch for ch in (filename_prefix or "image") if ch.isalnum() or ch in ("_", "-"))[:32] or "image"
+    filename = f"{safe_prefix}_{stamp}_{suffix}{ext}"
     file_types.validate_upload_request(filename, mime_type, len(raw_bytes), settings.max_file_size_bytes)
 
     file_id = uuid.uuid4()
@@ -359,9 +378,9 @@ async def generate_and_persist_image(
     )
     db.add(file_row)
 
-    # Settle credits (1 credit = tokens_per_credit tokens)
-    charged_credits = float(model.credits_per_image or 0.0)
-    if charged_credits > 0:
+    # Settle credits (1 credit = tokens_per_credit tokens) unless subsidized (e.g. proactive gift)
+    charged_credits = float(model.credits_per_image or 0.0) if bill_credits else 0.0
+    if bill_credits and charged_credits > 0:
         tpc = max(1, int(settings.tokens_per_credit))
         billed_tokens = max(1, round(charged_credits * tpc))
         src_ref = f"img:{call_id or uuid.uuid4().hex}"

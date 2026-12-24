@@ -1525,6 +1525,80 @@ class UserNotificationChannel(Base):
     )
 
 
+class ProactiveGlobalConfig(Base):
+    """Singleton global guardrails and kill switches for proactive messaging."""
+
+    __tablename__ = "proactive_global_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    image_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    default_weekly_limit: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    monthly_global_budget_usd: Mapped[float] = mapped_column(Float, default=20.0, server_default="20.0")
+    monthly_global_budget_cny: Mapped[float] = mapped_column(Float, default=140.0, server_default="140.0")
+    monthly_user_budget_usd: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
+    monthly_user_budget_cny: Mapped[float] = mapped_column(Float, default=7.0, server_default="7.0")
+    image_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("image_models.id", ondelete="SET NULL"), nullable=True
+    )
+    max_images_per_tick: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ProactiveTrigger(Base):
+    """Festival, personal milestone, reactivation, or admin campaign trigger definition."""
+
+    __tablename__ = "proactive_triggers"
+    __table_args__ = (
+        Index("ix_proactive_triggers_enabled_cat", "enabled", "category"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    category: Mapped[str] = mapped_column(String(24), default="festival", server_default="festival")
+    trigger_type: Mapped[str] = mapped_column(String(24), default="solar", server_default="solar")
+    calendar_rule: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    date_overrides: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    schedule_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    theme: Mapped[str] = mapped_column(String(32), default="campaign_brand", server_default="campaign_brand")
+    emoji: Mapped[str] = mapped_column(String(16), default="✨", server_default="✨")
+    badge_text: Mapped[str] = mapped_column(String(32), default="专属彩蛋", server_default="专属彩蛋")
+    send_window_start: Mapped[str] = mapped_column(String(8), default="09:00", server_default="09:00")
+    send_window_end: Mapped[str] = mapped_column(String(8), default="21:00", server_default="21:00")
+    priority: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    allow_image: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    image_min_tier: Mapped[str] = mapped_column(String(16), default="pro", server_default="pro")
+    llm_min_tier: Mapped[str] = mapped_column(String(16), default="plus", server_default="plus")
+    avatar_blend_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    templates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    llm_prompt_hint: Mapped[str] = mapped_column(Text, default="", server_default="")
+    image_prompt_template: Mapped[str] = mapped_column(Text, default="", server_default="")
+    target_tiers: Mapped[list[str]] = mapped_column(
+        JSONB,
+        default=lambda: ["free", "plus", "pro"],
+        server_default=text('\'["free", "plus", "pro"]\'::jsonb'),
+    )
+    target_user_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    last_dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class UserProactiveSetting(Base):
     """Per-user proactivity preferences and anti-spam guardrails."""
 
@@ -1540,6 +1614,21 @@ class UserProactiveSetting(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai", server_default="Asia/Shanghai")
     daily_limit: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     min_interval_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+    weekly_campaign_limit: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    avatar_blend_consent: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    categories: Mapped[dict[str, bool]] = mapped_column(
+        JSONB,
+        default=lambda: {
+            "festival": True,
+            "milestone": True,
+            "reactivation": False,
+            "campaign": True,
+            "checkin": True,
+        },
+        server_default=text(
+            '\'{"festival": true, "milestone": true, "reactivation": false, "campaign": true, "checkin": true}\'::jsonb'
+        ),
+    )
     topics: Mapped[list[str]] = mapped_column(
         JSONB,
         default=lambda: ["checkin", "todo_reminder", "feed_digest", "care_followup"],
@@ -1555,20 +1644,65 @@ class UserProactiveSetting(Base):
 
 
 class ProactiveEvent(Base):
-    """Audit log of proactive messages generated for a user."""
+    """Audit log and funnel tracker for proactive messages generated for a user."""
 
     __tablename__ = "proactive_events"
     __table_args__ = (
         Index("ix_proactive_events_user_created", "user_id", "created_at"),
+        Index(
+            "uq_proactive_events_idempotent",
+            "user_id",
+            "trigger_id",
+            "period",
+            unique=True,
+            postgresql_where=text("trigger_id IS NOT NULL AND period IS NOT NULL"),
+        ),
+        Index("ix_proactive_events_trigger_created", "trigger_id", "created_at"),
+        Index("ix_proactive_events_unread", "user_id", "opened_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("proactive_triggers.id", ondelete="SET NULL"), nullable=True
+    )
     conversation_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
     message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    image_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversation_files.id", ondelete="SET NULL"), nullable=True
+    )
+    period: Mapped[str | None] = mapped_column(String(64), nullable=True)
     topic: Mapped[str] = mapped_column(String(32), default="checkin", server_default="checkin")
+    tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    variant_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="sent", server_default="sent")
     summary: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    avatar_blended: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    degraded_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cost_currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    cost_amount: Mapped[float] = mapped_column(Float, default=0.0, server_default="0.0")
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserPushToken(Base):
+    """Device push token registry (FCM-ready pluggable push layer)."""
+
+    __tablename__ = "user_push_tokens"
+    __table_args__ = (
+        UniqueConstraint("platform", "token", name="uq_user_push_tokens_platform_token"),
+        Index("ix_user_push_tokens_user_enabled", "user_id", "enabled"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    platform: Mapped[str] = mapped_column(String(16), default="android", server_default="android")
+    token: Mapped[str] = mapped_column(String(512))
+    device_label: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

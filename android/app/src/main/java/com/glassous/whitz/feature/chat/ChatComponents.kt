@@ -739,6 +739,20 @@ fun MessageBubble(
                     }
                 }
 
+                val proactiveCard = message.toolPayload?.proactiveCard
+                if (proactiveCard != null && !isLive) {
+                    ProactiveEggCard(
+                        card = proactiveCard,
+                        content = message.content,
+                        generatedImages = message.toolPayload?.generatedImages.orEmpty(),
+                        convFiles = convFiles,
+                        onOpenLightbox = onOpenLightbox,
+                        onDownloadFile = onDownloadFile,
+                        onOptOut = cardModel?.let { m -> { evId -> m.optOutProactiveEvent(evId) } },
+                    )
+                    return@Column
+                }
+
                 if (hasStepsOrReasoning || isLive) {
                     val primaryColor = MaterialTheme.colorScheme.primary
                     val pillText = if (isLive) (liveLabel ?: "正在思考…") else "步骤查看"

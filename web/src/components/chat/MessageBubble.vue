@@ -10,6 +10,7 @@ import { isMemoryCitation } from "../../lib/memoryVisibility";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
 import InteractiveReply from "./InteractiveReply.vue";
 import GeneratedImageBlock from "./GeneratedImageBlock.vue";
+import ProactiveCard from "./ProactiveCard.vue";
 import Spinner from "../ui/Spinner.vue";
 import AppIcon from "../ui/AppIcon.vue";
 
@@ -486,6 +487,7 @@ function onArtifactPreview(file: ConversationFile) {
   emit("preview-file", file);
 }
 
+const proactiveCard = computed(() => props.message.tool_payload?.proactive_card ?? null);
 const generatedImages = computed(() => props.message.tool_payload?.generated_images ?? []);
 const generatedImageFileIds = computed(
   () => new Set(generatedImages.value.map((g) => g.file_id).filter((id): id is string => !!id)),
@@ -495,6 +497,14 @@ const resolvedArtifacts = computed(() =>
     .filter((art) => !generatedImageFileIds.value.has(art.id))
     .map((art) => resolveArtifactFile(art)),
 );
+
+function focusReplyComposer() {
+  emit("quote", {
+    message_id: props.message.id,
+    role: "assistant",
+    text: (proactiveCard.value?.title ? `${proactiveCard.value.title}：` : "") + props.message.content.slice(0, 120),
+  });
+}
 </script>
 
 <template>
@@ -736,6 +746,16 @@ const resolvedArtifacts = computed(() =>
   </div>
 
   <div v-else :data-message-id="message.id" data-message-role="assistant" class="min-w-0">
+    <ProactiveCard
+      v-if="proactiveCard"
+      :card="proactiveCard"
+      :content="message.content"
+      :generated-images="generatedImages"
+      @preview="onArtifactPreview($event)"
+      @download="emit('download-file', $event)"
+      @reply="focusReplyComposer"
+    />
+    <template v-else>
     <button
       type="button"
       class="mb-2.5 inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors"
@@ -1023,5 +1043,6 @@ const resolvedArtifacts = computed(() =>
         {{ r.label }}
       </button>
     </div>
+    </template>
   </div>
 </template>

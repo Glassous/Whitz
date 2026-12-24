@@ -117,6 +117,15 @@ const pendingConversationMeta = computed(() => {
 });
 const activeConversationMeta = computed(() => conversations.current ?? pendingConversationMeta.value);
 const isMainChat = computed(() => activeConversationMeta.value?.kind === "main");
+watch(
+  [isMainChat, () => realtime.proactiveUnreadCount, isConversationLoading],
+  ([onMain, unread, loading]) => {
+    if (onMain && unread > 0 && !loading) {
+      void realtime.markAllProactiveRead();
+    }
+  },
+  { immediate: true },
+);
 const isCurrentScheduled = computed(() => {
   const cur = activeConversationMeta.value;
   if (!cur || cur.kind === "main") return false;
@@ -1186,19 +1195,22 @@ onBeforeUnmount(() => {
 
         <div
           v-if="realtime.proactiveToast"
-          class="mx-4 mt-2 flex items-center justify-between gap-2 rounded-2xl bg-brand-weak/70 px-3.5 py-2 text-[12.5px] text-fg"
+          class="mx-4 mt-2 flex items-center justify-between gap-2 rounded-2xl border border-accent/25 bg-accent-weak/60 px-3.5 py-2 text-[12.5px] text-fg shadow-xs"
         >
           <button
             type="button"
             class="min-w-0 flex-1 truncate text-left hover:underline"
             @click="
+              const evId = realtime.proactiveToast?.event_id;
+              if (evId) void realtime.markProactiveOpened(evId);
               if (realtime.proactiveToast?.conversation_id) {
                 void router.push({ name: 'chat-conversation', params: { id: realtime.proactiveToast.conversation_id } });
               }
               realtime.dismissProactiveToast();
             "
           >
-            <span class="font-semibold text-brand">助理主动消息：</span>
+            <span v-if="realtime.proactiveToast.emoji" class="mr-1" aria-hidden="true">{{ realtime.proactiveToast.emoji }}</span>
+            <span class="font-semibold text-accent">{{ realtime.proactiveToast.title || "助理主动消息" }}：</span>
             <span>{{ realtime.proactiveToast.summary }}</span>
           </button>
           <button

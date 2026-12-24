@@ -1459,6 +1459,7 @@ fun ChatScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
+                                            toast.eventId?.let { vm.markProactiveOpened(it) }
                                             if (toast.conversationId.isNotBlank()) {
                                                 vm.openConversation(toast.conversationId)
                                             }
@@ -1473,7 +1474,7 @@ fun ChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = "助理主动消息：${toast.summary}",
+                                            text = "${toast.emoji ?: "✨"} ${toast.title ?: "助理主动消息"}：${toast.summary}",
                                             fontSize = 12.5.sp,
                                             color = colors.fg,
                                             maxLines = 2,
@@ -3050,6 +3051,21 @@ private fun SidebarContent(
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary),
                     )
+                } else if (ui.proactiveUnreadCount > 0 && !isMainSelected) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = if (ui.proactiveUnreadCount > 99) "99+" else ui.proactiveUnreadCount.toString(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
                 }
             }
             if (!collapsed && mainConv != null) {

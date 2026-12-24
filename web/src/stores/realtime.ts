@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { getUserStorageKey } from "../api/client";
+import { api, getUserStorageKey } from "../api/client";
 import { streamSSEGet } from "../api/sse";
 import { useAuthStore } from "./auth";
 import { useCanvasStore } from "./canvas";
@@ -20,7 +20,17 @@ export const useRealtimeStore = defineStore("realtime", () => {
   const connected = ref(false);
   const libraryVersion = ref(0);
   const uiUpdate = ref<{messageId?: string; conversationId?: string}>({});
-  const proactiveToast = ref<{ conversation_id: string; topic: string; summary: string; at: number } | null>(null);
+  const proactiveUnreadCount = ref(0);
+  const proactiveToast = ref<{
+    event_id?: string;
+    conversation_id: string;
+    topic: string;
+    theme?: string;
+    emoji?: string;
+    title?: string;
+    summary: string;
+    at: number;
+  } | null>(null);
   let controller: AbortController | null = null;
   let running = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -57,6 +67,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (event === "sync.connected") {
       connected.value = true;
       backoffMs = 1000;
+      void refreshProactiveUnread();
       return;
     }
 
@@ -158,11 +169,26 @@ export const useRealtimeStore = defineStore("realtime", () => {
       return;
     }
 
+    if (event === "proactive.unread_updated") {
+      const next = Number(d.count ?? 0);
+      proactiveUnreadCount.value = Number.isFinite(next) ? Math.max(0, next) : 0;
+      return;
+    }
+
     if (event === "proactive.message") {
       const cid = typeof d.conversation_id === "string" ? d.conversation_id : "";
       const topic = typeof d.topic === "string" ? d.topic : "checkin";
       const summary = typeof d.summary === "string" ? d.summary : "助理发来一条新消息";
-      proactiveToast.value = { conversation_id: cid, topic, summary, at: Date.now() };
+      proactiveToast.value = {
+        event_id: typeof d.event_id === "string" ? d.event_id : undefined,
+        conversation_id: cid,
+        topic,
+        theme: typeof d.theme === "string" ? d.theme : undefined,
+        emoji: typeof d.emoji === "string" ? d.emoji : undefined,
+        title: typeof d.title === "string" ? d.title : undefined,
+        summary,
+        at: Date.now(),
+      };
       if (cid && chat.convId === cid && !chat.streaming) {
         void convs.open(cid).then((detail) => {
           if (chat.convId === cid && !chat.streaming) {
@@ -170,6 +196,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
           }
         });
       }
+      void refreshProactiveUnread();
       return;
     }
 
@@ -345,9 +372,50 @@ export const useRealtimeStore = defineStore("realtime", () => {
     controller = null;
   }
 
+  async function refreshProactiveUnread() {
+    try {
+      const res = await api.get<{ count: number }>("/proactive/unread");
+      proactiveUnreadCount.value = Math.max(0, Number(res?.count ?? 0));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function markProactiveOpened(eventId: string | undefined) {
+    if (!eventId) return;
+    try {
+      const res = await api.post<{ unread_count: number }>(`/proactive/events/${eventId}/open`);
+      proactiveUnreadCount.value = Math.max(0, Number(res?.unread_count ?? 0));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function markAllProactiveRead() {
+    if (proactiveUnreadCount.value <= 0) return;
+    proactiveUnreadCount.value = 0;
+    try {
+      await api.post("/proactive/events/mark-all-read");
+    } catch {
+      void refreshProactiveUnread();
+    }
+  }
+
   function dismissProactiveToast() {
     proactiveToast.value = null;
   }
 
-  return { connected, uiUpdate, libraryVersion, proactiveToast, dismissProactiveToast, start, stop };
+  return {
+    connected,
+    uiUpdate,
+    libraryVersion,
+    proactiveUnreadCount,
+    proactiveToast,
+    refreshProactiveUnread,
+    markProactiveOpened,
+    markAllProactiveRead,
+    dismissProactiveToast,
+    start,
+    stop,
+  };
 });

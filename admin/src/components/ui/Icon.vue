@@ -23,7 +23,8 @@ type IconName =
   | "clock"
   | "globe"
   | "terminal"
-  | "layers";
+  | "layers"
+  | "gift";
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 18 });
 
@@ -50,6 +51,7 @@ const paths: Record<IconName, string> = {
   globe: "M12 22a10 10 0 100-20 10 10 0 000 20zM2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z",
   terminal: "M4 17l6-6-6-6M12 19h8",
   layers: "M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
+  gift: "M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z",
 };
 
 const d = computed(() => paths[props.name]);

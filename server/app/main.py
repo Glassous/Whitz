@@ -16,6 +16,7 @@ from app.api.routes import (
     admin_membership,
     admin_models,
     admin_ops,
+    admin_proactive,
     admin_quant,
     agent,
     auth,
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_models.router)
     app.include_router(admin_image_models.router)
     app.include_router(admin_ops.router)
+    app.include_router(admin_proactive.router)
     app.include_router(admin_quant.router)
     app.include_router(models_routes.router)
     app.include_router(conversations.router)

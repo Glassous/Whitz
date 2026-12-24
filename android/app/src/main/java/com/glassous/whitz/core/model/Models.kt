@@ -444,6 +444,21 @@ data class DeliverableTarget(
 )
 
 @Serializable
+data class ProactiveCardMeta(
+    @SerialName("event_id") val eventId: String? = null,
+    @SerialName("trigger_id") val triggerId: String? = null,
+    val slug: String? = null,
+    val category: String? = null,
+    val theme: String? = null,
+    val emoji: String? = null,
+    @SerialName("badge_text") val badgeText: String? = null,
+    val title: String? = null,
+    val period: String? = null,
+    @SerialName("avatar_blended") val avatarBlended: Boolean = false,
+    @SerialName("is_test") val isTest: Boolean = false,
+)
+
+@Serializable
 data class ToolPayload(
     @SerialName("call_id") val callId: String? = null,
     val args: JsonElement? = null,
@@ -463,6 +478,9 @@ data class ToolPayload(
     @SerialName("scheduled_task") val scheduledTask: JsonElement? = null,
     val quotes: List<MessageQuote>? = null,
     @SerialName("generated_images") val generatedImages: List<GeneratedImageItem>? = null,
+    val proactive: Boolean? = null,
+    @SerialName("proactive_topic") val proactiveTopic: String? = null,
+    @SerialName("proactive_card") val proactiveCard: ProactiveCardMeta? = null,
 )
 
 @Serializable
@@ -1283,14 +1301,39 @@ data class CanvasDocumentItem(
 data class ProactiveSettings(
     val enabled: Boolean = true,
     val frequency: String = "medium",
-    @SerialName("quiet_hours_start") val quietHoursStart: String = "23:00",
+    @SerialName("quiet_hours_start") val quietHoursStart: String = "22:30",
     @SerialName("quiet_hours_end") val quietHoursEnd: String = "08:00",
     val timezone: String = "Asia/Shanghai",
     @SerialName("daily_limit") val dailyLimit: Int = 2,
     @SerialName("min_interval_hours") val minIntervalHours: Int = 4,
+    @SerialName("weekly_campaign_limit") val weeklyCampaignLimit: Int = 2,
+    @SerialName("avatar_blend_consent") val avatarBlendConsent: Boolean = true,
+    val categories: Map<String, Boolean> = mapOf(
+        "festival" to true,
+        "milestone" to true,
+        "reactivation" to false,
+        "campaign" to true,
+        "checkin" to true,
+    ),
     val topics: List<String> = listOf("checkin", "todo_reminder", "feed_digest", "care_followup"),
     @SerialName("push_channel_ids") val pushChannelIds: List<String> = emptyList(),
     @SerialName("last_proactive_at") val lastProactiveAt: String? = null,
+)
+
+@Serializable
+data class ProactiveUnreadResponse(
+    val count: Int = 0,
+)
+
+@Serializable
+data class ProactiveMarkReadResponse(
+    val updated: Int = 0,
+    @SerialName("unread_count") val unreadCount: Int = 0,
+)
+
+@Serializable
+data class ProactiveOpenResponse(
+    @SerialName("unread_count") val unreadCount: Int = 0,
 )
 
 @Serializable
@@ -1319,7 +1362,11 @@ data class NotificationChannelTestResponse(
 )
 
 data class ProactiveToastNotice(
+    val eventId: String? = null,
     val conversationId: String,
     val topic: String,
+    val theme: String? = null,
+    val emoji: String? = null,
+    val title: String? = null,
     val summary: String,
 )

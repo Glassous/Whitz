@@ -21,6 +21,7 @@ const router = createRouter({
         { path: "automation", name: "automation", component: () => import("../views/AutomationDashboardView.vue") },
         { path: "models", name: "models", component: () => import("../views/ModelsView.vue") },
         { path: "image-models", name: "image-models", component: () => import("../views/ImageModelsView.vue") },
+        { path: "proactive", name: "proactive", component: () => import("../views/ProactiveView.vue") },
         { path: "users", name: "users", component: () => import("../views/UsersView.vue") },
         {
           path: "invite-codes",

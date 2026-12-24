@@ -1,17 +1,18 @@
-"""REST API routes for Proactivity settings, test trigger, and zero-OAuth notification channels."""
+"""REST API routes for Proactivity settings, unread badge, funnel tracking, push tokens, and channels."""
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
-from app.db.models import ProactiveEvent, User, UserNotificationChannel
+from app.db.models import ProactiveEvent, User, UserNotificationChannel, UserPushToken
 from app.db.session import get_db
 from app.services import external_mcp, mcp_notify, proactive_service
 
@@ -26,6 +27,9 @@ class ProactiveSettingsUpdate(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
     daily_limit: int | None = Field(default=None, ge=0, le=10)
     min_interval_hours: int | None = Field(default=None, ge=1, le=24)
+    weekly_campaign_limit: int | None = Field(default=None, ge=0, le=14)
+    avatar_blend_consent: bool | None = None
+    categories: dict[str, bool] | None = None
     topics: list[str] | None = None
     push_channel_ids: list[str] | None = None
 
@@ -36,6 +40,17 @@ class NotificationChannelCreate(BaseModel):
     url: str | None = Field(default=None, max_length=1024)
     email: str | None = Field(default=None, max_length=255)
     enabled: bool = True
+
+
+class PushTokenRegisterIn(BaseModel):
+    platform: Literal["android", "ios", "web"] = "android"
+    token: str = Field(min_length=8, max_length=512)
+    device_label: str = Field(default="", max_length=80)
+
+
+class PushTokenDeleteIn(BaseModel):
+    platform: Literal["android", "ios", "web"] = "android"
+    token: str = Field(min_length=8, max_length=512)
 
 
 @router.get("/settings")
@@ -73,6 +88,14 @@ async def update_proactive_settings(
         row.daily_limit = body.daily_limit
     if body.min_interval_hours is not None:
         row.min_interval_hours = body.min_interval_hours
+    if body.weekly_campaign_limit is not None:
+        row.weekly_campaign_limit = body.weekly_campaign_limit
+    if body.avatar_blend_consent is not None:
+        row.avatar_blend_consent = body.avatar_blend_consent
+    if body.categories is not None:
+        row.categories = proactive_service.normalize_categories(
+            {**proactive_service.normalize_categories(getattr(row, "categories", None)), **body.categories}
+        )
     if body.topics is not None:
         row.topics = [t for t in body.topics if t in proactive_service.VALID_TOPICS]
     if body.push_channel_ids is not None:
@@ -82,8 +105,17 @@ async def update_proactive_settings(
     return proactive_service.serialize_settings(row)
 
 
+@router.get("/unread")
+async def get_proactive_unread(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await proactive_service.get_unread_summary(db, user.id)
+
+
 @router.get("/events")
 async def list_proactive_events(
+    limit: int = Query(default=20, ge=1, le=50),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict[str, Any]]:
@@ -92,20 +124,43 @@ async def list_proactive_events(
             select(ProactiveEvent)
             .where(ProactiveEvent.user_id == user.id)
             .order_by(desc(ProactiveEvent.created_at))
-            .limit(20)
+            .limit(limit)
         )
     ).scalars().all()
-    return [
-        {
-            "id": str(r.id),
-            "conversation_id": str(r.conversation_id) if r.conversation_id else None,
-            "topic": r.topic,
-            "status": r.status,
-            "summary": r.summary,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-        }
-        for r in rows
-    ]
+    return [proactive_service.serialize_event(r) for r in rows]
+
+
+@router.post("/events/{event_id}/open")
+async def mark_proactive_event_opened(
+    event_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    res = await proactive_service.mark_event_opened(db, user.id, event_id)
+    if res is None:
+        raise HTTPException(404, "主动消息记录不存在")
+    return res
+
+
+@router.post("/events/mark-all-read")
+async def mark_all_proactive_events_read(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    updated = await proactive_service.mark_all_events_read(db, user.id)
+    return {"updated": updated, "unread_count": 0}
+
+
+@router.post("/events/{event_id}/opt-out")
+async def opt_out_proactive_event(
+    event_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    res = await proactive_service.opt_out_from_event(db, user, event_id)
+    if res is None:
+        raise HTTPException(404, "主动消息记录不存在")
+    return res
 
 
 @router.post("/trigger-test")
@@ -114,6 +169,69 @@ async def trigger_proactive_test(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     return await proactive_service.generate_and_deliver_proactive_message(db, user, force=True)
+
+
+@router.post("/push-tokens")
+async def register_push_token(
+    body: PushTokenRegisterIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    existing = (
+        await db.execute(
+            select(UserPushToken).where(
+                UserPushToken.platform == body.platform,
+                UserPushToken.token == body.token.strip(),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        existing.user_id = user.id
+        existing.device_label = body.device_label.strip()[:80]
+        existing.enabled = True
+        existing.last_seen_at = now
+        row = existing
+    else:
+        row = UserPushToken(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            platform=body.platform,
+            token=body.token.strip(),
+            device_label=body.device_label.strip()[:80],
+            enabled=True,
+            last_seen_at=now,
+        )
+        db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return {
+        "id": str(row.id),
+        "platform": row.platform,
+        "device_label": row.device_label,
+        "enabled": bool(row.enabled),
+        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
+    }
+
+
+@router.delete("/push-tokens", status_code=status.HTTP_204_NO_CONTENT)
+async def unregister_push_token(
+    body: PushTokenDeleteIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    row = (
+        await db.execute(
+            select(UserPushToken).where(
+                UserPushToken.user_id == user.id,
+                UserPushToken.platform == body.platform,
+                UserPushToken.token == body.token.strip(),
+            )
+        )
+    ).scalar_one_or_none()
+    if row is not None:
+        await db.delete(row)
+        await db.commit()
 
 
 @router.get("/channels")

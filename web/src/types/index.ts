@@ -382,6 +382,20 @@ export interface LibraryContentSearchHit {
   confidence?: string;
 }
 
+export interface ProactiveCardMeta {
+  event_id?: string;
+  trigger_id?: string;
+  slug?: string;
+  category?: string;
+  theme?: string;
+  emoji?: string;
+  badge_text?: string;
+  title?: string;
+  period?: string;
+  avatar_blended?: boolean;
+  is_test?: boolean;
+}
+
 export interface ToolPayload {
   call_id?: string | null;
   args?: unknown;
@@ -400,6 +414,9 @@ export interface ToolPayload {
   rag_metrics?: Record<string, any> | null;
   quotes?: MessageQuote[];
   generated_images?: GeneratedImageItem[];
+  proactive?: boolean;
+  proactive_topic?: string;
+  proactive_card?: ProactiveCardMeta;
 }
 
 export interface GeneratedImageItem {

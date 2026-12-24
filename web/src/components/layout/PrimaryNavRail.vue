@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../../stores/auth";
 import { useCreditsStore } from "../../stores/credits";
 import { usePostsStore } from "../../stores/posts";
+import { useRealtimeStore } from "../../stores/realtime";
 import { useTheme, type ThemePreference } from "../../lib/theme";
 import { isDesktopHost } from "../../host";
 import { isDesktopShell } from "../../host/chrome";
@@ -20,6 +21,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const credits = useCreditsStore();
 const postsStore = usePostsStore();
+const realtime = useRealtimeStore();
 const { preference, set: setTheme } = useTheme();
 
 const themeOptions: { value: ThemePreference; label: string }[] = [
@@ -223,7 +225,7 @@ onBeforeUnmount(() => {
       <!-- 聊天 -->
       <button
         type="button"
-        class="focus-ring flex h-10 w-10 items-center justify-center rounded-full transition-colors"
+        class="focus-ring relative flex h-10 w-10 items-center justify-center rounded-full transition-colors"
         :class="
           activeSection === 'chat'
             ? 'bg-hover text-fg shadow-xs dark:bg-active'
@@ -238,6 +240,11 @@ onBeforeUnmount(() => {
         @click="onClickChat"
       >
         <AppIcon name="chat" :active="activeSection === 'chat'" class="h-[20px] w-[20px]" :stroke-width="1.85" />
+        <span
+          v-if="realtime.proactiveUnreadCount > 0 && activeSection !== 'chat'"
+          class="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent ring-2 ring-sidebar"
+          aria-label="有未读彩蛋消息"
+        />
       </button>
 
       <!-- 动态 -->

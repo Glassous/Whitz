@@ -8,6 +8,7 @@ import { sortConversations } from "../../stores/conversations";
 import { useCreditsStore } from "../../stores/credits";
 import { usePostsStore } from "../../stores/posts";
 import { useProjectsStore } from "../../stores/projects";
+import { useRealtimeStore } from "../../stores/realtime";
 import { useTheme, type ThemePreference } from "../../lib/theme";
 import { isDesktopHost } from "../../host";
 import { isDesktopShell } from "../../host/chrome";
@@ -52,6 +53,7 @@ const auth = useAuthStore();
 const projectsStore = useProjectsStore();
 const credits = useCreditsStore();
 const postsStore = usePostsStore();
+const realtime = useRealtimeStore();
 const { preference, set: setTheme } = useTheme();
 
 const themeOptions: { value: ThemePreference; label: string }[] = [
@@ -780,6 +782,13 @@ const isMainActive = computed(
               class="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
               aria-label="运行中"
             />
+            <span
+              v-else-if="realtime.proactiveUnreadCount > 0 && !isMainActive"
+              class="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums"
+              :aria-label="`${realtime.proactiveUnreadCount} 条未读彩蛋消息`"
+            >
+              {{ realtime.proactiveUnreadCount > 99 ? "99+" : realtime.proactiveUnreadCount }}
+            </span>
 
             <span class="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-fg-muted dark:bg-canvas/70">
               主聊

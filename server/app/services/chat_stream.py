@@ -1878,6 +1878,13 @@ async def stream_chat(
             if not action_id:
                 await db.commit()
             await usage.record_message(db, user_id, commit=action_id is None)
+            if conv.kind == "main":
+                try:
+                    from app.services import proactive_service
+
+                    await proactive_service.record_user_reply_attribution(db, user_id, conv.id)
+                except Exception:
+                    pass
             yield sse(
                 "message.created",
                 {

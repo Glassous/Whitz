@@ -1099,8 +1099,21 @@ fun ProactiveSettingsScreen(
 
     var enabled by remember { mutableStateOf(true) }
     var frequency by remember { mutableStateOf("medium") }
-    var quietStart by remember { mutableStateOf("23:00") }
+    var quietStart by remember { mutableStateOf("22:30") }
     var quietEnd by remember { mutableStateOf("08:00") }
+    var weeklyLimit by remember { mutableStateOf(2) }
+    var avatarBlendConsent by remember { mutableStateOf(true) }
+    var categories by remember {
+        mutableStateOf(
+            mapOf(
+                "festival" to true,
+                "milestone" to true,
+                "campaign" to true,
+                "reactivation" to false,
+                "checkin" to true,
+            ),
+        )
+    }
     var topics by remember { mutableStateOf(listOf("checkin", "todo_reminder", "feed_digest", "care_followup")) }
 
     var chName by remember { mutableStateOf("") }
@@ -1119,6 +1132,9 @@ fun ProactiveSettingsScreen(
         frequency = s.frequency
         quietStart = s.quietHoursStart
         quietEnd = s.quietHoursEnd
+        weeklyLimit = s.weeklyCampaignLimit
+        avatarBlendConsent = s.avatarBlendConsent
+        categories = categories + s.categories
         topics = s.topics
     }
 
@@ -1207,6 +1223,47 @@ fun ProactiveSettingsScreen(
                             )
                         }
 
+                        Text("消息分类开关", fontSize = 12.5.sp, color = colors.fgMuted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "festival" to "节日祝福",
+                                "milestone" to "生日与周年",
+                                "campaign" to "特别活动",
+                                "reactivation" to "久别问候",
+                                "checkin" to "日常问候",
+                            ).forEach { (k, label) ->
+                                val selected = categories[k] == true
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { categories = categories + (k to !selected) },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                )
+                            }
+                        }
+
+                        Text("每周彩蛋上限", fontSize = 12.5.sp, color = colors.fgMuted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0 to "关闭", 1 to "1条/周", 2 to "2条/周", 3 to "3条/周").forEach { (n, label) ->
+                                FilterChip(
+                                    selected = weeklyLimit == n,
+                                    onClick = { weeklyLimit = n },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("融合我的头像生成贺卡（Pro）", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = colors.fg)
+                                Text("关闭后仍可收到无头像融合的节日配图", fontSize = 11.5.sp, color = colors.fgMuted)
+                            }
+                            LiquidGlassSwitch(checked = avatarBlendConsent, onCheckedChange = { avatarBlendConsent = it })
+                        }
+
                         Text("允许话题", fontSize = 12.5.sp, color = colors.fgMuted)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(
@@ -1235,6 +1292,9 @@ fun ProactiveSettingsScreen(
                                             frequency = frequency,
                                             quietHoursStart = quietStart,
                                             quietHoursEnd = quietEnd,
+                                            weeklyCampaignLimit = weeklyLimit,
+                                            avatarBlendConsent = avatarBlendConsent,
+                                            categories = categories,
                                             topics = topics,
                                         ),
                                     )

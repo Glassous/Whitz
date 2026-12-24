@@ -130,6 +130,24 @@ def _remove_assistant_avatars(user_id: uuid.UUID) -> None:
     _remove_avatar_files("assistant_", user_id)
 
 
+def read_user_avatar_bytes(user_id: uuid.UUID) -> tuple[bytes, str, str] | None:
+    """Safely read raw bytes of a user's locally stored avatar as ``(bytes, filename, mime_type)``."""
+    try:
+        root = _avatars_dir()
+    except HTTPException:
+        return None
+    for ext in _AVATAR_EXTS:
+        candidate = root / f"{user_id}.{ext}"
+        try:
+            if not candidate.is_file():
+                continue
+            return candidate.read_bytes(), f"avatar.{ext}", _AVATAR_MIME[ext]
+        except OSError:
+            logger.warning("读取用户头像字节失败: %s", candidate)
+            continue
+    return None
+
+
 def _avatar_response(prefix: str, user_id: uuid.UUID, missing_detail: str) -> Response:
     root = _avatars_dir()
     for ext in _AVATAR_EXTS:
