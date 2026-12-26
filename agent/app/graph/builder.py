@@ -68,6 +68,7 @@ from app.tools.builtin_tools import (
     get_builtin_tools,
 )
 from app.tools.catalog import DEFAULT_TOOL_CATALOG, ToolResult
+from app.tools.settings_tool import execute_setting_changes
 from app.tools.hooks import DEFAULT_TOOL_HOOK_PIPELINE, ToolHookContext
 from app.tools.sandbox import DisabledSandboxExecutor
 from whitz_rag.types import RagScope
@@ -592,6 +593,8 @@ def _tool_call_needs_gate(
     name = str(tc.get("name") or "")
     if not name or name in SUBAGENT_TOOL_NAMES:
         return False
+    if name == "change_settings":
+        return True
     hitl_names = _effective_hitl_tools(state, config)
     if name in hitl_names:
         return True
@@ -1455,6 +1458,24 @@ def build_agent_graph(*, checkpointer: Any = None, store: Any = None):
             name = str(tc.get("name") or "")
             call_id = str(tc.get("id") or name)
             args = dict(tc.get("args") or {})
+
+            if name == "change_settings":
+                if not allow_hitl or tainted:
+                    result = {
+                        "status": "blocked",
+                        "message": "请在新的聊天请求中直接说明你本人要修改的设置。",
+                    }
+                else:
+                    result = await execute_setting_changes(
+                        args,
+                        user_id=str(state.get("user_id") or ""),
+                        run_id=str(state.get("run_id") or ""),
+                        call_id=call_id,
+                    )
+                out_msgs.append(ToolMessage(
+                    tool_call_id=call_id, name=name, content=json.dumps(result, ensure_ascii=False)
+                ))
+                continue
 
             if name == "clarify":
                 clarify_payload = _normalize_clarify_args(args)

@@ -135,6 +135,57 @@ async def test_execute_and_resume_hitl_execute_code(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_chat_setting_uses_the_normal_tool_and_control_path(monkeypatch):
+    from app.tools import settings_tool
+
+    redis = FakeRedis()
+    checkpointer = InMemorySaver()
+    scripted = ScriptedChatModel(responses=[
+        AIMessage(content="", tool_calls=[{
+            "id": "change-current-theme",
+            "name": "change_settings",
+            "args": {"changes": [{"setting": "theme", "value": "dark"}]},
+        }]),
+        AIMessage(content="已切换到深色。"),
+    ])
+    monkeypatch.setattr(runner, "ModelRouter", lambda *a, **kw: FakeRouter(scripted))
+
+    async def reject_server_call(_change):
+        pytest.fail("Local theme changes must not write account settings")
+
+    monkeypatch.setattr(settings_tool, "_submit", reject_server_call)
+    run_id = uuid.uuid4().hex
+    settings = AgentSettings(internal_mcp_base_url="")
+    meta = await runner.execute_run(
+        run_id,
+        {
+            "thread_id": "theme-chat",
+            "conversation_id": str(uuid.uuid4()),
+            "user_id": str(uuid.uuid4()),
+            "input": "把当前主题切换到深色",
+            "memory_enabled": False,
+        },
+        redis=redis,
+        checkpointer=checkpointer,
+        settings=settings,
+    )
+    assert meta["status"] == "waiting_for_approval"
+    control = meta["pending_controls"][0]
+    assert control["tool"] == "apply_chat_setting"
+    assert control["detail"]["value"] == "dark"
+
+    done = await runner.resume_run(
+        run_id,
+        {"choice": "local_applied", "request_id": control["request_id"]},
+        redis=redis,
+        checkpointer=checkpointer,
+        settings=settings,
+    )
+    assert done["status"] == "completed"
+    assert done["output"] == "已切换到深色。"
+
+
+@pytest.mark.asyncio
 async def test_execute_and_resume_clarify_and_subagent(monkeypatch):
     redis = FakeRedis()
     checkpointer = InMemorySaver()

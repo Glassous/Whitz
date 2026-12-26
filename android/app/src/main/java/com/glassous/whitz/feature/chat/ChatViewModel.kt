@@ -33,6 +33,7 @@ import com.glassous.whitz.core.model.MemoryPendingItem
 import com.glassous.whitz.core.model.Message
 import com.glassous.whitz.core.model.MessageQuote
 import com.glassous.whitz.core.model.MessageReaction
+import com.glassous.whitz.core.model.OneHandedSide
 import com.glassous.whitz.core.model.PendingControl
 import com.glassous.whitz.core.model.Plan
 import com.glassous.whitz.core.model.PlanItem
@@ -46,6 +47,7 @@ import com.glassous.whitz.core.model.ScheduledTaskPendingItem
 import com.glassous.whitz.core.model.ShareSensitiveCheckResult
 import com.glassous.whitz.core.model.SkillItem
 import com.glassous.whitz.core.model.SkillPendingItem
+import com.glassous.whitz.core.model.ThemePreference
 import com.glassous.whitz.core.model.ToolPayload
 import com.glassous.whitz.core.model.UnifiedSearchResponse
 import com.glassous.whitz.core.model.UploadTask
@@ -1422,9 +1424,18 @@ class ChatViewModel(
                 val ticketHeaders = chatTicketHeaders(convId, "send", modelId)
                 val headers = ticketHeaders + ("Idempotency-Key" to UUID.randomUUID().toString())
                 if (_ui.value.currentConvId != convId) return@launch
+                val handledSettings = mutableSetOf<String>()
                 container.network.sseClient.streamPost(path, bodyJson, headers).collect { ev ->
                     if (_ui.value.currentConvId != convId) return@collect
                     handleSseEvent(ev)
+                    val control = _ui.value.pendingControl
+                    if (ev.event == "approval.request" && !path.endsWith("/regenerate") &&
+                        control?.tool == "apply_chat_setting" && control.requestId != null &&
+                        handledSettings.add(control.requestId)
+                    ) {
+                        val applied = runCatching { applyLocalSetting(control.detail) }.getOrDefault(false)
+                        approveControl(if (applied) "local_applied" else "local_failed")
+                    }
                 }
                 if (_ui.value.currentConvId == convId && _ui.value.streaming) {
                     val runId = _ui.value.activeRunId
@@ -1629,6 +1640,9 @@ class ChatViewModel(
                     headers,
                 )
                 _ui.update { state ->
+                    if (state.currentConvId != convId || state.pendingControl?.requestId != ctrl.requestId) {
+                        return@update state.copy(approvingChoice = null)
+                    }
                     state.copy(
                         pendingControl = null,
                         approvingChoice = null,
@@ -1641,6 +1655,28 @@ class ChatViewModel(
                 _ui.update { it.copy(approvingChoice = null, error = extractErrorMessage(t, "审批提交失败")) }
             }
         }
+    }
+
+    private fun applyLocalSetting(detail: JsonObject?): Boolean {
+        val value = detail?.get("value") as? JsonPrimitive ?: return false
+        when (detail.str("setting")) {
+            "theme" -> {
+                val theme = ThemePreference.entries.firstOrNull { it.name.equals(value.content, ignoreCase = true) }
+                    ?: return false
+                container.setThemePreference(theme)
+            }
+            "one_handed_enabled" -> {
+                if (value.isString) return false
+                container.setOneHandedEnabled(value.booleanOrNull ?: return false)
+            }
+            "one_handed_side" -> {
+                val side = OneHandedSide.entries.firstOrNull { it.name.equals(value.content, ignoreCase = true) }
+                    ?: return false
+                container.setOneHandedSide(side)
+            }
+            else -> return false
+        }
+        return true
     }
 
     fun clarifyControl(answer: String, answers: List<ClarifyAnswerItem>? = null) {
@@ -2194,6 +2230,7 @@ class ChatViewModel(
                     executionGeneration = d.int("execution_generation"),
                     tool = d.str("tool"),
                     preview = formatControlPreview(d),
+                    detail = d["detail"] as? JsonObject,
                 )
                 _ui.update { state ->
                     state.copy(
@@ -3750,6 +3787,17 @@ class ChatViewModel(
             }
             "post.created", "post.updated", "post.comment_created" -> {
                 posts.handleRealtimeEvent(event, d)
+            }
+            "user.settings_updated" -> {
+                viewModelScope.launch {
+                    try {
+                        container.authManager.updateUser(container.network.api.getMe())
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Account settings are fetched again when the settings screen opens.
+                    }
+                }
             }
             "user.preferences_updated" -> {
                 val nextModelId = d.str("preferred_model_id")

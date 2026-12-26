@@ -5,6 +5,7 @@ import { chatTicketHeaders } from "../api/chatTickets";
 import { streamSSE, streamSSEGet, type SSEEvent } from "../api/sse";
 import { createDeltaCoalescer } from "../lib/streamDeltaCoalescer";
 import { isMemoryCitation } from "../lib/memoryVisibility";
+import { useTheme } from "../lib/theme";
 import type {
   CitationItem,
   ClarifyDetail,
@@ -50,7 +51,8 @@ export const useChatStore = defineStore("chat", () => {
   const waitingFirstByte = ref(false);
   const stopping = ref(false);
   const reconnecting = ref(false);
-  const approvingChoice = ref<"once" | "session" | "deny" | null>(null);
+  type ApprovalChoice = "once" | "session" | "deny" | "local_applied" | "local_failed";
+  const approvingChoice = ref<ApprovalChoice | null>(null);
   const submittingClarify = ref(false);
   const activeAssistantId = ref<string | null>(null);
   const activeRunId = ref<string | null>(null);
@@ -984,6 +986,7 @@ export const useChatStore = defineStore("chat", () => {
           execution_generation: d.execution_generation ?? null,
           tool: d.tool,
           preview: formatControlPreview(d),
+          detail: d.detail,
         };
         { const a = assistant(); if (a) a.status = "waiting"; }
         break;
@@ -1151,13 +1154,26 @@ export const useChatStore = defineStore("chat", () => {
     gen: AsyncGenerator<SSEEvent>,
     targetConvId: string,
     myController: AbortController,
+    executeLocalSettings = false,
   ): Promise<"done" | "aborted" | "dropped"> {
+    const handledSettings = new Set<string>();
     try {
       for await (const ev of gen) {
         if (convId.value !== targetConvId || myController.signal.aborted) {
           return "aborted";
         }
         handleEvent(ev);
+        const control = pendingControl.value;
+        if (executeLocalSettings && ev.event === "approval.request" &&
+            control?.tool === "apply_chat_setting" && control.request_id &&
+            !handledSettings.has(control.request_id)) {
+          handledSettings.add(control.request_id);
+          const value = control.detail?.value;
+          const applied = control.detail?.setting === "theme" &&
+            (value === "light" || value === "dark" || value === "system") &&
+            useTheme().setImmediately(value);
+          await approve(applied ? "local_applied" : "local_failed");
+        }
       }
       if (convId.value !== targetConvId || myController.signal.aborted) return "aborted";
       return streaming.value ? "dropped" : "done";
@@ -1344,6 +1360,7 @@ export const useChatStore = defineStore("chat", () => {
         streamSSE(path, body, myController.signal, headers),
         targetConvId,
         myController,
+        !path.endsWith("/regenerate"),
       );
       if (outcome === "dropped" && convId.value === targetConvId && streaming.value) {
         if (activeRunId.value && activeRunId.value !== "pending") {
@@ -1597,7 +1614,7 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
-  async function approve(choice: "once" | "session" | "deny"): Promise<boolean> {
+  async function approve(choice: ApprovalChoice): Promise<boolean> {
     const targetConvId = convId.value;
     if (!targetConvId || !pendingControl.value || approvingChoice.value) return false;
     const c = pendingControl.value;
@@ -1613,9 +1630,11 @@ export const useChatStore = defineStore("chat", () => {
         },
         { headers },
       );
-      pendingControl.value = null;
-      const a = assistant();
-      if (a) a.status = "streaming";
+      if (convId.value === targetConvId && pendingControl.value?.request_id === c.request_id) {
+        pendingControl.value = null;
+        const a = assistant();
+        if (a) a.status = "streaming";
+      }
       return true;
     } catch (e: any) {
       error.value = apiErrorMessage(e, "审批提交失败");

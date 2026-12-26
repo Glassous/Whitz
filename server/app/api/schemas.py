@@ -501,7 +501,7 @@ class ChatTicketOut(BaseModel):
 class ApprovalRequest(BaseModel):
     request_id: str
     execution_generation: int
-    choice: str = Field(pattern="^(once|session|deny)$")
+    choice: str = Field(pattern="^(once|session|deny|local_applied|local_failed)$")
 
 
 class ClarifyAnswerItem(BaseModel):

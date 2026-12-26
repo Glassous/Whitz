@@ -36,6 +36,7 @@ _WRITE_SIDE_EFFECT_TOOLS = frozenset(
         "delete_scheduled_task",
         "execute_code",
         "react_to_user_message",
+        "change_settings",
     }
 )
 

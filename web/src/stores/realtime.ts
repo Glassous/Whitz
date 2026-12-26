@@ -72,6 +72,13 @@ export const useRealtimeStore = defineStore("realtime", () => {
       return;
     }
 
+    if (event === "user.settings_updated") {
+      void useAuthStore().refreshUser().catch(() => {
+        // Settings are fetched again when the user next opens the page.
+      });
+      return;
+    }
+
     if (event === "user.preferences_updated") {
       const auth = useAuthStore();
       const modelsStore = useModelsStore();

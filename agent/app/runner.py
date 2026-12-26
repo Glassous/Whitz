@@ -959,7 +959,6 @@ async def _stream_graph(
                         },
                     )
                     ev_name = "approval.request" if kind == "approval" else "clarify.request"
-                    await emitter.emit(ev_name, control, force_ttl=True)
                     await emitter.maybe_checkpoint_meta(
                         output=last_ai_text or "".join(buffered_text),
                         reasoning_blocks=reasoning_blocks_state,
@@ -970,6 +969,7 @@ async def _stream_graph(
                         model=selected_model,
                         force=True,
                     )
+                    await emitter.emit(ev_name, control, force_ttl=True)
                     return "interrupted"
 
                 for node_name, update in chunk.items():

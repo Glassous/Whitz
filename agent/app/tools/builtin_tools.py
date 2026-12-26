@@ -1296,6 +1296,7 @@ def get_builtin_tools(
     # Note: `rag_search_workspace` is intentionally omitted from default bound tools because
     # `knowledge_search(sources=["file"])` is a strict superset; the tool remains importable for compat.
     from app.tools.utility_tools import get_utility_tools
+    from app.tools.settings_tool import change_settings
 
     tools: list[BaseTool] = [
         knowledge_search,
@@ -1316,7 +1317,7 @@ def get_builtin_tools(
     if include_cross_chat:
         tools.extend([search_chat_history, read_conversation_history])
     if include_hitl:
-        tools.extend([clarify, execute_code, generate_image])
+        tools.extend([clarify, execute_code, generate_image, change_settings])
     if include_delegation:
         tools.append(delegate_subtask)
     return tools

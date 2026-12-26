@@ -382,6 +382,22 @@ def create_app(
         if body.execution_generation is not None and int(body.execution_generation) != current_gen:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="stale_execution_generation")
 
+        pending = (meta.get("pending_controls") or [{}])[0]
+        local_setting = pending.get("tool") == "apply_chat_setting"
+        local_receipts = {"local_applied", "local_failed"}
+        if (local_setting and body.choice not in local_receipts | {"deny"}) or (
+            not local_setting and body.choice in local_receipts
+        ):
+            raise HTTPException(status_code=409, detail="invalid_local_setting_receipt")
+        if pending.get("tool") in {"apply_chat_setting", "change_settings"} and (
+            body.kind != "approval" or body.request_id != pending.get("request_id")
+            or body.execution_generation != current_gen or body.resume is not None
+            or body.answer is not None or body.answers is not None
+        ):
+            raise HTTPException(status_code=409, detail="stale_setting_request")
+        if pending.get("tool") == "change_settings" and body.choice not in {"once", "deny"}:
+            raise HTTPException(status_code=409, detail="invalid_setting_approval")
+
         # Atomic compare-and-swap lock per (run_id, generation) prevents duplicate resume jobs
         resume_lock_key = f"run:{run_id}:resume_lock:{current_gen}"
         claimed = await redis.set(resume_lock_key, "1", ex=120, nx=True)
@@ -395,7 +411,7 @@ def create_app(
             if body.answers is not None:
                 resume_payload["answers"] = body.answers
         else:
-            resume_payload = {"choice": body.choice, "approved": body.approved}
+            resume_payload = {"choice": body.choice, "approved": body.approved, "request_id": body.request_id}
 
         prev_status = meta.get("status")
         prev_controls = list(meta.get("pending_controls") or [])

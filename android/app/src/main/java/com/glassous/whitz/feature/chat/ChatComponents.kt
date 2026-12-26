@@ -1329,6 +1329,8 @@ fun ApprovalCard(
     submittingChoice: String? = null,
     onApprove: (String) -> Unit,
 ) {
+    val localSetting = control.tool == "apply_chat_setting"
+    val settingApproval = control.tool == "change_settings"
     val colors = LocalWhitzColors.current
     val riskReason = remember(control.detail) {
         (control.detail?.get("risk_reason") as? kotlinx.serialization.json.JsonPrimitive)
@@ -1350,7 +1352,11 @@ fun ApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "需要你的授权确认 · ${control.tool ?: "工具调用"}",
+                    text = when {
+                        localSetting -> "正在等待本机设置结果"
+                        settingApproval -> "确认修改设置"
+                        else -> "需要你的授权确认 · ${control.tool ?: "工具调用"}"
+                    },
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     color = colors.fg,
@@ -1408,7 +1414,7 @@ fun ApprovalCard(
                 ) {
                     Text(if (submittingChoice == "deny") "拒绝中…" else "拒绝", fontSize = 12.5.sp)
                 }
-                FilledTonalButton(
+                if (!localSetting && !settingApproval) FilledTonalButton(
                     onClick = { onApprove("session") },
                     enabled = submittingChoice == null,
                     shapes = ButtonDefaults.shapesFor(38.dp),
@@ -1416,13 +1422,16 @@ fun ApprovalCard(
                 ) {
                     Text(if (submittingChoice == "session") "授权中…" else "本会话放行", fontSize = 12.5.sp)
                 }
-                Button(
+                if (!localSetting) Button(
                     onClick = { onApprove("once") },
                     enabled = submittingChoice == null,
                     shapes = ButtonDefaults.shapesFor(38.dp),
                     modifier = Modifier.weight(1.1f),
                 ) {
-                    Text(if (submittingChoice == "once") "批准中…" else "允许一次", fontSize = 12.5.sp)
+                    Text(
+                        if (submittingChoice == "once") "批准中…" else if (settingApproval) "确认修改" else "允许一次",
+                        fontSize = 12.5.sp,
+                    )
                 }
             }
         }

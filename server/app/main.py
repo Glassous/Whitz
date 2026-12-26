@@ -29,6 +29,7 @@ from app.api.routes import (
     internal_files,
     internal_images,
     internal_models,
+    internal_settings,
     library,
     mcp,
     mcp_user,
@@ -178,6 +179,7 @@ def create_app() -> FastAPI:
     app.include_router(internal_files.router)
     app.include_router(internal_images.router)
     app.include_router(internal_models.router)
+    app.include_router(internal_settings.router)
     app.include_router(chat.router)
     app.include_router(interactive.router)
     app.include_router(chat.events_router)

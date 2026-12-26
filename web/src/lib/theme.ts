@@ -67,9 +67,17 @@ export function useTheme() {
       } else {
         localStorage.setItem(KEY, next);
       }
+      return true;
     } catch {
-      /* ignore */
+      return false;
     }
+  }
+
+  function setImmediately(next: ThemePreference): boolean {
+    if (!persistPreference(next)) return false;
+    preference.value = next;
+    apply(next);
+    return true;
   }
 
   function set(next: ThemePreference, origin: ThemeTransitionOrigin = "bottom-left") {
@@ -118,5 +126,5 @@ export function useTheme() {
     set(theme.value === "dark" ? "light" : "dark", origin);
   }
 
-  return { theme, preference, set, toggle };
+  return { theme, preference, set, setImmediately, toggle };
 }
