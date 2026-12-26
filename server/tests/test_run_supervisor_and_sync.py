@@ -130,13 +130,12 @@ async def test_client_disconnect_mid_stream_still_persists_and_settles_once(
     await gen.aclose()  # Simulates abrupt browser refresh / tab close!
 
     # Now let the Agent emit remaining tokens & complete while NO client is connected
+    # Clearing active_run_id commits before billing and telemetry. Wait for the
+    # detached supervisor itself so these assertions observe all three writes.
+    supervisor = run_supervisor.get_supervisor("run-detach-1")
+    assert supervisor is not None and supervisor.task is not None
     gate.set()
-    for _ in range(50):
-        await asyncio.sleep(0.05)
-        async with session_factory() as check_db:
-            c = await check_db.get(Conversation, conv_id)
-            if c and c.active_run_id is None:
-                break
+    await asyncio.wait_for(asyncio.shield(supervisor.task), timeout=5)
 
     async with session_factory() as check_db:
         c = await check_db.get(Conversation, conv_id)

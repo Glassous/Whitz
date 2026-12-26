@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -66,6 +67,8 @@ class Settings(BaseSettings):
     llm_fast_base_url: str = ""
     llm_fast_api_key: str = ""
     llm_fast_model: str = ""
+    proactive_shadow: bool = False
+    proactive_rollout_percent: int = Field(default=100, ge=0, le=100)
     llm_reasoning_base_url: str = ""
     llm_reasoning_api_key: str = ""
     llm_reasoning_model: str = ""

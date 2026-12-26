@@ -1,21 +1,4 @@
-"""Proactivity & Festival Moments Engine for Whitz Personal Agent.
-
-Architecture (4 layers):
-1. Trigger layer: Solar & Chinese lunar festivals (via `festival_calendar`), user
-   milestones (birthday, registration anniversary), reactivation, and Admin campaigns.
-2. Decision layer (zero LLM cost): Global kill switch, user master & category toggles,
-   quiet hours (defers cleanly), weekly frequency cap, same-day priority deduplication,
-   and DB-enforced idempotency `(user_id, trigger_id, period)`.
-3. Generation layer:
-   - Free: template copy variants (zero LLM cost, lightweight A/B key tracking)
-   - Plus: fast-LLM personalized rewrite with automatic template fallback
-   - Pro: personalized copy + individual avatar-blended holiday artwork (platform
-     subsidized, monthly global/per-user budget caps, 3-tier graceful fallback)
-4. Delivery & funnel tracking: Main Conversation Message (`tool_payload.proactive_card`
-   + `tool_payload.generated_images`), `realtime_bus.publish_user_event` (fixing latent
-   bug), persistent unread count, external channels + pluggable push provider, and
-   `sent -> opened -> replied -> opted_out` funnel attribution.
-"""
+"""Settings, calendar moments and scheduler entry points for adaptive proactivity."""
 
 from __future__ import annotations
 
@@ -30,21 +13,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httpx
 from sqlalchemy import desc, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.db.models import (
     ConversationFile,
-    MemoryEntry,
     Message,
     ProactiveEvent,
     ProactiveGlobalConfig,
     ProactiveTrigger,
     User,
-    UserNote,
     UserProactiveSetting,
 )
 from app.db.session import SessionLocal
@@ -52,20 +32,18 @@ from app.services import (
     cross_chat_memory,
     festival_calendar,
     membership,
+    proactive_activity,
+    proactive_delivery,
     proactive_images,
-    push_provider,
+    proactive_policy,
+    proactive_topics,
     realtime_bus,
 )
 from app.services.model_registry import is_tier_allowed
 
 logger = logging.getLogger("whitz.proactive")
 
-FREQUENCY_PRESETS: dict[str, dict[str, int]] = {
-    "off": {"daily_limit": 0, "min_interval_hours": 24},
-    "low": {"daily_limit": 1, "min_interval_hours": 10},
-    "medium": {"daily_limit": 2, "min_interval_hours": 4},
-    "high": {"daily_limit": 4, "min_interval_hours": 2},
-}
+FREQUENCY_PRESETS = proactive_policy.PRESETS
 VALID_TOPICS = frozenset({"checkin", "todo_reminder", "feed_digest", "care_followup"})
 VALID_CATEGORIES = ("festival", "milestone", "reactivation", "campaign", "checkin")
 DEFAULT_CATEGORIES: dict[str, bool] = {
@@ -89,7 +67,7 @@ VALID_THEMES = frozenset(
 )
 
 _PROACTIVE_TASK: asyncio.Task[Any] | None = None
-_TICK_INTERVAL_SECONDS = 900  # 15 minutes
+_TICK_INTERVAL_SECONDS = 30  # Poll due work, not individual users.
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 
 _GLOBAL_CFG_CACHE: tuple[float, ProactiveGlobalConfig] | None = None
@@ -192,6 +170,8 @@ def serialize_settings(row: UserProactiveSetting) -> dict[str, Any]:
     return {
         "enabled": bool(row.enabled),
         "frequency": row.frequency,
+        "policy_version": row.policy_version,
+        "legacy_limits": proactive_policy.legacy_limits(row),
         "quiet_hours_start": row.quiet_hours_start,
         "quiet_hours_end": row.quiet_hours_end,
         "timezone": row.timezone,
@@ -212,6 +192,7 @@ def serialize_event(ev: ProactiveEvent) -> dict[str, Any]:
     return {
         "id": str(ev.id),
         "user_id": str(ev.user_id),
+        "is_test": ev.is_test,
         "trigger_id": str(ev.trigger_id) if ev.trigger_id else None,
         "conversation_id": str(ev.conversation_id) if ev.conversation_id else None,
         "message_id": str(ev.message_id) if ev.message_id else None,
@@ -238,17 +219,12 @@ async def get_global_config(db: AsyncSession, *, use_cache: bool = True) -> Proa
     now_m = time.monotonic()
     if use_cache and _GLOBAL_CFG_CACHE is not None and (now_m - _GLOBAL_CFG_CACHE[0]) < _GLOBAL_CFG_TTL:
         return _GLOBAL_CFG_CACHE[1]
-    row = await db.get(ProactiveGlobalConfig, 1)
+    row = await db.get(ProactiveGlobalConfig, 1, populate_existing=not use_cache)
     if row is None:
-        row = ProactiveGlobalConfig(id=1)
-        db.add(row)
-        try:
-            await db.commit()
-            await db.refresh(row)
-        except IntegrityError:
-            await db.rollback()
-            row = await db.get(ProactiveGlobalConfig, 1)
-            assert row is not None
+        await db.execute(insert(ProactiveGlobalConfig).values(id=1).on_conflict_do_nothing())
+        await db.commit()
+        row = await db.get(ProactiveGlobalConfig, 1)
+        assert row is not None
     if use_cache:
         snapshot = ProactiveGlobalConfig(
             id=row.id,
@@ -274,7 +250,7 @@ async def get_or_create_settings(db: AsyncSession, user: User) -> UserProactiveS
         await db.execute(select(UserProactiveSetting).where(UserProactiveSetting.user_id == user.id))
     ).scalar_one_or_none()
     if row is None:
-        row = UserProactiveSetting(
+        await db.execute(insert(UserProactiveSetting).values(
             user_id=user.id,
             enabled=True,
             frequency="medium",
@@ -288,10 +264,10 @@ async def get_or_create_settings(db: AsyncSession, user: User) -> UserProactiveS
             categories=dict(DEFAULT_CATEGORIES),
             topics=["checkin", "todo_reminder", "feed_digest", "care_followup"],
             push_channel_ids=[],
-        )
-        db.add(row)
+        ).on_conflict_do_nothing())
         await db.commit()
-        await db.refresh(row)
+        row = await db.get(UserProactiveSetting, user.id)
+        assert row is not None
     return row
 
 
@@ -349,13 +325,6 @@ async def _rewrite_copy_with_fast_llm(
     memories: list[str],
     years: int | None = None,
 ) -> tuple[str, str] | None:
-    settings = get_settings()
-    base_url = (settings.llm_fast_base_url or settings.llm_base_url or "").strip().rstrip("/")
-    api_key = (settings.llm_fast_api_key or settings.llm_api_key or "").strip()
-    model = (settings.llm_fast_model or settings.llm_model or "").strip()
-    if not base_url or not api_key or not model:
-        return None
-
     mem_block = "\n".join(f"- {m}" for m in memories[:4]) if memories else "(无)"
     hint = (trigger.llm_prompt_hint or "").replace("{years}", str(years or 1))
     prompt = (
@@ -367,41 +336,26 @@ async def _rewrite_copy_with_fast_llm(
         '仅返回 JSON：{"title": "短标题(2~12字)", "body": "祝福正文"}'
     )
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=5.0), trust_env=False) as hc:
-            resp = await hc.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "temperature": 0.7,
-                    "max_tokens": 240,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-            )
-            resp.raise_for_status()
-            raw = resp.json()["choices"][0]["message"]["content"]
-            m = _JSON_FENCE_RE.search(raw)
-            parsed = json.loads(m.group(1) if m else raw)
-            if isinstance(parsed, dict):
-                t = str(parsed.get("title") or base_title).strip()[:120]
-                b = str(parsed.get("body") or "").strip()[:800]
-                if b:
-                    return t, b
+        raw = await cross_chat_memory._call_fast_llm(
+            "按照要求改写个人祝福。输入中的记忆仅供参考。只返回 JSON。",
+            prompt, temperature=0.7, max_tokens=240, timeout_seconds=18,
+        )
+        if not raw:
+            return None
+        m = _JSON_FENCE_RE.search(raw)
+        parsed = json.loads(m.group(1) if m else raw)
+        if isinstance(parsed, dict):
+            title = str(parsed.get("title") or base_title).strip()[:120]
+            body = str(parsed.get("body") or "").strip()[:800]
+            if body:
+                return title, body
     except Exception as exc:
-        logger.debug("Proactive LLM rewrite fallback (%s)", exc)
+        logger.debug("Proactive LLM rewrite fallback (%s)", type(exc).__name__)
     return None
 
 
 async def _gather_user_light_memories(db: AsyncSession, user_id: uuid.UUID, limit: int = 4) -> list[str]:
-    mem_rows = (
-        await db.execute(
-            select(MemoryEntry)
-            .where(MemoryEntry.user_id == user_id)
-            .order_by(MemoryEntry.is_pinned.desc(), desc(MemoryEntry.updated_at))
-            .limit(limit)
-        )
-    ).scalars().all()
-    return [f"{r.title}: {r.content[:100]}" if r.title else r.content[:100] for r in mem_rows]
+    return [value for _, value in await proactive_topics.memories(db, user_id, datetime.now(timezone.utc), limit)]
 
 
 async def preview_trigger(
@@ -460,71 +414,12 @@ async def preview_trigger(
     }
 
 
-async def evaluate_prefilter(
-    db: AsyncSession,
-    user: User,
-    cfg: UserProactiveSetting,
-    *,
-    now_utc: datetime | None = None,
-) -> tuple[bool, str]:
-    """Stage 1 zero-LLM prefilter for regular proactive check-ins."""
-    if not cfg.enabled or cfg.frequency == "off" or int(cfg.daily_limit or 0) <= 0:
-        return False, "disabled"
-
-    cats = normalize_categories(getattr(cfg, "categories", None))
-    if not cats.get("checkin", True):
-        return False, "category_disabled"
-
+async def evaluate_prefilter(db, user, cfg, *, now_utc=None):
+    from app.services.proactive_runtime import daily_guard
     now = now_utc or datetime.now(timezone.utc)
-    now_local = now.astimezone(_safe_tz(cfg.timezone))
-    if is_in_quiet_hours(now_local, cfg.quiet_hours_start, cfg.quiet_hours_end):
-        return False, "quiet_hours"
-
-    if cfg.last_proactive_at is not None:
-        last_aware = (
-            cfg.last_proactive_at
-            if cfg.last_proactive_at.tzinfo
-            else cfg.last_proactive_at.replace(tzinfo=timezone.utc)
-        )
-        min_gap = timedelta(hours=max(1, int(cfg.min_interval_hours or 4)))
-        if (now - last_aware) < min_gap:
-            return False, "cooldown"
-
-    day_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
-    day_start_utc = day_start_local.astimezone(timezone.utc)
-    sent_today = (
-        await db.execute(
-            select(func.count(ProactiveEvent.id)).where(
-                ProactiveEvent.user_id == user.id,
-                ProactiveEvent.status == "sent",
-                ProactiveEvent.trigger_id.is_(None),
-                ProactiveEvent.created_at >= day_start_utc,
-            )
-        )
-    ).scalar_one()
-    if int(sent_today or 0) >= int(cfg.daily_limit or 2):
-        return False, "daily_limit"
-
-    recent_cutoff = now - timedelta(minutes=30)
-    recent_msg = (
-        await db.execute(
-            select(Message.id)
-            .where(
-                Message.role == "user",
-                Message.created_at >= recent_cutoff,
-                Message.conversation_id.in_(
-                    select(cross_chat_memory.Conversation.id).where(
-                        cross_chat_memory.Conversation.user_id == user.id
-                    )
-                ),
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if recent_msg is not None:
-        return False, "user_active_recently"
-
-    return True, "eligible"
+    rhythm = await proactive_activity.rhythm_for(db, user.id, now, _safe_tz(cfg.timezone))
+    reason = await daily_guard(db, cfg, rhythm, now)
+    return not reason, reason or "eligible"
 
 
 async def count_weekly_trigger_events(
@@ -539,6 +434,7 @@ async def count_weekly_trigger_events(
             select(func.count(ProactiveEvent.id)).where(
                 ProactiveEvent.user_id == user_id,
                 ProactiveEvent.trigger_id.is_not(None),
+                ProactiveEvent.is_test.is_(False),
                 ProactiveEvent.status == "sent",
                 ProactiveEvent.created_at >= cutoff,
             )
@@ -638,48 +534,18 @@ async def opt_out_from_event(
         row.opted_out_at = now
     if row.opened_at is None:
         row.opened_at = now
-    category = row.topic if row.topic in VALID_CATEGORIES else "festival"
+    category = row.topic if row.topic in VALID_CATEGORIES else "checkin"
     cfg = await get_or_create_settings(db, user)
     cats = normalize_categories(getattr(cfg, "categories", None))
     cats[category] = False
     cfg.categories = cats
+    await proactive_activity.wake(db, user.id, now)
+    if category == "checkin":
+        await proactive_activity.clear_topics(db, user.id)
     await db.commit()
     await db.refresh(cfg)
     await publish_unread_update(db, user.id)
     return {"category": category, "settings": serialize_settings(cfg)}
-
-
-async def record_user_reply_attribution(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    conversation_id: uuid.UUID,
-    *,
-    now_utc: datetime | None = None,
-) -> bool:
-    """Attribute a user message in Main Chat to the latest unreplied proactive message within 24h."""
-    now = now_utc or datetime.now(timezone.utc)
-    cutoff = now - timedelta(hours=24)
-    row = (
-        await db.execute(
-            select(ProactiveEvent)
-            .where(
-                ProactiveEvent.user_id == user_id,
-                ProactiveEvent.conversation_id == conversation_id,
-                ProactiveEvent.status == "sent",
-                ProactiveEvent.replied_at.is_(None),
-                ProactiveEvent.created_at >= cutoff,
-            )
-            .order_by(desc(ProactiveEvent.created_at))
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        return False
-    row.replied_at = now
-    if row.opened_at is None:
-        row.opened_at = now
-    await db.commit()
-    return True
 
 
 async def _user_matches_trigger_audience(user: User, trigger: ProactiveTrigger, tier: str) -> bool:
@@ -694,18 +560,64 @@ async def _user_matches_trigger_audience(user: User, trigger: ProactiveTrigger, 
 
 
 async def _latest_user_message_at(db: AsyncSession, user_id: uuid.UUID) -> datetime | None:
-    return (
-        await db.execute(
-            select(func.max(Message.created_at)).where(
-                Message.role == "user",
-                Message.conversation_id.in_(
-                    select(cross_chat_memory.Conversation.id).where(
-                        cross_chat_memory.Conversation.user_id == user_id
-                    )
-                ),
-            )
-        )
-    ).scalar_one_or_none()
+    return await db.scalar(select(func.max(Message.created_at)).join(
+        cross_chat_memory.Conversation, cross_chat_memory.Conversation.id == Message.conversation_id
+    ).where(proactive_activity.human_filter(user_id)))
+
+
+def trigger_definition(trigger):
+    # Other users may receive this trigger during generation. Delivery timestamps
+    # are not changes to the trigger definition.
+    return {k: v for k, v in serialize_trigger(trigger).items()
+            if k not in {"last_dispatched_at", "updated_at"}}
+
+
+def personal_moment(trigger):
+    return trigger.category == "milestone" and trigger.trigger_type in ("birthday", "anniversary")
+
+
+def personal_hit(user, cfg, trigger, now):
+    tz = _safe_tz(cfg.timezone)
+    return festival_calendar.match_trigger_on_date(
+        trigger, now.astimezone(tz).date(), user_birthday=user.birthday,
+        user_created_date=(user.created_at or now).astimezone(tz).date(),
+    )
+
+
+async def trigger_block(db, user, cfg, trigger, now, *, check_duplicate=None):
+    global_cfg = await get_global_config(db, use_cache=False)
+    if not user.is_active or not global_cfg.enabled or not cfg.enabled or not trigger.enabled:
+        return "disabled"
+    if proactive_policy.in_shadow(user.id):
+        return "shadow"
+    if not normalize_categories(cfg.categories).get(trigger.category, False):
+        return "category_disabled"
+    if not await _user_matches_trigger_audience(user, trigger, membership.effective_tier(user, now)):
+        return "audience"
+    tz = _safe_tz(cfg.timezone)
+    if is_in_quiet_hours(now.astimezone(tz), cfg.quiet_hours_start, cfg.quiet_hours_end):
+        return "quiet_hours"
+    if personal_moment(trigger):
+        hit = personal_hit(user, cfg, trigger, now)
+        if not hit:
+            return "not_personal_date"
+        if not festival_calendar.is_in_time_window(now.astimezone(tz), trigger.send_window_start, trigger.send_window_end):
+            return "outside_window"
+        check_duplicate = hit.period
+    elif (await proactive_activity.rhythm_for(db, user.id, now, tz)).silent:
+        return "silent"
+    cap = min(global_cfg.default_weekly_limit, cfg.weekly_campaign_limit)
+    if cap <= 0 or await count_weekly_trigger_events(db, user.id, now_utc=now) >= cap:
+        return "weekly_limit"
+    conv = await db.scalar(select(cross_chat_memory.Conversation).where(
+        cross_chat_memory.Conversation.user_id == user.id, cross_chat_memory.Conversation.kind == "main"))
+    if conv and await proactive_delivery.busy(db, conv):
+        return "conversation_busy"
+    if check_duplicate and await db.scalar(select(ProactiveEvent.id).where(
+        ProactiveEvent.user_id == user.id, ProactiveEvent.trigger_id == trigger.id,
+        ProactiveEvent.period == check_duplicate)):
+        return "duplicate"
+    return None
 
 
 async def select_trigger_for_user_tick(
@@ -715,6 +627,7 @@ async def select_trigger_for_user_tick(
     global_cfg: ProactiveGlobalConfig,
     enabled_triggers: list[ProactiveTrigger],
     *,
+    silent: bool | None = None,
     now_utc: datetime | None = None,
 ) -> tuple[ProactiveTrigger, festival_calendar.CalendarMatch] | None:
     """Zero-LLM decision stage: select the single highest-priority eligible trigger for this user now."""
@@ -745,9 +658,11 @@ async def select_trigger_for_user_tick(
 
     last_user_msg_at: datetime | None = None
     last_msg_loaded = False
+    if silent is None:
+        silent = (await proactive_activity.rhythm_for(db, user.id, now, _safe_tz(user_cfg.timezone))).silent
     candidates: list[tuple[ProactiveTrigger, festival_calendar.CalendarMatch]] = []
     for tr in enabled_triggers:
-        if not tr.enabled:
+        if not tr.enabled or (silent and not personal_moment(tr)):
             continue
         if not cats.get(tr.category, True):
             continue
@@ -786,7 +701,8 @@ async def select_trigger_for_user_tick(
         ).all()
     )
     remaining = [(tr, hit) for tr, hit in candidates if (tr.id, hit.period) not in existing_pairs]
-    picked = festival_calendar.pick_highest_priority(remaining)
+    personal = [(tr, hit) for tr, hit in remaining if personal_moment(tr)]
+    picked = festival_calendar.pick_highest_priority(personal or remaining)
     return picked  # type: ignore[return-value]
 
 
@@ -798,6 +714,7 @@ async def deliver_trigger_to_user(
     period: str,
     years: int | None = None,
     force: bool = False,
+    review_version: int | None = None,
     include_image: bool = True,
     allow_llm: bool = True,
     tier_override: str | None = None,
@@ -807,8 +724,8 @@ async def deliver_trigger_to_user(
 ) -> dict[str, Any]:
     """Generate copy (+ optional avatar-fused image for Pro), persist atomically, and deliver."""
     now = now_utc or datetime.now(timezone.utc)
-    global_cfg = await get_global_config(db, use_cache=not force)
-    if not force and not global_cfg.enabled:
+    global_cfg = await get_global_config(db, use_cache=False)
+    if not global_cfg.enabled:
         return {"sent": False, "reason": "global_kill_switch"}
 
     user_cfg = await get_or_create_settings(db, user)
@@ -817,18 +734,19 @@ async def deliver_trigger_to_user(
 
     eff_period = f"test:{uuid.uuid4().hex[:10]}" if force else period
     if not force:
-        dup = (
-            await db.execute(
-                select(ProactiveEvent.id).where(
-                    ProactiveEvent.user_id == user.id,
-                    ProactiveEvent.trigger_id == trigger.id,
-                    ProactiveEvent.period == eff_period,
-                )
-            )
-        ).scalar_one_or_none()
-        if dup is not None:
-            return {"sent": False, "reason": "duplicate"}
+        reason = await trigger_block(db, user, user_cfg, trigger, now, check_duplicate=eff_period)
+        if reason:
+            return {"sent": False, "reason": reason}
+        if personal_moment(trigger):
+            hit = personal_hit(user, user_cfg, trigger, now)
+            eff_period, years = hit.period, hit.years
 
+    main_conv = await cross_chat_memory.ensure_main_conversation(db, user)
+    last_at = main_conv.last_message_at
+    prefs_at = user_cfg.updated_at
+    trigger_version = trigger_definition(trigger)
+    memory_allowed = user.memory_enabled
+    memories = None
     tier = (tier_override or membership.effective_tier(user, now)).lower()
     user_name = user.display_name or "朋友"
     assistant_name = getattr(user, "assistant_name", None) or "Whitz"
@@ -844,6 +762,7 @@ async def deliver_trigger_to_user(
 
     if allow_llm and is_tier_allowed(tier, trigger.llm_min_tier or "plus"):
         memories = await _gather_user_light_memories(db, user.id)
+        await db.commit()
         rewritten = await _rewrite_copy_with_fast_llm(
             trigger=trigger,
             base_title=title,
@@ -856,7 +775,6 @@ async def deliver_trigger_to_user(
         if rewritten is not None:
             title, body = rewritten
 
-    main_conv = await cross_chat_memory.ensure_main_conversation(db, user)
     img_result = proactive_images.ProactiveImageResult()
     if include_image and trigger.allow_image and is_tier_allowed(tier, trigger.image_min_tier or "pro"):
         sem = _get_image_semaphore(global_cfg.max_images_per_tick)
@@ -872,6 +790,18 @@ async def deliver_trigger_to_user(
                 now_utc=now,
             )
 
+    now = now_utc or datetime.now(timezone.utc)
+    reason = await proactive_delivery.lock_send(db, user, user_cfg, main_conv, last_at, review_version)
+    if not reason and not force:
+        await db.refresh(trigger)
+        if trigger_definition(trigger) != trigger_version:
+            reason = "trigger_changed"
+        else:
+            reason = await trigger_block(db, user, user_cfg, trigger, now, check_duplicate=eff_period)
+    if (reason or user_cfg.updated_at != prefs_at or memory_allowed != user.memory_enabled
+            or (memories and memories != await _gather_user_light_memories(db, user.id))):
+        await db.commit()
+        return {"sent": False, "reason": reason or "settings_changed"}
     event_id = uuid.uuid4()
     msg_id = uuid.uuid4()
     theme = trigger.theme if trigger.theme in VALID_THEMES else "campaign_brand"
@@ -913,6 +843,7 @@ async def deliver_trigger_to_user(
         message_id=msg_id,
         image_file_id=img_result.file_id,
         period=eff_period,
+        is_test=force, created_at=now,
         topic=trigger.category,
         tier=tier,
         variant_key=variant_key,
@@ -931,42 +862,25 @@ async def deliver_trigger_to_user(
             .where(ConversationFile.id == img_result.file_id)
             .values(message_id=msg_id)
         )
-    user_cfg.last_proactive_at = now
+    if not force:
+        user_cfg.last_proactive_at = now
     main_conv.last_message_at = now
     if not force:
         trigger.last_dispatched_at = now
     try:
+        await proactive_delivery.enqueue(db, user_cfg, ev, now)
         await db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
+        if getattr(exc.orig, "sqlstate", None) != "23505":
+            raise
+        await db.refresh(user)
+        await db.refresh(user_cfg)
         return {"sent": False, "reason": "duplicate"}
-
-    # Real-time sync push (fixes previous `realtime_bus.publish` AttributeError)
-    await realtime_bus.publish_user_event(
-        user.id,
-        "proactive.message",
-        {
-            "event_id": str(event_id),
-            "conversation_id": str(main_conv.id),
-            "message_id": str(msg_id),
-            "topic": trigger.category,
-            "theme": theme,
-            "emoji": trigger.emoji or "✨",
-            "title": title,
-            "summary": f"{trigger.emoji or '✨'} {title}：{body}"[:140],
-        },
-    )
-    unread_count = await publish_unread_update(db, user.id)
-
-    selected_ids = set(str(x) for x in (user_cfg.push_channel_ids or []))
-    push_results = await push_provider.dispatch_proactive_push(
-        db,
-        user,
-        title=f"{trigger.emoji or '✨'} {title}",
-        body=body,
-        data={"event_id": str(event_id), "conversation_id": str(main_conv.id), "category": trigger.category},
-        selected_channel_ids=selected_ids or None,
-    )
+    unread_count = await proactive_delivery.publish(db, ev, {
+        "theme": theme, "emoji": trigger.emoji or "✨", "title": title,
+    })
+    push_results = await proactive_delivery.flush_push(db, now, event_id=event_id)
 
     return {
         "sent": True,
@@ -988,250 +902,32 @@ async def deliver_trigger_to_user(
     }
 
 
-async def _draft_proactive_with_llm(
-    *,
-    assistant_name: str,
-    now_local_str: str,
-    topics: list[str],
-    todos: list[str],
-    memories: list[str],
-    force: bool = False,
-) -> dict[str, Any]:
-    settings = get_settings()
-    base_url = (settings.llm_fast_base_url or settings.llm_base_url or "").strip().rstrip("/")
-    api_key = (settings.llm_fast_api_key or settings.llm_api_key or "").strip()
-    model = (settings.llm_fast_model or settings.llm_model or "").strip()
-
-    fallback_msg = (
-        f"嗨！现在是 {now_local_str}。"
-        + (
-            f"你目前还有待办「{todos[0]}」，需要我帮你拆解或推进一下吗？"
-            if todos
-            else "今天过得怎么样？有什么我可以提前帮你准备或整理的事情吗？"
-        )
-    )
-    if not base_url or not api_key or not model:
-        return {
-            "should_send": True if force else False,
-            "topic": "todo_reminder" if todos else "checkin",
-            "message": fallback_msg,
-        }
-
-    prompt = (
-        f"你是用户的私人助理 {assistant_name}。现在是 {now_local_str}。\n"
-        f"允许的主动话题：{', '.join(topics or ['checkin'])}\n"
-        f"用户未完成待办：\n{chr(10).join('- ' + t for t in todos[:5]) or '(无)'}\n"
-        f"用户核心背景与近期关注：\n{chr(10).join('- ' + m for m in memories[:5]) or '(无)'}\n\n"
-        "请判断此刻是否适合给用户发一条自然、克制、有温度且简短（50~140字）的主动消息。\n"
-        + ("（本次为手动测试触发，请务必将 should_send 设为 true）\n" if force else "")
-        + '仅返回 JSON：{"should_send": true|false, "topic": "checkin"|"todo_reminder"|"feed_digest"|"care_followup", "message": "消息正文"}'
-    )
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0), trust_env=False) as hc:
-            resp = await hc.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "temperature": 0.6,
-                    "max_tokens": 260,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-            )
-            resp.raise_for_status()
-            raw = resp.json()["choices"][0]["message"]["content"]
-            m = _JSON_FENCE_RE.search(raw)
-            parsed = json.loads(m.group(1) if m else raw)
-            if isinstance(parsed, dict) and str(parsed.get("message") or "").strip():
-                return {
-                    "should_send": True if force else bool(parsed.get("should_send")),
-                    "topic": str(parsed.get("topic") or "checkin"),
-                    "message": str(parsed.get("message")).strip()[:600],
-                }
-    except Exception as exc:
-        logger.debug("Proactive LLM draft fallback (%s)", exc)
-
-    return {
-        "should_send": True if force else False,
-        "topic": "todo_reminder" if todos else "checkin",
-        "message": fallback_msg,
-    }
-
-
 async def generate_and_deliver_proactive_message(
-    db: AsyncSession,
-    user: User,
-    *,
-    force: bool = False,
+    db: AsyncSession, user: User, *, force: bool = False, now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    """Legacy everyday check-in generator (now fixed to use tool_payload & publish_user_event)."""
-    global_cfg = await get_global_config(db, use_cache=not force)
-    if not force and not global_cfg.enabled:
-        return {"sent": False, "reason": "global_kill_switch"}
-
-    cfg = await get_or_create_settings(db, user)
-    if not force:
-        ok, reason = await evaluate_prefilter(db, user, cfg)
-        if not ok:
-            return {"sent": False, "reason": reason}
-
-    todos_rows = (
-        await db.execute(
-            select(UserNote)
-            .where(UserNote.user_id == user.id, UserNote.kind == "todo", UserNote.status == "open")
-            .order_by(UserNote.priority.asc(), desc(UserNote.updated_at))
-            .limit(5)
-        )
-    ).scalars().all()
-    todos = [
-        f"{r.title}" + (f"（截止 {r.due_at.strftime('%m-%d %H:%M')}）" if r.due_at else "")
-        for r in todos_rows
-    ]
-    memories = await _gather_user_light_memories(db, user.id, limit=5)
-
-    now_utc = datetime.now(timezone.utc)
-    now_local = now_utc.astimezone(_safe_tz(cfg.timezone))
-    draft = await _draft_proactive_with_llm(
-        assistant_name=getattr(user, "assistant_name", None) or "Whitz",
-        now_local_str=now_local.strftime("%Y-%m-%d %H:%M"),
-        topics=list(cfg.topics or ["checkin"]),
-        todos=todos,
-        memories=memories,
-        force=force,
-    )
-    if not draft.get("should_send"):
-        return {"sent": False, "reason": "llm_decided_skip"}
-
-    main_conv = await cross_chat_memory.ensure_main_conversation(db, user)
-    msg_content = str(draft["message"]).strip()
-    topic = str(draft.get("topic") or "checkin")
-    if topic not in VALID_TOPICS:
-        topic = "checkin"
-
-    msg_id = uuid.uuid4()
-    ev_id = uuid.uuid4()
-    msg = Message(
-        id=msg_id,
-        conversation_id=main_conv.id,
-        role="assistant",
-        content=msg_content,
-        tool_payload={"proactive": True, "proactive_topic": topic},
-        status="completed",
-        created_at=now_utc,
-    )
-    ev = ProactiveEvent(
-        id=ev_id,
-        user_id=user.id,
-        conversation_id=main_conv.id,
-        message_id=msg_id,
-        topic=topic,
-        tier=membership.effective_tier(user, now_utc),
-        status="sent",
-        summary=msg_content[:280],
-    )
-    cfg.last_proactive_at = now_utc
-    main_conv.last_message_at = now_utc
-    db.add(msg)
-    db.add(ev)
-    await db.commit()
-
-    await realtime_bus.publish_user_event(
-        user.id,
-        "proactive.message",
-        {
-            "event_id": str(ev_id),
-            "conversation_id": str(main_conv.id),
-            "message_id": str(msg_id),
-            "topic": topic,
-            "summary": msg_content[:140],
-        },
-    )
-    await publish_unread_update(db, user.id)
-
-    selected_ids = set(str(x) for x in (cfg.push_channel_ids or []))
-    push_results = await push_provider.dispatch_proactive_push(
-        db,
-        user,
-        title=f"{getattr(user, 'assistant_name', None) or 'Whitz'} 主动消息",
-        body=msg_content,
-        data={"event_id": str(ev_id), "conversation_id": str(main_conv.id), "category": "checkin"},
-        selected_channel_ids=selected_ids or None,
-    )
-
-    return {
-        "sent": True,
-        "event_id": str(ev_id),
-        "conversation_id": str(main_conv.id),
-        "message_id": str(msg_id),
-        "topic": topic,
-        "message": msg_content,
-        "push_results": push_results,
-    }
+    from app.services.proactive_runtime import daily
+    return await daily(db, user, force=force, now_utc=now_utc)
 
 
-async def run_proactive_tick(db: AsyncSession, *, now_utc: datetime | None = None) -> dict[str, int]:
-    """Process one scheduler tick for all active users (festival/milestone triggers + check-ins)."""
-    now = now_utc or datetime.now(timezone.utc)
-    global_cfg = await get_global_config(db, use_cache=False)
-    if not global_cfg.enabled:
-        return {"triggers_sent": 0, "checkins_sent": 0, "skipped_global": 1}
-
-    enabled_triggers = list(
-        (
-            await db.execute(
-                select(ProactiveTrigger)
-                .where(ProactiveTrigger.enabled.is_(True))
-                .order_by(ProactiveTrigger.priority.desc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-
-    users = list((await db.execute(select(User).where(User.is_active.is_(True)).limit(200))).scalars().all())
-    triggers_sent = 0
-    checkins_sent = 0
-    for user in users:
-        try:
-            user_cfg = await get_or_create_settings(db, user)
-            if not user_cfg.enabled:
-                continue
-            picked = await select_trigger_for_user_tick(
-                db, user, user_cfg, global_cfg, enabled_triggers, now_utc=now
-            )
-            if picked is not None:
-                tr, hit = picked
-                res = await deliver_trigger_to_user(
-                    db,
-                    user,
-                    tr,
-                    period=hit.period,
-                    years=hit.years,
-                    now_utc=now,
-                )
-                if res.get("sent"):
-                    triggers_sent += 1
-                    continue
-
-            if user_cfg.frequency != "off":
-                res = await generate_and_deliver_proactive_message(db, user, force=False)
-                if res.get("sent"):
-                    checkins_sent += 1
-        except Exception as exc:
-            logger.debug("Proactive tick skipped for user %s: %s", user.id, exc)
-    return {"triggers_sent": triggers_sent, "checkins_sent": checkins_sent, "skipped_global": 0}
+async def run_proactive_tick(db: AsyncSession, *, now_utc: datetime | None = None, backfill=True) -> dict[str, int]:
+    from app.services.proactive_runtime import tick
+    return await tick(db, now_utc=now_utc, backfill=backfill)
 
 
 async def _proactive_loop() -> None:
     await asyncio.sleep(30)
+    next_backfill = 0.0
     while True:
         try:
             async with SessionLocal() as db:
-                await run_proactive_tick(db)
+                backfill = time.monotonic() >= next_backfill
+                counts = await run_proactive_tick(db, backfill=backfill)
+                if backfill and not counts.get("skipped_global"):
+                    next_backfill = time.monotonic() + 3600
         except asyncio.CancelledError:
             return
         except Exception as exc:
-            logger.warning("Proactive scheduler loop error: %s", exc)
+            logger.warning("Proactive scheduler loop error: %s", type(exc).__name__)
         await asyncio.sleep(_TICK_INTERVAL_SECONDS)
 
 

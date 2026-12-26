@@ -25,6 +25,7 @@ from app.services import (
     audit,
     festival_calendar,
     membership,
+    proactive_activity,
     proactive_images,
     proactive_service,
 )
@@ -240,7 +241,7 @@ async def get_overview(
                 func.sum(case((ProactiveEvent.avatar_blended.is_(True), 1), else_=0)),
                 func.sum(case((ProactiveEvent.degraded_reason.is_not(None), 1), else_=0)),
             ).where(
-                ProactiveEvent.status == "sent",
+                ProactiveEvent.status == "sent", ProactiveEvent.is_test.is_(False),
                 ProactiveEvent.created_at >= cutoff,
             )
         )
@@ -298,7 +299,7 @@ async def list_triggers(
             )
             .where(
                 ProactiveEvent.trigger_id.is_not(None),
-                ProactiveEvent.status == "sent",
+                ProactiveEvent.status == "sent", ProactiveEvent.is_test.is_(False),
                 ProactiveEvent.created_at >= cutoff,
             )
             .group_by(ProactiveEvent.trigger_id)
@@ -386,6 +387,7 @@ async def create_trigger(
         target_user_ids=body.target_user_ids or None,
     )
     db.add(row)
+    await proactive_activity.invalidate_calendar(db)
     await db.commit()
     await db.refresh(row)
     await audit.record(
@@ -445,6 +447,7 @@ async def update_trigger(
         row.target_user_ids = None
     elif body.target_user_ids is not None:
         row.target_user_ids = body.target_user_ids or None
+    await proactive_activity.invalidate_calendar(db)
     await db.commit()
     await db.refresh(row)
     await audit.record(
@@ -497,7 +500,7 @@ async def get_trigger_variants(
                 func.sum(case((ProactiveEvent.replied_at.is_not(None), 1), else_=0)),
                 func.sum(case((ProactiveEvent.opted_out_at.is_not(None), 1), else_=0)),
             )
-            .where(ProactiveEvent.trigger_id == trigger_id, ProactiveEvent.status == "sent")
+            .where(ProactiveEvent.trigger_id == trigger_id, ProactiveEvent.status == "sent", ProactiveEvent.is_test.is_(False))
             .group_by(ProactiveEvent.variant_key)
         )
     ).all()
@@ -591,6 +594,11 @@ async def send_test_trigger(
         if found is None:
             raise HTTPException(404, f"未找到邮箱为 {body.target_email} 的用户")
         target = found
+    if target.id != admin.id:
+        cfg = await proactive_service.get_or_create_settings(db, target)
+        reason = await proactive_service.trigger_block(db, target, cfg, tr, datetime.now(timezone.utc))
+        if reason:
+            return {"sent": False, "reason": reason}
     res = await proactive_service.deliver_trigger_to_user(
         db,
         target,
@@ -638,15 +646,12 @@ async def dispatch_trigger_now(
         tier = membership.effective_tier(u, now)
         if not await proactive_service._user_matches_trigger_audience(u, tr, tier):
             continue
-        cfg = (
-            await db.execute(select(UserProactiveSetting).where(UserProactiveSetting.user_id == u.id))
-        ).scalar_one_or_none()
-        if cfg is not None:
-            if not cfg.enabled:
-                continue
-            cats = proactive_service.normalize_categories(getattr(cfg, "categories", None))
-            if not cats.get(tr.category, True):
-                continue
+        cfg = await db.get(UserProactiveSetting, u.id)
+        if cfg is None:
+            cfg = UserProactiveSetting(user_id=u.id, enabled=True, timezone=u.timezone or "Asia/Shanghai",
+                quiet_hours_start="22:30", quiet_hours_end="08:00", categories={}, weekly_campaign_limit=2)
+        if await proactive_service.trigger_block(db, u, cfg, tr, now, check_duplicate=period):
+            continue
         matched.append(u)
 
     if body.dry_run:
@@ -663,7 +668,6 @@ async def dispatch_trigger_now(
             period=period,
             force=False,
             include_image=body.include_image,
-            now_utc=now,
         )
         if res.get("sent"):
             sent_count += 1

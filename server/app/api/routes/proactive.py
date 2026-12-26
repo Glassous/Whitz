@@ -14,12 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user
 from app.db.models import ProactiveEvent, User, UserNotificationChannel, UserPushToken
 from app.db.session import get_db
-from app.services import external_mcp, mcp_notify, proactive_service
+from app.services import external_mcp, mcp_notify, proactive_activity, proactive_policy, proactive_service
 
 router = APIRouter(prefix="/api/proactive", tags=["proactive"])
 
 
 class ProactiveSettingsUpdate(BaseModel):
+    policy_version: Literal[1, 2] | None = None
     enabled: bool | None = None
     frequency: Literal["off", "low", "medium", "high"] | None = None
     quiet_hours_start: str | None = Field(default=None, max_length=8)
@@ -69,25 +70,38 @@ async def update_proactive_settings(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     row = await proactive_service.get_or_create_settings(db, user)
+    await db.refresh(row, with_for_update=True)
+    old_limits = (row.daily_limit, row.min_interval_hours)
     if body.enabled is not None:
         row.enabled = body.enabled
     if body.frequency is not None:
+        changed = body.frequency != row.frequency
         row.frequency = body.frequency
-        preset = proactive_service.FREQUENCY_PRESETS.get(body.frequency)
-        if preset and body.daily_limit is None:
+        if changed or body.policy_version == 2:
+            preset = proactive_service.FREQUENCY_PRESETS[body.frequency]
             row.daily_limit = preset["daily_limit"]
-        if preset and body.min_interval_hours is None:
             row.min_interval_hours = preset["min_interval_hours"]
+            row.legacy_limits = False
+            row.policy_version = 2
+    # Legacy web forms echo both old fields even when only editing quiet hours.
+    # An explicit numeric-only PATCH remains a supported custom restriction.
+    submitted = (body.daily_limit, body.min_interval_hours)
+    explicit_limits = any(v is not None and v != old for v, old in zip(submitted, old_limits))
+    if body.policy_version != 2 and explicit_limits and row.frequency != "off":
+        if body.daily_limit is not None:
+            row.daily_limit = body.daily_limit
+        if body.min_interval_hours is not None:
+            row.min_interval_hours = body.min_interval_hours
+        preset = proactive_service.FREQUENCY_PRESETS[row.frequency]
+        row.legacy_limits = (row.daily_limit, row.min_interval_hours) != (
+            preset["daily_limit"], preset["min_interval_hours"])
+        row.policy_version = 1
     if body.quiet_hours_start is not None:
         row.quiet_hours_start = body.quiet_hours_start.strip()[:8]
     if body.quiet_hours_end is not None:
         row.quiet_hours_end = body.quiet_hours_end.strip()[:8]
     if body.timezone is not None:
         row.timezone = body.timezone.strip()[:64] or "Asia/Shanghai"
-    if body.daily_limit is not None:
-        row.daily_limit = body.daily_limit
-    if body.min_interval_hours is not None:
-        row.min_interval_hours = body.min_interval_hours
     if body.weekly_campaign_limit is not None:
         row.weekly_campaign_limit = body.weekly_campaign_limit
     if body.avatar_blend_consent is not None:
@@ -99,7 +113,13 @@ async def update_proactive_settings(
     if body.topics is not None:
         row.topics = [t for t in body.topics if t in proactive_service.VALID_TOPICS]
     if body.push_channel_ids is not None:
-        row.push_channel_ids = [str(x) for x in body.push_channel_ids][:10]
+        try:
+            row.push_channel_ids = [str(uuid.UUID(x)) for x in body.push_channel_ids][:10]
+        except ValueError:
+            raise HTTPException(422, "推送渠道 ID 无效") from None
+    await proactive_activity.wake(db, user.id, datetime.now(timezone.utc), review=True)
+    if "care_followup" not in proactive_policy.active_topics(row):
+        await proactive_activity.clear_topics(db, user.id)
     await db.commit()
     await db.refresh(row)
     return proactive_service.serialize_settings(row)

@@ -1099,6 +1099,7 @@ fun ProactiveSettingsScreen(
 
     var enabled by remember { mutableStateOf(true) }
     var frequency by remember { mutableStateOf("medium") }
+    var preferenceChosen by remember { mutableStateOf(false) }
     var quietStart by remember { mutableStateOf("22:30") }
     var quietEnd by remember { mutableStateOf("08:00") }
     var weeklyLimit by remember { mutableStateOf(2) }
@@ -1130,6 +1131,7 @@ fun ProactiveSettingsScreen(
         val s = ui.proactiveSettings
         enabled = s.enabled
         frequency = s.frequency
+        preferenceChosen = false
         quietStart = s.quietHoursStart
         quietEnd = s.quietHoursEnd
         weeklyLimit = s.weeklyCampaignLimit
@@ -1194,16 +1196,32 @@ fun ProactiveSettingsScreen(
                             LiquidGlassSwitch(checked = enabled, onCheckedChange = { enabled = it })
                         }
 
-                        Text("主动频率", fontSize = 12.5.sp, color = colors.fgMuted)
+                        Text("日常主动程度", fontSize = 12.5.sp, color = colors.fgMuted)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("off" to "关闭", "low" to "低(1条/日)", "medium" to "适中(2条/日)", "high" to "活跃(4条/日)")
+                            listOf("off" to "关闭", "low" to "克制", "medium" to "自然", "high" to "热情")
                                 .forEach { (k, label) ->
                                     FilterChip(
                                         selected = frequency == k,
-                                        onClick = { frequency = k },
+                                        onClick = { frequency = k; preferenceChosen = true },
                                         label = { Text(label, fontSize = 12.sp) },
                                     )
                                 }
+                        }
+
+                        Text(
+                            when (frequency) {
+                                "off" -> "暂停日常联系，生日和纪念日可单独设置。"
+                                "low" -> "只有明确值得跟进的事情才会联系你。"
+                                "high" -> "更愿意分享和跟进，你忙时也会减少联系。"
+                                else -> "跟随你们的聊天节奏，选择合适的时机。"
+                            },
+                            fontSize = 12.sp, color = colors.fgMuted,
+                        )
+                        if (frequency != "off") {
+                            Text("长期没有互动时会逐渐减少直至暂停，重新聊天后逐步恢复。", fontSize = 12.sp, color = colors.fgMuted)
+                        }
+                        if (ui.proactiveSettings.legacyLimits && !preferenceChosen) {
+                            Text("仍保留原有次数和间隔限制。重新选择档位并保存后改用自适应设置。", fontSize = 12.sp, color = colors.fgMuted)
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1288,14 +1306,16 @@ fun ProactiveSettingsScreen(
                                 onClick = {
                                     vm.updateProactive(
                                         com.glassous.whitz.core.network.ProactiveSettingsUpdateRequest(
-                                            enabled = enabled,
-                                            frequency = frequency,
-                                            quietHoursStart = quietStart,
-                                            quietHoursEnd = quietEnd,
-                                            weeklyCampaignLimit = weeklyLimit,
-                                            avatarBlendConsent = avatarBlendConsent,
-                                            categories = categories,
-                                            topics = topics,
+                                            enabled = enabled.takeIf { it != ui.proactiveSettings.enabled },
+                                            frequency = frequency.takeIf { preferenceChosen },
+                                            quietHoursStart = quietStart.takeIf { it != ui.proactiveSettings.quietHoursStart },
+                                            quietHoursEnd = quietEnd.takeIf { it != ui.proactiveSettings.quietHoursEnd },
+                                            weeklyCampaignLimit = weeklyLimit.takeIf { it != ui.proactiveSettings.weeklyCampaignLimit },
+                                            avatarBlendConsent = avatarBlendConsent.takeIf { it != ui.proactiveSettings.avatarBlendConsent },
+                                            categories = categories.filter { (key, value) ->
+                                                ui.proactiveSettings.categories[key] != value
+                                            }.takeIf { it.isNotEmpty() },
+                                            topics = topics.takeIf { it != ui.proactiveSettings.topics },
                                         ),
                                     )
                                 },
@@ -1309,7 +1329,7 @@ fun ProactiveSettingsScreen(
                                 enabled = !ui.proactiveTesting,
                                 shapes = ButtonDefaults.shapesFor(38.dp),
                             ) {
-                                Text(if (ui.proactiveTesting) "发送中…" else "试发一条问候")
+                                Text(if (ui.proactiveTesting) "发送中…" else "仅向主对话试发")
                             }
                         }
                     }

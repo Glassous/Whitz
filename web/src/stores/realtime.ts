@@ -21,6 +21,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   const libraryVersion = ref(0);
   const uiUpdate = ref<{messageId?: string; conversationId?: string}>({});
   const proactiveUnreadCount = ref(0);
+  const recentProactiveEvents = new Set<string>();
   const proactiveToast = ref<{
     event_id?: string;
     conversation_id: string;
@@ -176,6 +177,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
 
     if (event === "proactive.message") {
+      if (typeof d.event_id === "string" && d.event_id) {
+        if (recentProactiveEvents.has(d.event_id)) return;
+        recentProactiveEvents.add(d.event_id);
+        if (recentProactiveEvents.size > 128) recentProactiveEvents.delete(recentProactiveEvents.values().next().value!);
+      }
       const cid = typeof d.conversation_id === "string" ? d.conversation_id : "";
       const topic = typeof d.topic === "string" ? d.topic : "checkin";
       const summary = typeof d.summary === "string" ? d.summary : "助理发来一条新消息";
@@ -361,6 +367,9 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function stop() {
+    recentProactiveEvents.clear();
+    proactiveToast.value = null;
+    proactiveUnreadCount.value = 0;
     running = false;
     connected.value = false;
     clearRunFinishedSyncTimer();

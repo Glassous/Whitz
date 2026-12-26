@@ -1123,6 +1123,7 @@ data class CanvasUpdateRequest(
 
 @Serializable
 data class ProactiveSettingsUpdateRequest(
+    @SerialName("policy_version") val policyVersion: Int = 2,
     val enabled: Boolean? = null,
     val frequency: String? = null,
     @SerialName("quiet_hours_start") val quietHoursStart: String? = null,

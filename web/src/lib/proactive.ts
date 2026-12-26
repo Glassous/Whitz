@@ -106,3 +106,37 @@ export function categoryLabel(key: string | null | undefined): string {
   const found = PROACTIVE_CATEGORY_OPTIONS.find((x) => x.key === key);
   return found?.label ?? "专属彩蛋";
 }
+
+export interface ProactiveSettings {
+  enabled: boolean;
+  frequency: "off" | "low" | "medium" | "high";
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  timezone: string;
+  legacy_limits?: boolean;
+  daily_limit: number;
+  min_interval_hours: number;
+  weekly_campaign_limit: number;
+  avatar_blend_consent: boolean;
+  categories: Record<string, boolean>;
+  topics: string[];
+  push_channel_ids: string[];
+  last_proactive_at: string | null;
+}
+
+export function proactiveSettingsPatch(
+  current: ProactiveSettings,
+  previous: ProactiveSettings | undefined,
+  preferenceChosen = false,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = { policy_version: 2 };
+  for (const key of ["enabled", "quiet_hours_start", "quiet_hours_end", "timezone", "weekly_campaign_limit",
+    "avatar_blend_consent", "topics", "push_channel_ids"] as const) {
+    if (JSON.stringify(current[key]) !== JSON.stringify(previous?.[key])) patch[key] = current[key];
+  }
+  const changedCategories = Object.entries(current.categories)
+    .filter(([key, value]) => value !== previous?.categories[key]);
+  if (changedCategories.length) patch.categories = Object.fromEntries(changedCategories);
+  if (preferenceChosen || current.frequency !== previous?.frequency) patch.frequency = current.frequency;
+  return patch;
+}

@@ -162,6 +162,21 @@
 - **`/api/admin/ops`**：`inspection`、`slo`、`alerts`（规则 CRUD、测试 Webhook、确认、评估）、`rag/health`、`rag/backfill`、`rag/dlq`（查看、重放、清空）。
 - **`/api/admin/quant`**：`summary`、`models-tools`、`retention`、`feedback`、`pricing`（查询/更新/重算）、`export`、`evals`（列表、上报、触发评估）。
 
+### 1.8 主动消息
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET / PATCH | `/api/proactive/settings` | 读取偏好或只提交变动字段。分类按键合并，话题列表整体替换。 |
+| POST | `/api/proactive/trigger-test` | 本人试发到主对话，保留未读记录，不外推、不参与频率和反馈计算。 |
+| GET | `/api/proactive/unread`、`/api/proactive/events` | 获取未读数量和历史。试发事件带 `is_test`。 |
+| POST | `/api/proactive/events/{event_id}/open`、`/api/proactive/events/mark-all-read` | 标为已读。已读不计作回应。 |
+| POST | `/api/proactive/events/{event_id}/opt-out` | 关闭对应分类。 |
+| POST | `/api/admin/proactive/triggers/{trigger_id}/dispatch-now` | 管理员预估或投放。默认 `dry_run=true`，两条路径均核对接收资格。 |
+
+日常档位为 `off` 关闭、`low` 克制、`medium` 自然和 `high` 热情。用户主动选择档位时发送 `{"frequency":"medium","policy_version":2}`。编辑免打扰、话题或分类时省略 `frequency`、`daily_limit` 和 `min_interval_hours`。当 `legacy_limits=true` 时仍遵守旧自定义限制，重选档位后解除。
+
+`enabled=false` 关闭全部自主联系。日常档位关闭、`topics=[]` 或 `categories.checkin=false` 只暂停日常主动消息。生日与周年受 `categories.milestone`、彩蛋周上限和免打扰设置控制。用户预约的任务沿用独立调度器。
+
 ---
 
 ## 2. Agent Control API（`:8642`）

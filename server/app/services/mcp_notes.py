@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User, UserNote
+from app.services import proactive_activity
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -144,6 +145,8 @@ async def call_tool(
                 tags=[str(t).strip()[:32] for t in (arguments.get("tags") or []) if str(t).strip()][:10],
             )
             db.add(row)
+            if row.kind == "todo":
+                await proactive_activity.wake(db, user.id, datetime.now(timezone.utc), review=True)
             await db.commit()
             await db.refresh(row)
             return _ok({"ok": True, "item": _serialize(row)})
@@ -156,6 +159,7 @@ async def call_tool(
                 return _err("未找到对应笔记或待办")
             if name == "delete_note_or_todo":
                 await db.delete(row)
+                await proactive_activity.wake(db, user.id, datetime.now(timezone.utc), review=True)
                 await db.commit()
                 return _ok({"ok": True, "deleted_id": str(nid)})
             if name == "complete_todo":
@@ -173,6 +177,8 @@ async def call_tool(
                     row.due_at = _parse_dt(arguments.get("due_at"))
                 if isinstance(arguments.get("tags"), list):
                     row.tags = [str(t).strip()[:32] for t in arguments["tags"] if str(t).strip()][:10]
+            if row.kind == "todo":
+                await proactive_activity.wake(db, user.id, datetime.now(timezone.utc), review=True)
             await db.commit()
             await db.refresh(row)
             return _ok({"ok": True, "item": _serialize(row)})

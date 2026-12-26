@@ -82,6 +82,9 @@ async def upsert_reaction(
         existing.reason_code = cleaned_reason
         existing.comment = cleaned_comment
 
+    if author_type == "user" and (message.tool_payload or {}).get("proactive"):
+        from app.services.proactive_activity import on_reaction
+        await on_reaction(db, user_id, message.id, eff_reaction)
     await db.commit()
     await db.refresh(existing)
     return existing
@@ -105,6 +108,9 @@ async def delete_reaction(
     ).scalar_one_or_none()
     if existing is None:
         return False
+    if author_type == "user":
+        from app.services.proactive_activity import on_reaction
+        await on_reaction(db, user_id, message_id, None)
     await db.delete(existing)
     await db.commit()
     return True

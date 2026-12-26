@@ -682,6 +682,9 @@ async def reconcile_orphaned_runs() -> int:
                     conv.active_run_id = None
                     conv.active_run_status = None
                     conv.pending_control = None
+                    if assistant is not None and assistant.status == "completed":
+                        from app.services import proactive_activity
+                        await proactive_activity.turn_finished(db, conv, assistant)
                     await db.commit()
                     if assistant is not None:
                         await settle_usage_once(db, conv.user_id, assistant)

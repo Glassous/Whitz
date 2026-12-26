@@ -1,27 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api } from "../../api/client";
-import { PROACTIVE_CATEGORY_OPTIONS, categoryLabel } from "../../lib/proactive";
+import { PROACTIVE_CATEGORY_OPTIONS, categoryLabel, proactiveSettingsPatch, type ProactiveSettings } from "../../lib/proactive";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import FormError from "../ui/FormError.vue";
 import Spinner from "../ui/Spinner.vue";
-
-interface ProactiveSettings {
-  enabled: boolean;
-  frequency: "off" | "low" | "medium" | "high";
-  quiet_hours_start: string;
-  quiet_hours_end: string;
-  timezone: string;
-  daily_limit: number;
-  min_interval_hours: number;
-  weekly_campaign_limit: number;
-  avatar_blend_consent: boolean;
-  categories: Record<string, boolean>;
-  topics: string[];
-  push_channel_ids: string[];
-  last_proactive_at: string | null;
-}
 
 interface ProactiveEventRow {
   id: string;
@@ -77,6 +61,14 @@ const settings = ref<ProactiveSettings>({
   last_proactive_at: null,
 });
 
+const saved = ref<ProactiveSettings>();
+const preferenceChosen = ref(false);
+const preferenceHints = {
+  off: "暂停日常联系。生日和纪念日可在下方单独设置。",
+  low: "只有明确值得跟进的事情才会联系你。",
+  medium: "跟随你们的聊天节奏，选择合适的时机。",
+  high: "更愿意分享和跟进，你忙时也会减少联系。",
+};
 const channels = ref<NotifyChannel[]>([]);
 const recentEvents = ref<ProactiveEventRow[]>([]);
 const chName = ref("");
@@ -99,6 +91,7 @@ async function loadAll() {
       ...s,
       categories: { ...settings.value.categories, ...(s.categories ?? {}) },
     };
+    saved.value = { ...settings.value };
     channels.value = chs;
     recentEvents.value = evs;
   } catch (e: any) {
@@ -127,12 +120,15 @@ async function saveSettings() {
   error.value = null;
   feedback.value = null;
   try {
-    const updated = await api.patch<ProactiveSettings>("/proactive/settings", settings.value);
+    const patch = proactiveSettingsPatch(settings.value, saved.value, preferenceChosen.value);
+    const updated = await api.patch<ProactiveSettings>("/proactive/settings", patch);
     settings.value = {
       ...settings.value,
       ...updated,
       categories: { ...settings.value.categories, ...(updated.categories ?? {}) },
     };
+    saved.value = { ...settings.value };
+    preferenceChosen.value = false;
     feedback.value = "主动触达设置已保存";
   } catch (e: any) {
     error.value = e?.detail?.detail ?? e?.message ?? "保存失败";
@@ -235,15 +231,16 @@ onMounted(() => {
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <label class="block text-[12.5px]">
-            <span class="text-fg-muted">日常关怀频率</span>
+            <span class="text-fg-muted">日常主动程度</span>
             <select
               v-model="settings.frequency"
+              @change="preferenceChosen = true"
               class="mt-1 w-full rounded-xl bg-canvas px-3 py-2 text-[13px] text-fg outline-none ring-1 ring-border"
             >
               <option value="off">关闭</option>
-              <option value="low">低（每日最多 1 条）</option>
-              <option value="medium">适中（每日最多 2 条）</option>
-              <option value="high">活跃（每日最多 4 条）</option>
+              <option value="low">克制</option>
+              <option value="medium">自然</option>
+              <option value="high">热情</option>
             </select>
           </label>
           <label class="block text-[12.5px]">
@@ -274,6 +271,15 @@ onMounted(() => {
               class="mt-1 w-full rounded-xl bg-canvas px-3 py-2 text-[13px] text-fg outline-none ring-1 ring-border"
             />
           </label>
+        </div>
+
+        <div class="text-[12.5px] leading-relaxed text-fg-muted">
+          <p>{{ preferenceHints[settings.frequency] }}</p>
+          <p v-if="settings.frequency !== 'off'">长时间没有互动时，日常消息会逐渐减少直至暂停。重新聊天后会逐步恢复。</p>
+          <p v-if="settings.legacy_limits && !preferenceChosen">
+            保留了旧限制（每天最多 {{ settings.daily_limit }} 条，间隔 {{ settings.min_interval_hours }} 小时）。
+            <button type="button" class="text-brand underline" @click="preferenceChosen = true">改用当前档位的自适应设置</button>
+          </p>
         </div>
 
         <!-- Category Toggles -->
@@ -331,7 +337,7 @@ onMounted(() => {
             保存设置
           </BaseButton>
           <BaseButton size="sm" variant="soft" rounded="full" :loading="testing" @click="triggerTest">
-            立即试发一条主动问候
+            仅向主对话试发
           </BaseButton>
         </div>
       </div>

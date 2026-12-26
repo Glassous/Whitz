@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   PROACTIVE_CATEGORY_OPTIONS,
   categoryLabel,
+  proactiveSettingsPatch,
   formatUnreadBadge,
   resolveProactiveTheme,
 } from "../src/lib/proactive.ts";
@@ -31,4 +32,17 @@ test("category options and labels cover all built-in categories", () => {
   }
   assert.equal(categoryLabel("festival"), "节日祝福");
   assert.equal(categoryLabel("mystery"), "专属彩蛋");
+});
+
+test("preference changes never echo legacy caps or silently enable daily messages", () => {
+  const saved = { frequency: "medium", legacy_limits: true, daily_limit: 0, min_interval_hours: 8,
+    categories: { checkin: false, festival: true }, topics: ["care_followup"] };
+  assert.deepEqual(proactiveSettingsPatch({ ...saved, quiet_hours_end: "09:00" }, saved),
+    { policy_version: 2, quiet_hours_end: "09:00" });
+  assert.deepEqual(proactiveSettingsPatch({ ...saved, categories: { checkin: false, festival: false }, topics: [] }, saved),
+    { policy_version: 2, categories: { festival: false }, topics: [] });
+  for (const frequency of ["off", "low", "medium", "high"]) {
+    assert.deepEqual(proactiveSettingsPatch({ ...saved, frequency }, saved, true),
+      { policy_version: 2, frequency });
+  }
 });

@@ -28,6 +28,15 @@
 | `LLM_THINKING_PARAM_STYLE` | `auto` | 思考参数协议：`auto` / `deepseek` / `qwen` / `openai` / `none` |
 | `LLM_ADAPTIVE_PROBE_ENABLED` | `true` | 是否启用模型能力自适应探测 |
 
+### 主动消息灰度
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PROACTIVE_SHADOW` | `false` | 设为 `true` 时，后台只做规则评估和统计，不提取新话题、不调用生成模型、不写主聊、不推送。用户自己点击试发仍可在主聊查看效果。 |
+| `PROACTIVE_ROLLOUT_PERCENT` | `100` | 按账号 UUID 稳定分组，取值 0 到 100。未启用的分组按对照模式运行。全局对照模式优先。 |
+
+修改环境变量后重启所有 Server 实例。首次上线建议先启用对照模式，再按小比例开放。详情见[服务端上线说明](../server/README.md#主动消息上线与回退)。
+
 ## 3. Embedding、Rerank 与深度 RAG
 
 | 变量名 | 默认值 / 示例 | 说明 |

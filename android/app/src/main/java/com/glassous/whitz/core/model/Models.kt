@@ -1299,6 +1299,7 @@ data class CanvasDocumentItem(
 
 @Serializable
 data class ProactiveSettings(
+    @SerialName("legacy_limits") val legacyLimits: Boolean = false,
     val enabled: Boolean = true,
     val frequency: String = "medium",
     @SerialName("quiet_hours_start") val quietHoursStart: String = "22:30",

@@ -51,6 +51,16 @@ TOOL_CALLS_TOTAL = Counter(
     "Total tool invocations by tool name and outcome",
     ["tool", "outcome"],
 )
+PROACTIVE_REVIEWS = Counter(
+    "whitz_proactive_reviews_total",
+    "Scheduled proactive reviews by preference, activity and result",
+    ["preference", "activity", "result"],
+)
+PROACTIVE_MODEL_CALLS = Counter(
+    "whitz_proactive_model_calls_total",
+    "Adaptive proactive model calls by purpose and result",
+    ["purpose", "result"],
+)
 SCHEDULED_TASK_RUNS_TOTAL = Counter(
     "whitz_scheduled_task_runs_total",
     "Total scheduled task dispatches by trigger and outcome",

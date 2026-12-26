@@ -1612,6 +1612,8 @@ class UserProactiveSetting(Base):
     quiet_hours_start: Mapped[str] = mapped_column(String(8), default="23:00", server_default="23:00")
     quiet_hours_end: Mapped[str] = mapped_column(String(8), default="08:00", server_default="08:00")
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai", server_default="Asia/Shanghai")
+    legacy_limits: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    policy_version: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     daily_limit: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     min_interval_hours: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
     weekly_campaign_limit: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
@@ -1643,11 +1645,74 @@ class UserProactiveSetting(Base):
     )
 
 
+class ProactiveUserState(Base):
+    """Due work and latest derived activity. UTC instants, one row per account."""
+
+    __tablename__ = "proactive_user_state"
+    __table_args__ = (Index("ix_proactive_state_due", "due_at", "user_id"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    calendar_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    rhythm: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class ProactiveFollowup(Base):
+    __tablename__ = "proactive_followups"
+    __table_args__ = (
+        UniqueConstraint("user_id", "topic_key", name="uq_proactive_followup_key"),
+        Index("ix_proactive_followups_review", "user_id", "status", "review_at"),
+        Index("ix_proactive_followups_expiry", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), index=True)
+    topic_key: Mapped[str] = mapped_column(String(96))
+    reason: Mapped[str] = mapped_column(String(240))
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    earliest_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    review_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+
+
+class ProactiveJob(Base):
+    """Durable source references and per-channel outbox. No copies of chat text."""
+
+    __tablename__ = "proactive_jobs"
+    __table_args__ = (
+        Index("ix_proactive_jobs_due", "user_id", "kind", "due_at"),
+        Index("ix_proactive_jobs_expiry", "expires_at"),
+        Index("ix_proactive_jobs_dispatch", "kind", "status", "due_at"),
+        UniqueConstraint("user_id", "job_key", name="uq_proactive_job_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(16))
+    job_key: Mapped[str] = mapped_column(String(100))
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), index=True)
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"))
+    event_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("proactive_events.id", ondelete="CASCADE"))
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_notification_channels.id", ondelete="CASCADE"))
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+
+
 class ProactiveEvent(Base):
     """Audit log and funnel tracker for proactive messages generated for a user."""
 
     __tablename__ = "proactive_events"
     __table_args__ = (
+        UniqueConstraint("user_id", "delivery_key", name="uq_proactive_delivery"),
         Index("ix_proactive_events_user_created", "user_id", "created_at"),
         Index(
             "uq_proactive_events_idempotent",
@@ -1663,6 +1728,11 @@ class ProactiveEvent(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    delivery_key: Mapped[str | None] = mapped_column(String(128))
+    feedback: Mapped[str | None] = mapped_column(String(16))
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observe_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     trigger_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("proactive_triggers.id", ondelete="SET NULL"), nullable=True
     )

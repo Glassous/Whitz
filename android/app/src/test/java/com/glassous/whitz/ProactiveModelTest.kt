@@ -3,6 +3,7 @@ package com.glassous.whitz
 import com.glassous.whitz.core.model.ProactiveSettings
 import com.glassous.whitz.core.model.ToolPayload
 import com.glassous.whitz.core.network.WhitzJson
+import com.glassous.whitz.core.network.ProactiveSettingsUpdateRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,6 +20,21 @@ class ProactiveModelTest {
         assertTrue(decoded.avatarBlendConsent)
         assertEquals(true, decoded.categories["festival"])
         assertEquals(false, decoded.categories["reactivation"])
+    }
+
+    @Test
+    fun preferenceUpdatesOmitUnchangedLegacyLimits() {
+        val saved = WhitzJson.decodeFromString(ProactiveSettings.serializer(),
+            """{"frequency":"medium","policy_version":1,"legacy_limits":true,"daily_limit":0}""")
+        assertTrue(saved.legacyLimits)
+        val serializer = ProactiveSettingsUpdateRequest.serializer()
+        val patch = WhitzJson.encodeToJsonElement(serializer, ProactiveSettingsUpdateRequest(quietHoursEnd = "09:00"))
+        assertEquals(WhitzJson.parseToJsonElement("""{"policy_version":2,"quiet_hours_end":"09:00"}"""), patch)
+        for (level in listOf("off", "low", "medium", "high")) {
+            val update = ProactiveSettingsUpdateRequest(frequency = level, topics = emptyList())
+            assertEquals(WhitzJson.parseToJsonElement("""{"policy_version":2,"frequency":"$level","topics":[]}"""),
+                WhitzJson.encodeToJsonElement(serializer, update))
+        }
     }
 
     @Test

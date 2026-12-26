@@ -3491,6 +3491,8 @@ class ChatViewModel(
     }
 
     // --- Per-User Multi-Device Realtime Sync (/events/stream) ---
+    private val recentProactiveEvents = linkedSetOf<String>()
+
     fun startRealtimeSync() {
         if (realtimeJob?.isActive == true) return
         realtimeJob = viewModelScope.launch {
@@ -3632,13 +3634,18 @@ class ChatViewModel(
                 _ui.update { it.copy(proactiveUnreadCount = count.coerceAtLeast(0)) }
             }
             "proactive.message" -> {
+                val eventId = d.str("event_id")
+                if (!eventId.isNullOrBlank()) {
+                    if (!recentProactiveEvents.add(eventId)) return
+                    if (recentProactiveEvents.size > 128) recentProactiveEvents.remove(recentProactiveEvents.first())
+                }
                 val cid = d.str("conversation_id") ?: ""
                 val topic = d.str("topic") ?: "checkin"
                 val summary = d.str("summary") ?: "助理发来一条新消息"
                 _ui.update {
                     it.copy(
                         proactiveToast = ProactiveToastNotice(
-                            eventId = d.str("event_id"),
+                            eventId = eventId,
                             conversationId = cid,
                             topic = topic,
                             theme = d.str("theme"),

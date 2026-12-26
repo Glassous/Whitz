@@ -34,6 +34,7 @@ from app.services import (
     interactive,
     limits,
     memory_service,
+    proactive_activity,
     profile_context,
     run_supervisor,
     scheduler_service,
@@ -986,6 +987,7 @@ class ChatPipeline:
             self.assistant.tool_payload = extra
             self.conv.plan = self.plan
             await self._clear_active()
+            await proactive_activity.turn_finished(self.db, self.conv, self.assistant)
             await self.db.commit()
             yield sse(
                 "run.completed",
@@ -1860,6 +1862,7 @@ async def stream_chat(
             )
             db.add_all([user_msg, assistant])
             await db.flush()
+            await proactive_activity.on_turn(db, conv, user_msg, assistant)
             attached_fids = turn_ctx.get("attached_file_ids") or []
             if attached_fids:
                 await db.execute(
@@ -1878,13 +1881,6 @@ async def stream_chat(
             if not action_id:
                 await db.commit()
             await usage.record_message(db, user_id, commit=action_id is None)
-            if conv.kind == "main":
-                try:
-                    from app.services import proactive_service
-
-                    await proactive_service.record_user_reply_attribution(db, user_id, conv.id)
-                except Exception:
-                    pass
             yield sse(
                 "message.created",
                 {
@@ -2352,6 +2348,7 @@ async def stream_edit(
             )
             db.add_all([user_msg, assistant])
             await db.flush()
+            await proactive_activity.on_turn(db, conv, user_msg, assistant)
             attached_fids = turn_ctx.get("attached_file_ids") or []
             if attached_fids:
                 await db.execute(

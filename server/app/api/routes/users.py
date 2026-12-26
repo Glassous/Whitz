@@ -40,9 +40,9 @@ from app.core.security import (
     hash_password_async,
     verify_password_async,
 )
-from app.db.models import RefreshToken, User, UserFeedback
+from app.db.models import RefreshToken, User, UserFeedback, UserProactiveSetting
 from app.db.session import get_db
-from app.services import audit, image_registry, membership, model_registry, realtime_bus, sessions_service
+from app.services import audit, image_registry, membership, model_registry, proactive_activity, realtime_bus, sessions_service
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -254,6 +254,7 @@ async def update_me(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> User:
+    old_timezone, old_birthday = user.timezone, user.birthday
     if body.display_name is not None:
         next_name = body.display_name.strip()
         existing = await db.execute(
@@ -309,6 +310,13 @@ async def update_me(
             except model_registry.ModelRegistryError as exc:
                 raise HTTPException(exc.status_code, exc.detail) from exc
             user.preferred_image_model_id = resolved.id
+    if old_timezone != user.timezone:
+        # Keep a custom notification time zone independent of the profile.
+        await db.execute(update(UserProactiveSetting).where(
+            UserProactiveSetting.user_id == user.id, UserProactiveSetting.timezone == old_timezone,
+        ).values(timezone=user.timezone))
+    if old_timezone != user.timezone or old_birthday != user.birthday:
+        await proactive_activity.wake(db, user.id, datetime.now(timezone.utc), calendar=True)
     try:
         await db.commit()
     except IntegrityError as exc:

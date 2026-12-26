@@ -36,6 +36,7 @@ from app.services import email as email_service
 from app.services import file_chunks as file_chunks_service
 from app.services import llm_gateway as llm_gateway_service
 from app.services import ops_service
+from app.services import proactive_service
 from app.services import posts_service
 from app.services import rag_jobs as rag_jobs_service
 from app.services import run_supervisor as run_supervisor_service
@@ -133,6 +134,7 @@ async def app(engine, monkeypatch):
         llm_gateway_service,
         ops_service,
         posts_service,
+        proactive_service,
         rag_jobs_service,
         run_supervisor_service,
         scheduler_service,

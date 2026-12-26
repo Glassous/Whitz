@@ -13,6 +13,7 @@ import httpx
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis import get_redis
 from app.db.models import User, UserFeed
 from app.services import external_mcp
 
@@ -64,6 +65,29 @@ def _ok(data: dict[str, Any]) -> dict[str, Any]:
 
 def _err(msg: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": json.dumps({"error": msg}, ensure_ascii=False)}], "isError": True}
+
+
+async def cache_headlines(feed, entries):
+    """Re-use only titles already retrieved at the user's request, without URLs or credentials."""
+    titles = [[e["title"][:160], e.get("published", "")[:64]] for e in entries[:3] if e.get("title")]
+    try:
+        await get_redis().set(f"feeds:headlines:{feed.user_id}:{feed.id}", json.dumps(titles), ex=86400)
+    except Exception:
+        pass  # The optional cache must never fail an explicit feed request.
+
+
+async def cached_headlines(db, uid):
+    feeds = await db.scalars(select(UserFeed.id).where(UserFeed.user_id == uid, UserFeed.enabled.is_(True),
+        UserFeed.last_fetched_at.is_not(None)).order_by(UserFeed.last_fetched_at.desc(), UserFeed.id).limit(4))
+    titles = []
+    try:
+        for feed_id in feeds:
+            raw = await get_redis().get(f"feeds:headlines:{uid}:{feed_id}")
+            if raw:
+                titles.extend(json.loads(raw))
+    except Exception:
+        return []
+    return titles
 
 
 async def _fetch_single_feed(url: str, limit: int = 4) -> list[dict[str, str]]:
@@ -174,6 +198,7 @@ async def call_tool(
                 try:
                     entries = await _fetch_single_feed(f.url, limit=limit)
                     f.last_fetched_at = now
+                    await cache_headlines(f, entries)
                     digest.append({"feed": f.title or f.url, "category": f.category, "entries": entries})
                 except Exception as exc:
                     digest.append({"feed": f.title or f.url, "error": str(exc)[:160]})
